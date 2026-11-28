@@ -114,6 +114,7 @@ describe("top-ups: credited once, only on a verified confirmation", () => {
     expect(t.reference).toMatch(/^tp-[0-9a-f]{24}$/);
     expect(t.status).toBe("pending");
     expect(t.checkoutUrl).toContain(`/payments/mock/checkout/${t.reference}`);
+    expect((t as { inline: unknown }).inline).toBeNull(); // the mock has no in-app checkout
     await mock.completeCheckout(t.reference, "pay"); // paid at the provider, but no webhook and no check yet
     const polled = await app.inject({ method: "GET", url: `/wallet/topups/${t.reference}`, headers: as(u) });
     expect(polled.json().status).toBe("pending");
@@ -216,6 +217,37 @@ describe("top-ups: credited once, only on a verified confirmation", () => {
     await postWebhook(d);
     expect(await processWebhooks(s.reference)).toEqual(["topup:credited"]);
     expect(await cash(v)).toBe(kobo(500));
+  });
+
+  it("a Paystack top-up carries its access code for the in-app popup; a top-up that's no longer payable carries none", async () => {
+    // Paystack's HTTP faked at fetch (its test key only, never a call out): initialize answers with a hosted checkout.
+    const accessCode = `ac${randomUUID().replace(/-/g, "")}`;
+    const realFetch = globalThis.fetch;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (!url.startsWith("https://api.paystack.co/")) return realFetch(input, init);
+      expect(url).toBe("https://api.paystack.co/transaction/initialize");
+      return new Response(JSON.stringify({ status: true, message: "ok", data: { authorization_url: `https://checkout.paystack.com/${accessCode}`, access_code: accessCode } }), { status: 200 });
+    });
+    process.env.PAYSTACK_SECRET_KEY = "sk_test_int_inline";
+    resetProviders();
+    try {
+      await settings({ collections: "paystack" });
+      const u = await makeUser(nextName("tpinline"), { email: `inline${n}@contestly-int.ng` });
+      const res = await app.inject({ method: "POST", url: "/wallet/topups", headers: as(u), payload: { amountKobo: kobo(500) } });
+      expect(res.statusCode, res.body).toBe(201);
+      const t = res.json();
+      expect([t.status, t.checkoutUrl, t.inline]).toEqual(["pending", `https://checkout.paystack.com/${accessCode}`, { provider: "paystack", accessCode }]);
+      expect((await app.inject({ method: "GET", url: `/wallet/topups/${t.reference}`, headers: as(u) })).json().inline).toEqual({ provider: "paystack", accessCode });
+      await db.update(topups).set({ status: "expired" }).where(eq(topups.reference, t.reference));
+      expect((await app.inject({ method: "GET", url: `/wallet/topups/${t.reference}`, headers: as(u) })).json()).toMatchObject({ status: "expired", checkoutUrl: null, inline: null });
+    } finally {
+      fetchSpy.mockRestore();
+      await settings({ collections: "mock" });
+      delete process.env.PAYSTACK_SECRET_KEY;
+      resetProviders();
+      mock = mockControlsOrNull()!;
+    }
   });
 
   it("the provider gets the account's verified email; without one: email_required, never a placeholder", async () => {

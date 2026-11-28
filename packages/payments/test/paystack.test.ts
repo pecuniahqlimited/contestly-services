@@ -4,7 +4,7 @@
  */
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { paystackProvider, paystackTransferFeeKobo, type Fetch } from "../src/providers/paystack.js";
+import { paystackInlineFrom, paystackProvider, paystackTransferFeeKobo, type Fetch } from "../src/providers/paystack.js";
 import { ProviderRefusal } from "../src/types.js";
 
 const SECRET = "sk_test_unit";
@@ -32,6 +32,17 @@ describe("collections", () => {
     expect(out.checkoutUrl).toBe("https://checkout.paystack.com/abc");
     expect(calls[0]).toMatchObject({ method: "POST", url: "https://api.paystack.co/transaction/initialize", auth: `Bearer ${SECRET}` });
     expect(calls[0].body).toEqual({ email: "a@b.c", amount: 50_000, currency: "NGN", reference: "tp-1", callback_url: "contestly://wallet", metadata: { userId: "u1", reference: "tp-1" } });
+  });
+
+  it("reads the access code from its own checkout URL for the in-app popup, and nothing else", () => {
+    expect(paystackInlineFrom("https://checkout.paystack.com/0peioxfhpn4v1tr")).toEqual({ provider: "paystack", accessCode: "0peioxfhpn4v1tr" });
+    expect(fake(() => ok({})).p.collection!.inlineFrom!("https://checkout.paystack.com/abc")).toEqual({ provider: "paystack", accessCode: "abc" });
+    for (const url of [
+      "http://localhost:4000/payments/mock/checkout/tp-0123456789abcdef01234567", // the mock's
+      "http://checkout.paystack.com/abc", "https://checkout.paystack.com/", "https://checkout.paystack.com/abc/def",
+      "https://checkout.paystack.com/abc?x=1", "https://checkout.paystack.com.evil.ng/abc", "https://evil.ng/https://checkout.paystack.com/abc",
+      "https://checkout.paystack.com/ab-c", " https://checkout.paystack.com/abc", "",
+    ]) expect(paystackInlineFrom(url), url).toBeNull();
   });
 
   const start = (p: ReturnType<typeof fake>["p"], email: string) => p.collection!.createTopup({ reference: "tp-1", amountKobo: 50_000, currency: "NGN", userId: "u", email, returnUrl: null });

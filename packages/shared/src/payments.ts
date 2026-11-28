@@ -183,10 +183,18 @@ export const walletLimitsSchema = z.object({
   }),
 });
 export type WalletLimits = z.infer<typeof walletLimitsSchema>;
+/**
+ * What the app needs to open the provider's checkout in-app instead of redirecting (Paystack InlineJS,
+ * resumeTransaction(accessCode)). Only a convenience: the popup's success is a hint, never a credit.
+ */
+export const inlineCheckoutSchema = z.object({ provider: z.literal("paystack"), accessCode: z.string() });
+export type InlineCheckout = z.infer<typeof inlineCheckoutSchema>;
 export const topupSchema = z.object({
   reference: z.string(), amountKobo: kobo, currency: z.literal(CURRENCY), status: z.enum(TOPUP_STATUSES),
-  /** Where to send the person to pay; null once it's no longer payable. */
+  /** Where to send the person to pay; null once it's no longer payable. Always the fallback when inline is null or fails. */
   checkoutUrl: z.string().nullable(),
+  /** The same checkout as an in-app popup, when the provider has one and the top-up is still payable; else null. */
+  inline: inlineCheckoutSchema.nullable(),
   /** The last attempt was declined; the checkout is still open, so the app can say "try again or another card". */
   attemptFailed: z.boolean(),
   createdAt: z.string(), creditedAt: z.string().nullable(),

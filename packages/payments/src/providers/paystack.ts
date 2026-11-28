@@ -10,7 +10,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { Bank, CheckStatus, DateRange, Headers, PaymentProvider, ProviderCheck, ProviderRecord, WebhookEvent } from "../types.js";
 import { ProviderRefusal, assertDeliverableEmail, unknownCheck } from "../types.js";
-import { feeFromTiers, type FeeTier } from "@contestly/shared";
+import { feeFromTiers, type FeeTier, type InlineCheckout } from "@contestly/shared";
 
 export const PAYSTACK = "paystack";
 const BASE_URL = "https://api.paystack.co";
@@ -34,6 +34,13 @@ const DEFINITE_TRANSFER_REFUSALS = [
 ];
 
 export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ status: number; text(): Promise<string> }>;
+/** Paystack's hosted checkout is https://checkout.paystack.com/<access_code>; InlineJS resumes it by that code. */
+const CHECKOUT_URL = /^https:\/\/checkout\.paystack\.com\/([A-Za-z0-9]+)$/;
+export function paystackInlineFrom(checkoutUrl: string): InlineCheckout | null {
+  const m = CHECKOUT_URL.exec(checkoutUrl);
+  return m ? { provider: PAYSTACK, accessCode: m[1]! } : null;
+}
+
 export interface PaystackOptions { secretKey: string; fetch?: Fetch; baseUrl?: string }
 
 interface Answer { http: number; ok: boolean; message: string; data: any }
@@ -130,6 +137,7 @@ export function paystackProvider(opts: PaystackOptions): PaymentProvider {
         if (!a.ok || typeof a.data?.authorization_url !== "string") throw new Error(`paystack initialize: ${a.http} ${a.message}`);
         return { checkoutUrl: a.data.authorization_url };
       },
+      inlineFrom: paystackInlineFrom,
       async verifyTopup(reference) {
         return readAnswer(reference, await attempt("GET", `/transaction/verify/${encodeURIComponent(reference)}`), fromCharge);
       },

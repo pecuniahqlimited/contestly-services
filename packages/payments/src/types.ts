@@ -2,7 +2,7 @@
  * The provider interfaces (ADR 0013). Everything outside src/providers speaks these types; a provider maps
  * its own codes into them, and anything it can't map is "unknown" — never success, never failure.
  */
-import type { FeeTier } from "@contestly/shared";
+import type { FeeTier, InlineCheckout } from "@contestly/shared";
 
 /**
  * What a provider says about one top-up or transfer, by our reference.
@@ -38,6 +38,8 @@ export interface StartTopup { reference: string; amountKobo: number; currency: "
 export interface CollectionProvider {
   /** Ask the provider to start a payment for our reference; returns where to send the person to pay. Throws if it can't. */
   createTopup(input: StartTopup): Promise<{ checkoutUrl: string }>;
+  /** Providers with an in-app checkout: read it from the checkout URL createTopup gave. Null when the URL isn't one of theirs. */
+  inlineFrom?(checkoutUrl: string): InlineCheckout | null;
   /** A fresh, server-to-server read of the payment by our reference. Never throws: trouble is "unknown". */
   verifyTopup(reference: string): Promise<ProviderCheck>;
   listTopups(range: DateRange): Promise<ProviderRecord[]>;

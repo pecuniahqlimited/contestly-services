@@ -13,19 +13,25 @@
 import { randomBytes } from "node:crypto";
 import { and, desc, eq, isNull, lt } from "drizzle-orm";
 import { isWalletFrozen, db, moneyTransaction, getPaymentsConfig, ledger, topups, users, type Topup, type Tx, type User, adminAlert } from "@contestly/db";
-import { WALLET_FROZEN, BELOW_MINIMUM, CURRENCY, EMAIL_REQUIRED, LIMIT_REACHED, PAYMENTS_PAUSED, PROVIDER_UNAVAILABLE, SIGN_UP_REQUIRED, TOPUP_REFUSED, type TopupView } from "@contestly/shared";
+import { WALLET_FROZEN, BELOW_MINIMUM, CURRENCY, EMAIL_REQUIRED, LIMIT_REACHED, PAYMENTS_PAUSED, PROVIDER_UNAVAILABLE, SIGN_UP_REQUIRED, TOPUP_REFUSED, type InlineCheckout, type TopupView } from "@contestly/shared";
 import { backoffMs, paymentsError, ONCE_PER_THING_SECONDS } from "./common.js";
 import { currentSettings } from "./settings.js";
-import { providerNamed } from "./providers/index.js";
+import { providerNamed, providerOrNull } from "./providers/index.js";
 import { topupsTodayKobo } from "./limits.js";
 import { ProviderRefusal, unknownCheck, type ProviderCheck, type WebhookEvent } from "./types.js";
 
 /** Paystack allows letters, digits, "-", "." and "=" in a reference; ours is tp- and 24 hex digits. */
 const newReference = () => `tp-${randomBytes(12).toString("hex")}`;
 
+/** The in-app checkout for a payable top-up, read by the provider that created it (only it knows its URL shape). */
+function inlineCheckout(t: Topup): InlineCheckout | null {
+  if (t.status !== "pending" || !t.checkoutUrl) return null;
+  return providerOrNull(t.provider)?.collection?.inlineFrom?.(t.checkoutUrl) ?? null;
+}
+
 export const topupView = (t: Topup): TopupView => ({
   reference: t.reference, amountKobo: t.amountKobo, currency: CURRENCY, status: t.status,
-  checkoutUrl: t.status === "pending" ? t.checkoutUrl : null, attemptFailed: t.status === "pending" && !!t.attemptFailedAt, createdAt: t.createdAt.toISOString(), creditedAt: t.creditedAt?.toISOString() ?? null,
+  checkoutUrl: t.status === "pending" ? t.checkoutUrl : null, inline: inlineCheckout(t), attemptFailed: t.status === "pending" && !!t.attemptFailedAt, createdAt: t.createdAt.toISOString(), creditedAt: t.creditedAt?.toISOString() ?? null,
   creditedKobo: t.status === "succeeded" ? (t.creditedKobo ?? t.amountKobo) : null,
 });
 

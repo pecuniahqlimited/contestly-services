@@ -76,6 +76,9 @@ export function providerNamed(name: string): PaymentProvider {
   return p;
 }
 
+/** A configured provider by name, or null: for reads that can do without it (a view's extras). */
+export const providerOrNull = (name: string): PaymentProvider | null => providers().get(name) ?? null;
+
 /** The default when no admin has chosen: env, else the mock when the dev tools are on, else Paystack. */
 export const defaultProviderName = (env: Env = process.env) => env.PAYMENTS_PROVIDER || (paymentsDevTools(env) ? MOCK : "paystack");
 
