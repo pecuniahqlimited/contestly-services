@@ -304,6 +304,11 @@ export const parties = pgTable("parties", {
   questionSeconds: integer("question_seconds").notNull().default(15),
   funding: fundingKind("funding").notNull(),
   hostPoolKobo: integer("host_pool_kobo").notNull().default(0),
+  /**
+   * The platform fee on the host's cash prize (ADR 0020 §6), worked out at creation from the party's copy of the
+   * limits (platformFeeKobo) and held with the prize under party_fund:<id>; taken at settlement, released on a cancel.
+   */
+  feeKobo: integer("fee_kobo").notNull().default(0),
   /** Goods (a product, an experience) are a fulfilment state machine per winning place, never a ledger entry; their prizes are party_prizes. */
   prizeKind: prizeKind("prize_kind").notNull().default("cash"),
   /** The split's shares by place (SPLITS in shared); host cash and pooled pots are paid by it, goods use its number of places. */

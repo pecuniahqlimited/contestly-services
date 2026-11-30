@@ -240,6 +240,8 @@ export function partyChatFromOutside(party: { status: string; endedAt: Date | nu
 /** Profanity in chat is masked, not refused (one list, shared with the question filter). Whole words only. */
 const PROFANITY_RE = new RegExp(`\\b(${PROFANITY.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`, "gi");
 export const maskProfanity = (text: string) => text.replace(PROFANITY_RE, (w) => w[0] + "*".repeat(w.length - 1));
+/** Whether the text holds a word chat would mask: a host's question that does is refused (ADR 0020 §8). */
+export const hasProfanity = (text: string) => new RegExp(PROFANITY_RE.source, "i").test(text);
 
 /** The two people in a DM, as one key: a pair has one thread whoever writes first. */
 export const dmKey = (a: string, b: string) => [a, b].sort().join(":");

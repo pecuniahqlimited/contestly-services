@@ -484,6 +484,13 @@
       "when": 1796056092145,
       "tag": "0068_challenge_expired_at",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1796074026736,
+      "tag": "0069_party_fee",
+      "breakpoints": true
     }
   ]
 }

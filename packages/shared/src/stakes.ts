@@ -40,6 +40,11 @@ const MIN_SEATS = 2;
  * copy of them; changing the limits never touches a party that already exists.
  */
 export const partyLimitsSchema = z.object({
+  /**
+   * Entry fees and pooled pots (ADR 0020): switched off, so a party is free or host-funded. The pooled code (entry
+   * charge, seat refunds, the pooled split, the rake) stays behind this switch so it can return without a rebuild.
+   */
+  entriesEnabled: z.boolean().default(false),
   entryMinKobo: z.number().int().positive(),
   entryMaxKobo: z.number().int().positive(),
   seatsMin: z.number().int().min(MIN_SEATS),
@@ -50,12 +55,21 @@ export const partyLimitsSchema = z.object({
   entryPicksKobo: z.array(z.number().int().positive()).max(MAX_QUICK_PICKS),
   seatPicks: z.array(z.number().int().min(MIN_SEATS)).max(MAX_QUICK_PICKS),
   splits: z.array(z.enum(SPLIT_IDS as [SplitId, ...SplitId[]])).min(1),
+  /**
+   * The platform fee on a host's cash prize (ADR 0020 §6): a rate in basis points, kept between a minimum and a
+   * maximum (null: none), charged to the host on top of the prize and held with it. Goods carry none (open question 7).
+   */
+  feeBps: z.number().int().min(0).max(BPS / 2).default(0),
+  feeMinKobo: z.number().int().min(0).default(0),
+  feeMaxKobo: z.number().int().min(0).nullable().default(null),
 }).refine((l) => l.entryMinKobo <= l.entryMaxKobo, { message: "the lowest entry is above the highest", path: ["entryMinKobo"] })
   .refine((l) => l.seatsMin <= l.seatsMax, { message: "the fewest seats is above the most", path: ["seatsMin"] })
   .refine((l) => l.hostPrizeMinKobo <= l.hostPrizeMaxKobo, { message: "the smallest prize is above the biggest", path: ["hostPrizeMinKobo"] })
-  .refine((l) => new Set(l.splits).size === l.splits.length, { message: "a split is listed twice", path: ["splits"] });
+  .refine((l) => new Set(l.splits).size === l.splits.length, { message: "a split is listed twice", path: ["splits"] })
+  .refine((l) => l.feeMaxKobo === null || l.feeMinKobo <= l.feeMaxKobo, { message: "the smallest fee is above the biggest", path: ["feeMinKobo"] });
 export type PartyLimits = z.infer<typeof partyLimitsSchema>;
 export const DEFAULT_PARTY_LIMITS: PartyLimits = {
+  entriesEnabled: false,
   entryMinKobo: toKobo(50),
   entryMaxKobo: toKobo(10_000),
   seatsMin: 2,
@@ -65,7 +79,22 @@ export const DEFAULT_PARTY_LIMITS: PartyLimits = {
   entryPicksKobo: [100, 200, 500, 1_000, 2_000].map(toKobo),
   seatPicks: [4, 6, 10, 20, 50],
   splits: ["winner", "70_30", "60_30_10"],
+  // The starting fee is 0% (ADR 0020, row 2b): set in the console, never in code.
+  feeBps: 0,
+  feeMinKobo: 0,
+  feeMaxKobo: null,
 };
+
+/**
+ * The platform fee on a host's cash prize, by the party's own copy of the limits: the rate, then the minimum and the
+ * maximum. Nothing on goods, and nothing on no prize. The one place the fee is worked out (create, the Stakes
+ * preview, settlement reads what create stored).
+ */
+export function platformFeeKobo(s: { funding: "pooled" | "host"; prizeKind: PrizeKind; hostPoolKobo: number }, l: Pick<PartyLimits, "feeBps" | "feeMinKobo" | "feeMaxKobo">): number {
+  if (s.funding !== "host" || isGoods(s.prizeKind) || s.hostPoolKobo <= 0) return 0;
+  const rated = Math.max(Math.floor((s.hostPoolKobo * l.feeBps) / BPS), l.feeMinKobo);
+  return l.feeMaxKobo === null ? rated : Math.min(rated, l.feeMaxKobo);
+}
 
 /** The limits as hosts see them: quick picks outside their range dropped. */
 export const visibleLimits = (l: PartyLimits): PartyLimits => ({
@@ -97,6 +126,7 @@ export type StakesInput = {
 
 /** Why stakes are refused, in the order the Stakes scene shows its fields. */
 export const STAKES_ERRORS = [
+  "entries_disabled",
   "entry_out_of_range",
   "prize_needs_verified_brand",
   "host_prize_out_of_range",
@@ -119,6 +149,8 @@ export function checkStakes(s: StakesInput, limits: PartyLimits, canOfferGoods: 
   const goods = s.funding === "host" && isGoods(s.prizeKind);
   // A free party has nothing to split, so its split is ignored: any split, and no extra seat needed.
   const free = s.funding === "pooled" && s.entryKobo === 0;
+  // Entries are switched off (ADR 0020): a party is free or host-funded.
+  if (s.funding === "pooled" && s.entryKobo > 0 && !limits.entriesEnabled) errors.add("entries_disabled");
   // Entry 0 is a free party, played for bragging rights; the limits only bound an entry that's charged.
   if (s.funding === "pooled" && s.entryKobo > 0 && !within(s.entryKobo, limits.entryMinKobo, limits.entryMaxKobo)) errors.add("entry_out_of_range");
   if (goods && !canOfferGoods) errors.add("prize_needs_verified_brand");

@@ -4,6 +4,7 @@
  * config, rules and the safety filter) into the app's startup; templates.ts re-exports all of it.
  */
 import { z } from "zod";
+export { templateIdSchema, templateRefSchema, type TemplateRef } from "./partyQuestions.js";
 
 /** Three wrong options beside the host's right one. */
 export const DISTRACTOR_COUNT = 3;
@@ -30,9 +31,4 @@ export const hostQuestionSchema = z.object({
 }, { message: "the answer and the three wrong options must all be different", path: ["distractors"] });
 export type HostQuestion = z.infer<typeof hostQuestionSchema>;
 
-/** A template's id (and an occasion's): lowercase letters, digits, _ or -. */
-export const templateIdSchema = z.string().trim().regex(/^[a-z0-9_-]{1,40}$/, "lowercase letters, digits, _ or -");
 
-/** POST /parties `template`: which template, and the version the builder showed (it must still exist in that version). */
-export const templateRefSchema = z.object({ id: templateIdSchema, version: z.number().int().positive() });
-export type TemplateRef = z.infer<typeof templateRefSchema>;

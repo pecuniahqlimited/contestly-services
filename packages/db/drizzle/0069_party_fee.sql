@@ -1,0 +1,1 @@
+ALTER TABLE "parties" ADD COLUMN "fee_kobo" integer DEFAULT 0 NOT NULL;

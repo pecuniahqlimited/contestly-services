@@ -21,6 +21,7 @@ export * from "./nudges.js";
 export * from "./moderation.js";
 export * from "./nameFilter.js";
 export * from "./hostQuestion.js";
+export * from "./partyQuestions.js";
 export * from "./templates.js";
 export * from "./brandRoles.js";
 export * from "./brands.js";
@@ -76,6 +77,12 @@ export const partyConfigSchema = z.object({
   hostCutBps: z.number().int().min(0).max(5000),
   /** What hosts may choose in the Stakes scene: entry, seats, host cash prize, quick picks and splits. */
   limits: partyLimitsSchema,
+  /**
+   * Coins for hosting (ADR 0020 §7): bonus coins (kobo) to the public host of a party that counts (ADR 0012's
+   * real-player rule), paid by the worker after settlement, at most `hostingCoinsPerDay` parties a Lagos day.
+   */
+  hostingCoinsKobo: z.number().int().min(0).default(0),
+  hostingCoinsPerDay: z.number().int().min(0).max(100).default(3),
 });
 export type PartyConfig = z.infer<typeof partyConfigSchema>;
 
@@ -99,6 +106,9 @@ export const DEFAULT_PARTY_CONFIG: PartyConfig = {
   rakeBps: 1000,
   hostCutBps: 0,
   limits: DEFAULT_PARTY_LIMITS,
+  // Coins for hosting start at 0 (row 2b): set in the console.
+  hostingCoinsKobo: 0,
+  hostingCoinsPerDay: 3,
 };
 
 /**

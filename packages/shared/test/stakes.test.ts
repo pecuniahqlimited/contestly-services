@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { afterRake, checkStakes, DEFAULT_PARTY_LIMITS as limits, kobo, partyLimitsSchema, placeShares, rakePercent, splitIdOf, visibleLimits, type StakesInput } from "../src/index.js";
+import { afterRake, checkStakes, DEFAULT_PARTY_LIMITS, platformFeeKobo, kobo, partyLimitsSchema, placeShares, rakePercent, splitIdOf, visibleLimits, type StakesInput } from "../src/index.js";
 
+// The pooled path is switched off by default (ADR 0020); these cases test it behind the switch.
+const limits = { ...DEFAULT_PARTY_LIMITS, entriesEnabled: true };
 const pooled: StakesInput = { funding: "pooled", entryKobo: kobo(200), maxPlayers: 6, split: "winner", prizeKind: "cash", hostPoolKobo: 0, places: [] };
 const hostCash: StakesInput = { ...pooled, funding: "host", entryKobo: 0, hostPoolKobo: kobo(10_000), split: "70_30" };
 const goods: StakesInput = { ...hostCash, hostPoolKobo: 0, prizeKind: "product", split: "60_30_10", places: [{ text: "A PlayStation 5" }, { text: "Headphones" }, { text: "A hoodie" }] };
@@ -51,6 +53,32 @@ describe("checkStakes", () => {
   it("lists every error in the order the scene shows its fields", () => {
     expect(checkStakes({ ...goods, maxPlayers: 1, places: [] }, { ...limits, splits: ["winner"] }, false))
       .toEqual(["prize_needs_verified_brand", "prizes_incomplete", "seats_out_of_range", "split_not_allowed", "split_needs_seats"]);
+  });
+});
+
+describe("entries switched off (ADR 0020)", () => {
+  it("refuses an entry fee, never a free or host-funded party", () => {
+    expect(checkStakes(pooled, DEFAULT_PARTY_LIMITS, false)).toEqual(["entries_disabled"]);
+    expect(checkStakes({ ...pooled, entryKobo: 0 }, DEFAULT_PARTY_LIMITS, false)).toEqual([]);
+    expect(checkStakes(hostCash, DEFAULT_PARTY_LIMITS, false)).toEqual([]);
+  });
+});
+
+describe("platform fee", () => {
+  const fee = (bps: number, min: number, max: number | null) => ({ feeBps: bps, feeMinKobo: min, feeMaxKobo: max });
+  it("starts at nothing", () => expect(platformFeeKobo(hostCash, DEFAULT_PARTY_LIMITS)).toBe(0));
+  it("takes the rate, floored, then the minimum and the maximum", () => {
+    expect(platformFeeKobo({ ...hostCash, hostPoolKobo: 10_001 }, fee(1000, 0, null))).toBe(1_000);
+    expect(platformFeeKobo(hostCash, fee(100, kobo(500), null))).toBe(kobo(500));
+    expect(platformFeeKobo(hostCash, fee(5000, 0, kobo(1_000)))).toBe(kobo(1_000));
+  });
+  it("charges nothing on goods, a pooled pot or no prize", () => {
+    expect(platformFeeKobo(goods, fee(1000, kobo(100), null))).toBe(0);
+    expect(platformFeeKobo(pooled, fee(1000, kobo(100), null))).toBe(0);
+    expect(platformFeeKobo({ ...hostCash, hostPoolKobo: 0 }, fee(1000, kobo(100), null))).toBe(0);
+  });
+  it("refuses a minimum above the maximum", () => {
+    expect(partyLimitsSchema.safeParse({ ...limits, feeMinKobo: 500, feeMaxKobo: 100 }).success).toBe(false);
   });
 });
 
