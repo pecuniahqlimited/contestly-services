@@ -24,6 +24,16 @@ New env with this release (ADR 0013): `PAYSTACK_SECRET_KEY` (a `sk_test_…` key
 `PAYMENTS_RETURN_URL`, optionally `PAYMENTS_WEBHOOK_IP_ALLOWLIST`. Staging and production leave
 `PAYMENTS_DEV_TOOLS` unset (and set `NODE_ENV=production` in production).
 
+## 0067 (challenges become Climb head-to-heads) — stop, migrate, start
+
+0067 drops `party_challenges` and `party_challenge_invitees` (ADR 0020 decision 13, roadmap row 2c). An old API
+instance reads them on every party detail and chat page, and an old worker on every party start, so an old
+instance left running after the migration fails those requests and jobs. Stop the API, realtime and worker,
+run `npm run db:migrate` (0067 and 0068), and start them on the new code. Old party challenges still open become
+ordinary private parties (they start at their `startsAt` with whoever is seated); the delayed `challenge_expire`,
+`challenge_remind` and `challenge_ready` party jobs they queued match no handler and complete doing nothing.
+Before go-live nothing outside dev has any.
+
 ## Operations: payments break-glass
 
 Not a migration, but it needs the same access. The payments console needs at least two unbanned
