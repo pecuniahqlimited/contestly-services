@@ -11,7 +11,7 @@ import {
 import {
   crewInviteAnswerResponseSchema, crewInvitedResponseSchema, crewLeaveResponseSchema, crewRemoveResponseSchema, crewRoleResponseSchema, DEFAULT_SOCIAL_CONFIG, lagosDay,
 } from "@contestly/shared";
-import { as, makeUser, testApp } from "./harness.js";
+import { as, hostQuestions, makeUser, testApp } from "./harness.js";
 
 let app: Awaited<ReturnType<typeof testApp>>["app"];
 let ada: User, kemi: User, tunde: User, zee: User, stranger: User, guest: User;
@@ -22,7 +22,7 @@ const contact = (a: User, b: User) => db.insert(contactMatches).values({ userId:
 /** A finished party written straight to the database, with these seats and ranks. */
 async function finishedParty(host: User, seats: [User, number][], over: Partial<typeof parties.$inferInsert> = {}): Promise<Party> {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: "Test party", brief: "general knowledge", category: "General knowledge", entryKobo: 0, maxPlayers: 10,
+    createdByUserId: host.id, title: "Test party", category: "General knowledge", entryKobo: 0, maxPlayers: 10,
     funding: "pooled", split: [100], status: "finished", startsAt: new Date(), endedAt: new Date(), ...over,
   }).returning();
   for (const [u, rank] of seats) await db.insert(partyPlayers).values({ partyId: p.id, userId: u.id, rank, score: 100 - rank });
@@ -168,16 +168,20 @@ describe("the feed", () => {
 });
 
 describe("rematch", () => {
-  it("is one party everyone lands in, open only to who played", async () => {
-    const p = await finishedParty(ada, [[ada, 1], [kemi, 2], [tunde, 3]], { title: "Friday night" });
-    expect((await app.inject({ method: "POST", url: `/parties/${p.id}/rematch`, headers: as(zee) })).json().error).toBe("not_in_party");
-    const first = await app.inject({ method: "POST", url: `/parties/${p.id}/rematch`, headers: as(kemi) });
+  it("is one party everyone lands in, started by the host's team with new questions", async () => {
+    const p = await finishedParty(ada, [[kemi, 1], [tunde, 2]], { title: "Friday night" });
+    const rematch = (u: User, payload?: object) => app.inject({ method: "POST", url: `/parties/${p.id}/rematch`, headers: as(u), ...(payload ? { payload } : {}) });
+    expect((await rematch(zee, { questions: hostQuestions() })).json().error).toBe("host_team_only");
+    expect((await rematch(kemi, { questions: hostQuestions() })).json().error).toBe("host_team_only"); // a player never starts one
+    expect((await rematch(ada, { questions: hostQuestions(2) })).statusCode).toBe(400); // at least three
+    const first = await rematch(ada, { questions: hostQuestions() });
     expect(first.statusCode).toBe(201);
-    const again = await app.inject({ method: "POST", url: `/parties/${p.id}/rematch`, headers: as(tunde) });
+    const again = await rematch(ada, { questions: hostQuestions() });
     expect(again.json()).toEqual({ partyId: first.json().partyId, created: false });
     const [r] = await db.select().from(parties).where(eq(parties.id, first.json().partyId));
-    expect(r).toMatchObject({ title: "Rematch: Friday night", rematchOf: p.id, funding: "pooled" });
+    expect(r).toMatchObject({ title: "Rematch: Friday night", rematchOf: p.id, funding: "pooled", questionCount: 3 });
     const invited = await db.select({ id: partyInvites.inviteeId }).from(partyInvites).where(eq(partyInvites.partyId, r.id));
-    expect(invited.map((i) => i.id).sort()).toEqual([ada.id, tunde.id].sort());
+    expect(invited.map((i) => i.id).sort()).toEqual([kemi.id, tunde.id].sort());
   });
 });
+

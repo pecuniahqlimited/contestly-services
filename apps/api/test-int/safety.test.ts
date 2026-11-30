@@ -17,7 +17,7 @@ import { addBankAccount, createTopup, requestPayout, resolveAccount, type KeyVal
 import { DEFAULT_CHAT_CONFIG, DEFAULT_SAFETY_CONFIG, kobo, type ChatMessage, type ReportBody } from "@contestly/shared";
 import { applyBanEffects } from "../../worker/src/banEffects.js";
 import { suggestedCorners } from "../src/corners.js";
-import { as, finishedRunToday, makeUser, tag, testApp } from "./harness.js";
+import { as, finishedRunToday, hostQuestions, makeUser, tag, testApp } from "./harness.js";
 
 let app: Awaited<ReturnType<typeof testApp>>["app"];
 let admin: User;
@@ -36,8 +36,8 @@ const inHour = () => new Date(Date.now() + 3_600_000);
 
 async function party(host: User, opts: { entryKobo?: number; visibility?: "public" | "private" } = {}) {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: "Safety test", brief: "general knowledge", category: "General knowledge", entryKobo: opts.entryKobo ?? 0,
-    maxPlayers: 10, funding: "pooled", split: [100], status: "open", startsAt: inHour(), questionsStatus: "ready", visibility: opts.visibility ?? "public",
+    createdByUserId: host.id, title: "Safety test", category: "General knowledge", entryKobo: opts.entryKobo ?? 0,
+    maxPlayers: 10, funding: "pooled", split: [100], status: "open", startsAt: inHour(), visibility: opts.visibility ?? "public",
   }).returning();
   await joinPartyThread(db, p.id, host.id);
   return p;
@@ -271,19 +271,17 @@ describe("reports", () => {
     expect((await report(reporter, { target: { type: "party", id: hidden.id }, reason: "hate" })).json().error).toBe("not_found");
   });
 
-  it("a voice note: by its id or its line, the same item as its transcript", async () => {
+  it("a voice note: by its id or its line, the same item, with its audio for the admin (ADR 0020: no transcript)", async () => {
     const p = await party(host);
     const t = await seat(p, author);
     await seat(p, reporter);
     const [note] = await db.insert(voiceNotes).values({ threadId: t, userId: author.id, objectKey: `voice/${t}/${randomUUID()}`, contentType: "audio/mp4", bytes: 1000, durationMs: 3000 }).returning();
     const line = await say(author, t, "", { voiceNoteId: note.id });
-    await db.insert(moderationItems).values({ kind: "voice_note", refId: note.id, userId: author.id, threadId: t, transcript: "mock transcript", provider: "mock" }); // what the worker writes
     expect((await report(reporter, { target: { type: "message", id: line.id }, reason: "harassment" })).statusCode).toBe(201);
     expect((await report(host, { target: { type: "voice_note", id: note.id }, reason: "harassment" })).statusCode).toBe(201);
     const it = await item("voice_note", note.id);
-    expect(it).toMatchObject({ transcript: "mock transcript", reportCount: 2, snapshot: { voiceNoteId: note.id, messageId: line.id } });
+    expect(it).toMatchObject({ reportCount: 2, snapshot: { voiceNoteId: note.id, messageId: line.id } });
     const detail = (await app.inject({ url: `/admin/moderation/${it.id}`, headers: as(admin) })).json();
-    expect(detail.voice).toMatchObject({ transcript: "mock transcript", provider: "mock" });
     expect(detail.voice.audioUrl).toContain(note.objectKey);
     expect(detail.context.find((c: { reported: boolean }) => c.reported).id).toBe(line.id);
   });
@@ -399,24 +397,24 @@ describe("the moderation queue", () => {
     expect(await db.select().from(adminActions).where(and(eq(adminActions.targetId, r.item.id), eq(adminActions.action, "moderation.dismiss")))).toHaveLength(1);
   });
 
-  it("bulk dismiss: by filter (transcripts nobody reported) or by ids, each logged; a held item shows again", async () => {
+  it("bulk dismiss: by filter (voice-note items nobody reported) or by ids, each logged; a held item shows again", async () => {
     const bulk = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: "/admin/moderation/bulk-dismiss", headers: as(admin), payload });
     const author = await person("bulkv");
-    const transcripts = await db.insert(moderationItems).values([1, 2].map(() => ({ kind: "voice_note", refId: randomUUID(), userId: author.id, transcript: "hello" }))).returning();
+    const unreported = await db.insert(moderationItems).values([1, 2].map(() => ({ kind: "voice_note", refId: randomUUID(), userId: author.id }))).returning();
     const reportedOne = await reported("bulkr");
-    const out = await bulk({ filter: { type: "voice_note", unreported: true }, reason: "transcripts carried over from the old queue" });
+    const out = await bulk({ filter: { type: "voice_note", unreported: true }, reason: "carried over from the old queue" });
     expect(out.statusCode, out.body).toBe(200);
-    expect(out.json().dismissed).toEqual(expect.arrayContaining(transcripts.map((t) => t.id)));
+    expect(out.json().dismissed).toEqual(expect.arrayContaining(unreported.map((t) => t.id)));
     expect(out.json().dismissed).not.toContain(reportedOne.item.id);
-    for (const t of transcripts) expect((await item("voice_note", t.refId))).toMatchObject({ status: "dismissed", resolution: "dismiss", resolvedByUserId: admin.id });
-    const logged = await db.select().from(adminActions).where(and(eq(adminActions.targetId, transcripts[0].id), eq(adminActions.action, "moderation.dismiss")));
-    expect(logged).toMatchObject([{ reason: "transcripts carried over from the old queue", after: { bulk: true } }]);
+    for (const t of unreported) expect((await item("voice_note", t.refId))).toMatchObject({ status: "dismissed", resolution: "dismiss", resolvedByUserId: admin.id });
+    const logged = await db.select().from(adminActions).where(and(eq(adminActions.targetId, unreported[0].id), eq(adminActions.action, "moderation.dismiss")));
+    expect(logged).toMatchObject([{ reason: "carried over from the old queue", after: { bulk: true } }]);
 
     const held = await reported("bulkh");
     await db.update(moderationItems).set({ heldAt: new Date() }).where(eq(moderationItems.id, held.item.id));
     await db.update(chatMessages).set({ hiddenAt: new Date() }).where(eq(chatMessages.id, held.line.id));
-    const byIds = await bulk({ ids: [held.item.id, transcripts[0].id], reason: "banter" });
-    expect(byIds.json()).toEqual({ dismissed: [held.item.id], more: false }); // the transcript wasn't open any more
+    const byIds = await bulk({ ids: [held.item.id, unreported[0].id], reason: "banter" });
+    expect(byIds.json()).toEqual({ dismissed: [held.item.id], more: false }); // the unreported item wasn't open any more
     expect(await history(held.host, held.t)).toContain("bulkh said something");
     expect(await notices(held.reps[0])).toMatchObject([{ outcome: "reviewed" }]);
 
@@ -570,7 +568,7 @@ describe("the name filter", () => {
     expect((await me({ displayName: "omo ale" })).json().error).toBe("name_not_allowed");
     const masked = (await me({ displayName: "Mumu Tolu", bio: "no werey here" })).json();
     expect(masked).toMatchObject({ displayName: "M*** Tolu", bio: "no w**** here" });
-    const created = await app.inject({ method: "POST", url: "/parties", headers: as(u), payload: { title: "Shege night", brief: "general knowledge", maxPlayers: 4, entryKobo: 0, funding: "pooled", split: "winner" } });
+    const created = await app.inject({ method: "POST", url: "/parties", headers: as(u), payload: { title: "Shege night", category: "General knowledge", questions: hostQuestions(), maxPlayers: 4, entryKobo: 0, funding: "pooled", split: "winner" } });
     expect(created.json().error).toBe("name_not_allowed");
     expect((await app.inject({ method: "POST", url: "/crews", headers: as(u), payload: { name: "Nyamiri squad" } })).json().error).toBe("name_not_allowed");
     const c = await unlockedCorner(u);

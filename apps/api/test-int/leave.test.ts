@@ -23,8 +23,8 @@ const inMinutes = (m: number) => new Date(Date.now() + m * 60_000);
 /** A party hosted (and, like a sealed host, sat in) by `host`. */
 async function party(host: User, opts: { entryKobo?: number; startsAt?: Date; status?: "open" | "live" | "finished" | "cancelled" } = {}) {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: "Leave test", brief: "general knowledge", category: "General knowledge", entryKobo: opts.entryKobo ?? 0,
-    maxPlayers: 10, funding: "pooled", split: [100], status: opts.status ?? "open", startsAt: opts.startsAt ?? inMinutes(60), questionsStatus: "ready",
+    createdByUserId: host.id, title: "Leave test", category: "General knowledge", entryKobo: opts.entryKobo ?? 0,
+    maxPlayers: 10, funding: "pooled", split: [100], status: opts.status ?? "open", startsAt: opts.startsAt ?? inMinutes(60),
   }).returning();
   await db.transaction(async (tx) => {
     if (p.entryKobo) await ledger.post(tx, { userId: host.id, kind: "cash", amountKobo: p.entryKobo, type: "topup", idempotencyKey: `t:leave:host:${p.id}` });

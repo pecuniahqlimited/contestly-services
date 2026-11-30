@@ -19,11 +19,14 @@ export async function offeredTemplates(): Promise<PartyTemplatesResponse> {
   return { version, templates: offered.map(({ hidden: _h, sample: _s, ...t }) => t) };
 }
 
-/** The template a party asked for, in the version the builder showed it. Refused if that version doesn't have it. */
+/**
+ * The template a party asked for, in the version the builder showed it. Refused if that version doesn't have it, or
+ * it isn't offered (hidden, or a sample in production): only what GET /party-templates offers can make a party.
+ */
 async function templateAt(ref: { id: string; version: number }): Promise<PartyTemplate> {
   const row = await partyTemplatesVersion(ref.version);
   const t = row?.config.templates.find((x) => x.id === ref.id);
-  if (!t) throw httpError(422, "template_not_found");
+  if (!t || t.hidden || (t.sample && !offerSamples())) throw httpError(422, "template_not_found");
   return t;
 }
 

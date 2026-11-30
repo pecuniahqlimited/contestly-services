@@ -40,7 +40,7 @@ const fresh = async (u: User) => (await db.select().from(users).where(eq(users.i
 
 async function openParty(host: User, seated: User[] = []) {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: "Open party", brief: "general knowledge", category: "General knowledge", entryKobo: 0, maxPlayers: 10,
+    createdByUserId: host.id, title: "Open party", category: "General knowledge", entryKobo: 0, maxPlayers: 10,
     funding: "pooled", split: [100], status: "open", startsAt: new Date(Date.now() + 3_600_000),
   }).returning();
   for (const u of seated) await db.insert(partyPlayers).values({ partyId: p.id, userId: u.id });

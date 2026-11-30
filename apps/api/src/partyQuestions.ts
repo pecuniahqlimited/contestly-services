@@ -58,9 +58,10 @@ export async function listPartyQuestions(partyId: string, user: User): Promise<H
 
 /** Add one at the end of the play order. */
 export async function addPartyQuestion(partyId: string, user: User, q: PartyQuestion) {
-  assertQuestionsClean([q]);
   return db.transaction(async (tx) => {
     const p = await lockForEditing(tx, partyId, user);
+    // Named by where it would go: the end of the play order.
+    assertQuestionsClean([q], p.questionCount);
     if (p.questionCount + 1 > MAX_PARTY_QUESTIONS) throw httpError(409, "too_many_questions");
     const [row] = await insertPartyQuestions(tx, p, [q], p.questionCount, user.id);
     await setCount(tx, partyId, p.questionCount + 1);

@@ -145,7 +145,7 @@ describe("making a challenge", () => {
 });
 
 describe("playing a challenge", () => {
-  it("plays the same rounds once; scores hidden until played; then the feed and the head-to-head, and no new nudge", async () => {
+  it("plays the same rounds once; scores hidden until played; then the feed, the head-to-head and the challenger's nudge", async () => {
     const ada = await person("ada");
     const kemi = await person("kemi");
     const source = await ownRun(ada); // missed at stage 1: no points
@@ -184,7 +184,28 @@ describe("playing a challenge", () => {
     expect((await call(kemi, "GET", `/users/${ada.handle}`)).json().headToHead).toEqual({ me: 1, them: 0, played: 1 });
     const [event] = await db.select().from(feedEvents).where(and(eq(feedEvents.userId, kemi.id), eq(feedEvents.kind, "challenge_played")));
     expect(event.data).toEqual({ challengeId: c.id, challengerHandle: ada.handle, challengerName: ada.displayName, outcome: "won" });
-    expect(await db.select().from(nudges).where(and(eq(nudges.refType, "challenge"), eq(nudges.refId, c.id)))).toHaveLength(1); // only kemi's challenge_received
+    // kemi's challenge_received, and ada hears kemi played (challenge_finished, never the score).
+    const about = await db.select().from(nudges).where(and(eq(nudges.refType, "challenge"), eq(nudges.refId, c.id)));
+    expect(about.map((x) => [x.userId, x.kind]).sort()).toEqual([[ada.id, "challenge_finished"], [kemi.id, "challenge_received"]].sort());
+  });
+
+  it("the challenger hears when someone finishes: one pending challenge_finished, a second player merged into it", async () => {
+    const ada = await person("ada", { displayName: "Ada" });
+    const kemi = await person("kemi", { displayName: "Kemi" });
+    const bola = await person("bola", { displayName: "Bola" });
+    const c = await challenge(ada, (await ownRun(ada)).id, [kemi, bola]);
+    expect(await nudgesOf(ada, "challenge_finished")).toEqual([]); // nothing until someone has played
+    await play(kemi, (await call(kemi, "POST", `/challenges/${c.id}/play`)).json().run.id, false);
+    const [one] = await nudgesOf(ada, "challenge_finished");
+    expect(one).toMatchObject({ status: "pending", refType: "challenge", refId: c.id, batchKey: `challenge_finished:${c.id}`, title: "Kemi played your challenge" });
+    expect(`${one.title} ${one.body}`).not.toMatch(/\d+ ?(points|pts)/); // never the score
+    await play(bola, (await call(bola, "POST", `/challenges/${c.id}/play`)).json().run.id, false);
+    const rows = await nudgesOf(ada, "challenge_finished");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(one.id);
+    expect(rows[0].actors.map((x) => x.id).sort()).toEqual([kemi.id, bola.id].sort());
+    expect(rows[0].title).toMatch(/Kemi|Bola/);
+    expect(rows[0].title).toContain("and");
   });
 
   it("equal points: the quicker run wins", async () => {
