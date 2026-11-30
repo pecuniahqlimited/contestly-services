@@ -21,7 +21,7 @@ export const socialConfigSchema = z.object({
   partyPointsMinPlayers: z.number().int().min(2),
   /** Parties a day that earn points, per player (Lagos day). */
   partyPointsDailyCap: z.number().int().min(1),
-  /** Challenges a person may send a day (ADR 0019). */
+  /** Challenges a person may send a day (ADR 0019, ADR 0020 decision 13). */
   challengesPerDay: z.number().int().min(1),
   /** Streak lengths that show up in the feed. */
   streakMilestones: z.array(z.number().int().min(2)),
@@ -88,8 +88,12 @@ export type SocialBoard = z.infer<typeof socialBoardSchema>;
 
 // ---- feed ------------------------------------------------------------------------------
 
-/** corner_post: a host's post, in the feed of the corner's followers (the others go to the person's people). */
-export const FEED_KINDS = ["party_finished", "climb_best", "streak", "corner_post"] as const;
+/**
+ * corner_post: a host's post, in the feed of the corner's followers (the others go to the person's people).
+ * challenge_played: they played someone's Climb challenge, with how it went from their side (never the scores, so
+ * nobody still to play that run learns them here).
+ */
+export const FEED_KINDS = ["party_finished", "climb_best", "streak", "corner_post", "challenge_played"] as const;
 export type FeedKind = (typeof FEED_KINDS)[number];
 /** What each kind carries. Never an amount of money. */
 export const feedDataSchemas = {
@@ -97,6 +101,7 @@ export const feedDataSchemas = {
   climb_best: z.object({ points: z.number().int(), stagesCleared: z.number().int(), stageCount: z.number().int(), clearedAll: z.boolean() }),
   streak: z.object({ days: z.number().int() }),
   corner_post: z.object({ cornerId: z.string().uuid(), postId: z.string().uuid(), text: z.string() }),
+  challenge_played: z.object({ challengeId: z.string().uuid(), challengerHandle: z.string(), challengerName: z.string(), outcome: z.enum(["won", "lost", "tied"]) }),
 } as const;
 export type FeedData<K extends FeedKind> = z.infer<(typeof feedDataSchemas)[K]>;
 export const feedEventSchema = z.discriminatedUnion("kind", FEED_KINDS.map((kind) =>
@@ -210,11 +215,3 @@ export function nextCreator<T extends { userId: string; role: CrewRole; joinedAt
   return byTenure.find((m) => m.role === "admin") ?? byTenure[0] ?? null;
 }
 
-/** A challenge preset's brief (ADR 0019): the lanes you share, else yours, else general knowledge. */
-export function challengeBrief(mine: readonly string[], theirs: readonly string[]): { brief: string; lanes: string[] } {
-  const shared = mine.filter((l) => theirs.includes(l));
-  const lanes = (shared.length ? shared : mine).slice(0, 3);
-  if (!lanes.length) return { brief: "A head-to-head general knowledge quiz", lanes: [] };
-  const list = lanes.length === 1 ? lanes[0] : `${lanes.slice(0, -1).join(", ")} and ${lanes.at(-1)}`;
-  return { brief: `A head-to-head quiz on ${list}`, lanes };
-}

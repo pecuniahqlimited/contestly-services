@@ -38,7 +38,6 @@ import { owedSchema } from "./payments.js";
 import { DELETED_HANDLE_PREFIX, GUEST_HANDLE_PREFIX, handleSchema } from "./accounts.js";
 import { DEFAULT_PROVIDERS_CONFIG, providersConfigSchema } from "./providers.js";
 import { MAX_HOST_QUESTIONS, hostQuestionSchema, templateRefSchema } from "./hostQuestion.js";
-import { challengeFieldsSchema, partyChallengeFlagSchema } from "./challenges.js";
 
 /** All money is stored in kobo (integer). ₦200 = 20_000 kobo. */
 const KOBO_PER_NAIRA = 100;
@@ -290,11 +289,6 @@ export const createPartySchema = z.object({
   template: templateRefSchema.optional(),
   /** Questions only the host can answer (pick-one). Any at all makes it a curate party (the host doesn't play), never free. */
   hostQuestions: z.array(hostQuestionSchema).max(MAX_HOST_QUESTIONS).default([]),
-  /**
-   * A challenge (ADR 0019): these people are asked in their DMs; the party waits for answers, then for the lobby,
-   * and starts once everyone who accepted is in. Sealed, private, free or an equal pooled entry.
-   */
-  challenge: challengeFieldsSchema.optional(),
 }).refine((p) => p.funding === "pooled" ? p.prizeKind === "cash" && p.hostPoolKobo === 0 : p.entryKobo === 0, { message: "pooled parties pay cash from the entries; host-funded parties are free to enter" })
   .refine((p) => p.prizeKind === "cash" ? p.places.length === 0 : p.hostPoolKobo === 0, { message: "a cash prize has no goods places, and goods carry no cash prize" })
   .refine((p) => p.startsAt === undefined || startWindowHolds(new Date(p.startsAt)), { message: `a party starts between ${MIN_START_LEAD_MINUTES} minute and ${MAX_START_LEAD_DAYS} days from now`, path: ["startsAt"] });
@@ -371,7 +365,8 @@ export type PaymentsJob =
  * version and snapshot its Everyone board for ▲/▼ since yesterday. `week_close`: rank every finished week that hasn't been
  * closed and write its pending weekly awards.
  */
-export type ClimbJob = { kind: "day_start" } | { kind: "week_close" };
+/** day_start, week_close: the Climb's clock. challenge_expire: a challenge's invites still pending at its expiry are recorded expired (ADR 0020 decision 13). */
+export type ClimbJob = { kind: "day_start" } | { kind: "week_close" } | { kind: "challenge_expire"; challengeId: string };
 /** A public party opened: its host's corner followers with alerts on hear about it (the corner_party nudge). */
 export type NotifyFollowersJob = { kind: "party_created"; partyId: string; hostId: string };
 export type NotifyInviteJob = { kind: "party_invite"; partyId: string; fromUserId: string; toUserIds: string[] };
@@ -407,11 +402,6 @@ export type PartyJob =
   | { kind: "start" | "cancel_if_empty" | "settle" | "watchdog" | "cancel_generation_failed"; partyId: string }
   /** After a settle commits: who played whom and the host's corner progress (ADR 0012). Never part of settlement. */
   | { kind: "record_progress"; partyId: string }
-  /**
-   * Challenges (ADR 0019): the invite's expiry (cancel if nobody accepted), the join window's halfway reminder, and
-   * a check whether everyone is in the lobby (queued by the room on a join, and by a decline or an expiry).
-   */
-  | { kind: "challenge_expire" | "challenge_remind" | "challenge_ready"; partyId: string }
   /** An admin cancelled the party: refund and cancel through the same path as every other cancel. */
   | { kind: "admin_cancel"; partyId: string; reason: string }
   /**
@@ -559,13 +549,6 @@ export const publicHostSchema = z.object({
 export const PARTY_STATUSES = ["open", "live", "finished", "cancelled"] as const;
 export type PartyStatus = (typeof PARTY_STATUSES)[number];
 
-/**
- * How a party starts: scheduled (at startsAt), or on_accept (a challenge nobody has accepted yet, ADR 0019: it has no
- * start time until someone does, and startsAt is then the join window's end).
- */
-export const PARTY_STARTS_WHEN = ["scheduled", "on_accept"] as const;
-export type PartyStartsWhen = (typeof PARTY_STARTS_WHEN)[number];
-
 /** The parties row as the API returns it. */
 export const partyRowSchema = z.object({
   id: z.string().uuid(),
@@ -588,9 +571,7 @@ export const partyRowSchema = z.object({
   coverColor: z.string(),
   coverEmoji: z.string(),
   status: z.enum(PARTY_STATUSES),
-  /** When it starts. For a challenge nobody has accepted yet, only the latest it could (see startsWhen); after the first accept, the join window's end. */
   startsAt: z.string().datetime(),
-  startsWhen: z.enum(PARTY_STARTS_WHEN),
 });
 
 /** Faces on a party card. */
@@ -727,8 +708,6 @@ export const partyDetailSchema = partySummarySchema.extend({
   /** The party's chat thread: its latest lines here, older ones from GET /chats/:threadId/messages. */
   threadId: z.string().uuid(),
   chat: z.array(chatMessageSchema),
-  /** A challenge (ADR 0019): its state from the viewer's side and its card's path; null for an ordinary party. */
-  challenge: partyChallengeFlagSchema.nullable(),
 });
 
 /** POST /parties/:id/join. A replayed join (already seated) charges nothing and carries no `paid`. */

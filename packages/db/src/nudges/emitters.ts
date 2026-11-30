@@ -11,6 +11,7 @@ import {
 import { db, type Tx } from "../client.js";
 import { getNudgeConfig } from "../config.js";
 import { liveUser } from "../accounts.js";
+import { ownRuns } from "../climb.js";
 import { yourPeople } from "../social.js";
 import {
   chatThreads, climbRuns, cornerPosts, corners, crews, follows, parties, partyPlayers, users, type Party,
@@ -270,11 +271,11 @@ export async function emitClimbRivals(tx: Tx, run: { id: string; userId: string;
   const [runner] = await tx.select({ name: users.displayName, handle: users.handle, isGuest: users.isGuest }).from(users).where(eq(users.id, run.userId));
   if (!runner || runner.isGuest) return 0;
   const [prev] = await tx.select({ best: sql<number>`coalesce(max(${climbRuns.stagesCleared}), 0)`.mapWith(Number) }).from(climbRuns)
-    .where(and(eq(climbRuns.userId, run.userId), ne(climbRuns.id, run.id)));
+    .where(and(eq(climbRuns.userId, run.userId), ne(climbRuns.id, run.id), ownRuns));
   const people = [...(await yourPeople(run.userId, tx))];
   if (!people.length) return 0;
   const bests = await tx.select({ userId: climbRuns.userId, best: sql<number>`max(${climbRuns.stagesCleared})`.mapWith(Number) }).from(climbRuns)
-    .where(inArray(climbRuns.userId, people)).groupBy(climbRuns.userId);
+    .where(and(inArray(climbRuns.userId, people), ownRuns)).groupBy(climbRuns.userId);
   let n = 0;
   for (const b of bests.filter((x) => x.best > 0 && prev.best <= x.best && x.best < run.stagesCleared)) {
     await nudge(tx, {
@@ -372,7 +373,7 @@ async function whatYourPeopleDid(userId: string, since: Date): Promise<{ personN
   const [played] = hosted ? [] : await db.select({ id: partyPlayers.userId, n: count() }).from(partyPlayers).innerJoin(parties, eq(parties.id, partyPlayers.partyId))
     .where(and(inArray(partyPlayers.userId, people), finishedSince)).groupBy(partyPlayers.userId).orderBy(desc(count())).limit(1);
   const [climbed] = hosted || played ? [] : await db.select({ id: climbRuns.userId, best: sql<number>`max(${climbRuns.stagesCleared})`.mapWith(Number) }).from(climbRuns)
-    .where(and(inArray(climbRuns.userId, people), gt(climbRuns.startedAt, since), gt(climbRuns.stagesCleared, 0))).groupBy(climbRuns.userId)
+    .where(and(inArray(climbRuns.userId, people), gt(climbRuns.startedAt, since), gt(climbRuns.stagesCleared, 0), ownRuns)).groupBy(climbRuns.userId)
     .orderBy(desc(sql`max(${climbRuns.stagesCleared})`)).limit(1);
   const pick = hosted ? { id: hosted.id, what: `hosted ${times(Number(hosted.n), "a party", "parties")}` }
     : played ? { id: played.id, what: `played ${times(Number(played.n), "a party", "parties")}` }

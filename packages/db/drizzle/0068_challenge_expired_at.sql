@@ -1,0 +1,1 @@
+ALTER TABLE "run_challenge_invitees" ADD COLUMN "expired_at" timestamp with time zone;

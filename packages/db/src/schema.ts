@@ -1,6 +1,6 @@
 import { pgTable, uuid, text, integer, bigint, real, boolean, timestamp, jsonb, vector, primaryKey, uniqueIndex, index, pgEnum, serial, check, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import { type AiRoute, type AiRoutingConfig, ALERT_SEVERITIES, CREW_ROLES, FEED_KINDS, CHAT_MEMBER_STATES, CHAT_MESSAGE_KINDS, CHAT_THREAD_KINDS, CLIMB_AWARD_STATUSES, CLIMB_RUN_STATUSES, EMBEDDING_DIM, PARTY_FILE_STATUSES, PRIZE_KINDS, QUESTIONS_STATUSES, type CancelledBy, type ChallengeQuestion, type ClimbLadder, type ClimbWordGame, type ForgeProgress, type AboutAnswers, type AboutConfig, type PartyLimits, FEE_BEARERS, PAYMENT_PERMISSIONS, PAYOUT_STATUSES, TOPUP_STATUSES, CORNER_STATUSES, CORNER_COLORS, type CornerColor, type Category, type CornerUnlockConfig, type NewPlayerExclusion, type NewPlayerStatus, type NewPlayerVia, DEFAULT_TIME_ZONE, type NudgeActor, type NudgeCategory, type NudgeChannel, type NudgeKind, type NudgeSkipReason, type NudgeStatus, HELD_PRIZE_STATUSES, HELD_PRIZE_DECISIONS, type HeldPrizeEvidence, type HeldPrizeOutcome, type HostWrittenRules, type PartyTemplateCopy, type PartyTemplatesConfig, BRAND_ROLES, BRAND_VERIFICATION_STATUSES, BRAND_INVITE_STATUSES, BRAND_EVENT_KINDS, type BrandEventKind, CHALLENGE_ANSWERS, CHALLENGE_ENDINGS, type ChallengeAnswer, type ChallengeEnding, type RecentPeriodChoice } from "@contestly/shared";
+import { type AiRoute, type AiRoutingConfig, ALERT_SEVERITIES, CREW_ROLES, FEED_KINDS, CHAT_MEMBER_STATES, CHAT_MESSAGE_KINDS, CHAT_THREAD_KINDS, CLIMB_AWARD_STATUSES, CLIMB_RUN_STATUSES, EMBEDDING_DIM, PARTY_FILE_STATUSES, PRIZE_KINDS, QUESTIONS_STATUSES, type CancelledBy, type ChallengeQuestion, type ClimbLadder, type ClimbWordGame, type ForgeProgress, type AboutAnswers, type AboutConfig, type PartyLimits, FEE_BEARERS, PAYMENT_PERMISSIONS, PAYOUT_STATUSES, TOPUP_STATUSES, CORNER_STATUSES, CORNER_COLORS, type CornerColor, type Category, type CornerUnlockConfig, type NewPlayerExclusion, type NewPlayerStatus, type NewPlayerVia, DEFAULT_TIME_ZONE, type NudgeActor, type NudgeCategory, type NudgeChannel, type NudgeKind, type NudgeSkipReason, type NudgeStatus, HELD_PRIZE_STATUSES, HELD_PRIZE_DECISIONS, type HeldPrizeEvidence, type HeldPrizeOutcome, type HostWrittenRules, type PartyTemplateCopy, type PartyTemplatesConfig, BRAND_ROLES, BRAND_VERIFICATION_STATUSES, BRAND_INVITE_STATUSES, BRAND_EVENT_KINDS, type BrandEventKind, type RecentPeriodChoice } from "@contestly/shared";
 
 export const partyStatus = pgEnum("party_status", ["open", "live", "finished", "cancelled"]);
 export const fundingKind = pgEnum("funding_kind", ["pooled", "host"]);
@@ -401,35 +401,6 @@ export const partyInvites = pgTable("party_invites", {
 }, (t) => [primaryKey({ columns: [t.partyId, t.inviteeId] }), index("party_invites_invitee_idx").on(t.inviteeId, t.status)]);
 
 /**
- * A challenge (ADR 0019): a party made with `challenge`, to people asked in their DMs. It waits for answers until
- * invite_expires_at; the first accept opens the join window (window_closes_at, also the party's startsAt). `ending`
- * is how it ended without being played (expired, declined); a host cancel leaves it null.
- */
-export const partyChallenges = pgTable("party_challenges", {
-  partyId: uuid("party_id").primaryKey().references(() => parties.id, { onDelete: "cascade" }),
-  challengerUserId: uuid("challenger_user_id").notNull().references(() => users.id),
-  /** The challenger's words on the card, profanity masked. */
-  message: text("message"),
-  inviteExpiresAt: timestamp("invite_expires_at", { withTimezone: true }).notNull(),
-  joinWindowMinutes: integer("join_window_minutes").notNull(),
-  windowOpensAt: timestamp("window_opens_at", { withTimezone: true }),
-  windowClosesAt: timestamp("window_closes_at", { withTimezone: true }),
-  ending: text("ending", { enum: CHALLENGE_ENDINGS }).$type<ChallengeEnding>(),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
-export type PartyChallenge = typeof partyChallenges.$inferSelect;
-
-/** Who a challenge asked, their answer, and the DM thread their card is in. */
-export const partyChallengeInvitees = pgTable("party_challenge_invitees", {
-  partyId: uuid("party_id").notNull().references(() => partyChallenges.partyId, { onDelete: "cascade" }),
-  userId: uuid("user_id").notNull().references(() => users.id),
-  answer: text("answer", { enum: CHALLENGE_ANSWERS }).notNull().default("pending").$type<ChallengeAnswer>(),
-  answeredAt: timestamp("answered_at", { withTimezone: true }),
-  threadId: uuid("thread_id").notNull().references(() => chatThreads.id),
-}, (t) => [primaryKey({ columns: [t.partyId, t.userId] }), index("party_challenge_invitees_user_idx").on(t.userId, t.answer)]);
-export type PartyChallengeInvitee = typeof partyChallengeInvitees.$inferSelect;
-
-/**
  * The set attached to a party when it goes live. `payload` is the full server payload, correct
  * answers included — it never leaves the server before the question closes; clients get the
  * stripped public view from packages/game. Reserves (`reserve: true`) sit after the play order
@@ -681,6 +652,8 @@ export const chatMessages = pgTable("chat_messages", {
   mentions: text("mentions").array().notNull().default(sql`'{}'::text[]`),
   voiceNoteId: uuid("voice_note_id").references(() => voiceNotes.id),
   cardPartyId: uuid("card_party_id").references(() => parties.id, { onDelete: "set null" }),
+  /** A challenge card's challenge (kind challenge_card). */
+  cardChallengeId: uuid("card_challenge_id").references((): AnyPgColumn => runChallenges.id, { onDelete: "set null" }),
   clientMsgId: uuid("client_msg_id"),
   /** A brand's line (user_id is the brand's account): which team member wrote it, for moderation. Never shown (ADR 0017). */
   sentByUserId: uuid("sent_by_user_id").references(() => users.id),
@@ -1321,6 +1294,11 @@ export const climbRuns = pgTable("climb_runs", {
   stageMs: integer("stage_ms").array().notNull().default(sql`'{}'::integer[]`),
   startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
   endedAt: timestamp("ended_at", { withTimezone: true }),
+  /**
+   * Set on a challenge run (ADR 0020 decision 13): an invitee replaying a challenge's rounds. It never counts
+   * towards Climb points, the daily best, the streak or any board (`ownRuns` in climb.ts filters it out).
+   */
+  runChallengeId: uuid("run_challenge_id").references((): AnyPgColumn => runChallenges.id),
 }, (t) => [
   index("climb_runs_user_day_idx").on(t.userId, t.day),
   uniqueIndex("climb_runs_one_active").on(t.userId).where(sql`status = 'active'`),
@@ -1343,6 +1321,56 @@ export const climbRounds = pgTable("climb_rounds", {
   /** Null while open; false for a wrong, late or missing answer. */
   correct: boolean("correct"),
 }, (t) => [uniqueIndex("climb_rounds_run_seq").on(t.runId, t.seq)]);
+
+/**
+ * A challenge (ADR 0019 as amended by ADR 0020 decision 13): the challenger dares people to beat one of their runs.
+ * Every invitee plays the same rounds, stored in run_challenge_rounds when it's made, until expires_at.
+ */
+export const runChallenges = pgTable("run_challenges", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  challengerUserId: uuid("challenger_user_id").notNull().references(() => users.id),
+  /** The challenger's run: the score to beat, and the rounds it played. */
+  sourceRunId: uuid("source_run_id").notNull().references((): AnyPgColumn => climbRuns.id),
+  /** The source run's ladder: every challenge run plays it, whatever the current version. */
+  ladderVersion: integer("ladder_version").notNull().references(() => climbLadders.version),
+  /** Seeds the rounds the challenger never reached (one generator per stage and round, from this). */
+  seed: integer("seed").notNull(),
+  /** The challenger's words on the card, profanity masked. */
+  message: text("message"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("run_challenges_challenger_idx").on(t.challengerUserId)]);
+export type RunChallenge = typeof runChallenges.$inferSelect;
+
+/**
+ * Every round a challenge run can reach, fixed when the challenge is made: the challenger's own rounds as they
+ * played them, and the rest generated from the challenge's seed. The payload holds the answer and the words, so a
+ * replay never reads the word list or anyone's word history. A position the word list couldn't fill has no row
+ * (the run ends there, as a normal run would).
+ */
+export const runChallengeRounds = pgTable("run_challenge_rounds", {
+  challengeId: uuid("challenge_id").notNull().references(() => runChallenges.id, { onDelete: "cascade" }),
+  stageIdx: integer("stage_idx").notNull(),
+  /** 0-based within the stage. */
+  roundIdx: integer("round_idx").notNull(),
+  gameType: text("game_type").notNull(),
+  payload: jsonb("payload").notNull(),
+  /** The round's clock. */
+  seconds: integer("seconds").notNull(),
+}, (t) => [primaryKey({ columns: [t.challengeId, t.stageIdx, t.roundIdx] })]);
+
+/** Who a challenge asked, the DM thread their card is in, and their answer: declined, or the run they played. */
+export const runChallengeInvitees = pgTable("run_challenge_invitees", {
+  challengeId: uuid("challenge_id").notNull().references(() => runChallenges.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  threadId: uuid("thread_id").notNull().references(() => chatThreads.id),
+  declinedAt: timestamp("declined_at", { withTimezone: true }),
+  /** Still pending at the expiry: recorded by the worker's challenge_expire job (reads past the expiry say expired anyway). */
+  expiredAt: timestamp("expired_at", { withTimezone: true }),
+  /** Their challenge run, once started (one go). */
+  runId: uuid("run_id").references((): AnyPgColumn => climbRuns.id),
+}, (t) => [primaryKey({ columns: [t.challengeId, t.userId] }), index("run_challenge_invitees_user_idx").on(t.userId)]);
+export type RunChallengeInvitee = typeof runChallengeInvitees.$inferSelect;
 
 /** A player's Climb day: the best run's points, and Today's challenge. The record the boards are rebuilt from. */
 export const climbDays = pgTable("climb_days", {

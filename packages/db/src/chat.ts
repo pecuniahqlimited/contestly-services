@@ -5,13 +5,13 @@
  */
 import { createHash } from "node:crypto";
 import { and, count, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
-import { chatThreadChannel, chatUserChannel, dmKey, dmPermission, maskProfanity, type ChatConfig, type ChatMessage, type DmPermission, type InboxUpdate } from "@contestly/shared";
+import { challengeCardPath, chatThreadChannel, chatUserChannel, dmKey, dmPermission, maskProfanity, type ChatConfig, type ChatMessage, type DmPermission, type InboxUpdate } from "@contestly/shared";
 import { db, type Tx } from "./client.js";
 import { chatMembers, chatMessages, chatThreads, crewMembers, crews, parties, partyPlayers, users, voiceNotes, type ChatThread, type User, type VoiceNote } from "./schema.js";
 import { areContacts, playedTogether as finishedAPartyTogether } from "./social.js";
 import { publiclyHostedBy } from "./host.js";
 import { resolveMentions } from "./mentions.js";
-import { withChallengeFlags } from "./challengeFlags.js";
+import { withChallengeFlags } from "./runChallenges.js";
 import { blockedEitherWay, visibleAuthorTo } from "./safety/people.js";
 import { assertCanChat } from "./safety/standing.js";
 
@@ -145,7 +145,8 @@ const toWire = (r: MessageRow): ChatMessage => ({
   mentions: r.m.mentions,
   voice: r.voice?.id ? { id: r.voice.id, durationMs: r.voice.durationMs, expired: r.voice.status === "expired" } : null,
   partyId: r.m.cardPartyId,
-  challenge: null,
+  // A challenge card's state is per viewer: withChallengeFlags (history) and the rooms (asSeenBy) fill it in.
+  challenge: r.m.cardChallengeId ? { id: r.m.cardChallengeId, state: "pending", cardUrl: challengeCardPath(r.m.cardChallengeId) } : null,
   clientMsgId: r.m.clientMsgId,
   createdAt: r.m.createdAt.toISOString(),
 });
@@ -228,9 +229,14 @@ export async function lineDeliveries(message: ChatMessage): Promise<{ channel: s
   return out;
 }
 
-/** A party card (a challenge, a crew party) posted into a thread by someone, or by the system. */
+/** A party card (a crew party, a rematch) posted into a thread by someone, or by the system. */
 export async function partyCardLine(q: Conn, threadId: string, partyId: string, userId: string | null, text: string): Promise<ChatMessage> {
   return insertLine(q, { threadId, kind: "party_card", userId, text, cardPartyId: partyId });
+}
+
+/** A Climb challenge's card (ADR 0020 decision 13) in a DM: the dare, or the invitee's "Not this time". */
+export async function challengeCardLine(q: Conn, threadId: string, challengeId: string, userId: string, text: string): Promise<ChatMessage> {
+  return insertLine(q, { threadId, kind: "challenge_card", userId, text, cardChallengeId: challengeId });
 }
 
 async function insertLine(q: Conn, values: typeof chatMessages.$inferInsert): Promise<ChatMessage> {
