@@ -1,5 +1,7 @@
 # ADR 0019: Challenges, made through party creation
 
+Amended by ADR 0020 decision 13 (30 Nov 2026): challenges become Climb head-to-heads (a stored, reproducible run that invitees play before the invite expires; free only; outside points, streaks and boards). Party challenges, the preset, the join window and `party_challenges` go in roadmap row 2c. Kept as a record.
+
 Status: accepted (10 Nov 2026). Replaces the one-tap `POST /users/:id/challenge` from row 6b.
 
 ## Context

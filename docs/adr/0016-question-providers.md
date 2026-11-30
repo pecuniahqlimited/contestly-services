@@ -1,5 +1,7 @@
 # ADR 0016: Real question providers — Claude generates; Claude verifies and checks for now; Gemini embeds and transcribes
 
+Superseded by ADR 0020 (28 Nov 2026), whole: no AI anywhere, so no question providers, AI routing, embeddings or transcription. Kept as a record; roadmap row 2b removes what it built.
+
 Status: accepted (7 Nov 2026), amended twice the same day: verification and the safety check moved to Claude
 ("Same-vendor verification"), then nothing in dev or testing pays at all: three profiles, mock by default,
 a free Gemini-only profile, and the Claude setup as the paid profile, off unless a paid cap is set

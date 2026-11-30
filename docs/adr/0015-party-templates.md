@@ -1,5 +1,7 @@
 # ADR 0015: Party templates and host-authored questions
 
+Superseded by ADR 0020 (28 Nov 2026), except the linked-winner hold (ADR 0020 §9 keeps the link check and the held prize for host-funded cash prizes; it drops the outlier check and the share cap). Templates become prefilled, host-written lists. Kept as a record.
+
 Status: accepted (5 Nov 2026). Roadmap row 13, brought forward to launch (20 Nov) for personal templates. Amends ADR 0003 (curate drafts).
 
 ## Context

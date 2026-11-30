@@ -1,5 +1,7 @@
 # ADR 0002: When a sealed set is built, how everyone learns it's ready, and what happens when it isn't
 
+Superseded in part by ADR 0020 (28 Nov 2026): generation, verification, retrieval and sealed mode go (every question is host-written, the host never plays). Kept as a record.
+
 Status: accepted (step 2a, Oct 2026). Revised Oct 2026: sealed sets are built at party creation, not
 at start; a failed set no longer cancels the party; start re-checks the set against the roster.
 
