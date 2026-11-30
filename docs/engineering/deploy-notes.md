@@ -34,6 +34,22 @@ ordinary private parties (they start at their `startsAt` with whoever is seated)
 `challenge_remind` and `challenge_ready` party jobs they queued match no handler and complete doing nothing.
 Before go-live nothing outside dev has any.
 
+## 0069–0072 (host-written questions, no AI) — stop, migrate, start
+
+Row 2b (ADR 0020). 0069 adds `parties.fee_kobo`; 0070 and 0071 write two new party template config versions (the
+host-written shape with no templates, then the linked-winner rules with a ₦0 threshold) and drop the two-admin
+request columns on `held_prizes`; 0072 drops the AI engine: the bank, generation records, reviews, files and
+chunks, the verification cache, provider calls, AI routing, the sealed-mode and Forge columns on `parties`,
+reserves and the host-written markers on `party_questions`, the transcript columns on `moderation_items` and
+`voice_notes`, and the pgvector extension. Old processes read those columns on every party page and start, and an
+old questions service writes them, so: stop the API, realtime, worker and the questions service (it isn't in the
+new release at all: remove its container), run `npm run db:migrate`, and start the new code. 0072 first deletes
+reserves and unapproved drafts of open and live parties, so they can't be played; an open party left with fewer
+questions than it plays is cancelled and refunded by the worker at its start. Queued `questions`, `distractors` and
+`chat` jobs are left behind in Valkey with no consumer; obliterate those queues once nothing old runs. Unset the
+AI environment (`AI_*`, `ANTHROPIC_API_KEY`, `GEMINI_*`): nothing reads it. The fee, the hold threshold and coins
+for hosting all start at 0; set them in the console. Before go-live nothing outside dev has any of this data.
+
 ## Operations: payments break-glass
 
 Not a migration, but it needs the same access. The payments console needs at least two unbanned
@@ -66,15 +82,7 @@ then. `--force` grants anyway; the `admin_actions` row and the alert both record
   reason, and the critical alert reached `ADMIN_ALERT_PAYMENTS_EMAILS` (and the general channels as a
   subject and console link). Then revoke the grant through the console. This proves the image, the
   container's database access and the alert path before anyone needs it for real.
-- **Real question providers (ADR 0016).** Migrations 0046–0048 are additive and roll. Production runs
-  `AI_PROFILE=paid` and **must set `AI_PAID_CAP_USD`** (the hard daily ceiling on paid calls, above the
-  console's daily cap or equal to it): at 0 or unset the paid profile won't start, and every paid call is
-  refused. Moving from the mock profile changes the embedding space: until the background `reembed` job
-  has moved the bank (`embedding_model`), retrieval finds no bank questions and every set is generated, so
-  switch before there's traffic, or watch the job's log. The Gemini key must be on a billing-enabled
-  project (Google Search grounding has no unpaid quota and is capped at 1,500 grounded requests a day). Set
-  the caps in `/admin/questions/providers` before the first real party.
-- **Party templates (ADR 0015).** Migrations 0050–0056 roll. 0050 writes template config version 1; 0052
+- **Party templates (ADR 0015, superseded by ADR 0020; 0070–0072 reshape them).** Migrations 0050–0056 roll. 0050 writes template config version 1; 0052
   adds the `prize_hold` account kind (an enum value, outside a transaction); 0053 adds
   `user_signals.last_seen_at` and backfills it from `first_seen_at` before it becomes NOT NULL (hand-edited:
   a plain default would make every old IP look used today and link strangers at the next party), so it
@@ -94,20 +102,7 @@ then. `--force` grants anyway; the `admin_actions` row and the alert both record
   LOCKED, the emitters record under dedupe keys); once no old worker is left, restart one new worker so it removes
   them again. Set `ALERT_JOB_MISSED_INTERVALS` (default 3) if 3 is wrong for production.
 
-- **AI routing (0064, 11 Nov 2026; ADR 0016 "Routing by stakes").** Additive (a table and two nullable columns),
-  so a rolling deploy is fine. Before the first new process starts, set the environment: **production
-  `AI_ALLOWED_PROFILES=free,paid`** (unset means `mock,free`, so a production box without it never pays and
-  never routes to paid), `AI_PAID_CAP_USD` as before, and `AI_PROFILE` to what the first routing version should
-  default to (it's only read once, to write version 1; after that the console decides). Then set the tiers in the
-  console (`/admin/ai/routing`, with the preview). The per-step models move from `questions.providers.models` into
-  routing version 1's paid profile; a stored questions config keeps the old key, unread. Old processes keep
-  running on `AI_PROFILE` until they stop; their `provider_calls` rows have no `profile`, which the per-profile
-  caps don't count.
-
-- **Who wrote each bank question (0065, 11 Nov 2026).** Adds `bank_questions.written_by`, backfills it (a
-  provider recorded on the generation record, else `mock`) and retires mock-written rows that carry a real model's
-  embedding (`retired_reason = 'mock_written'`). Production's bank should have none; run it before the new code,
-  since old code banks rows as `unknown`, which real profiles still reuse.
+- **0064 and 0065 (AI routing, who wrote each bank question)** are moot: 0072 drops what they added.
 
 ## Repeatable jobs: what stops them, and the liveness alert
 

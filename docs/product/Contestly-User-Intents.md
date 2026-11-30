@@ -1,6 +1,6 @@
 # Contestly User Intents
 
-11 Oct 2026 · Solomon · updated 31 Oct 2026 for corners (row 6c, ADR 0012) and 3 Nov 2026 for light and dark (row 6d)
+11 Oct 2026 · Solomon · updated 31 Oct 2026 for corners (row 6c, ADR 0012), 3 Nov 2026 for light and dark (row 6d) and 30 Nov 2026 for host-written questions with no AI (row 2b, ADR 0020)
 
 Doc: https://claude.ai/code/artifact/df051d87-b630-40cc-b686-4498130527a8
 
@@ -15,7 +15,7 @@ This is the complete list of what a person can set out to do in Contestly, as de
 | Visitor | Opened the app or an invite link, no account | Browse the welcome, join a free party as a guest |
 | Guest | Visitor playing a free party under a display name | Play and chat in that one party; no score kept, no prizes, no coins |
 | Player | Signed-up person on their personal profile | Everything below except brand-only actions |
-| Host | A player who created a party | Configure, invite, advance rounds, see the Forge |
+| Host | A player who created a party | Write the questions, configure, invite, advance rounds; never plays their own party (ADR 0020) |
 | Corner host | A player who has unlocked a corner, or a verified brand | Everything a host can, plus posts to followers, a Regulars board and party alerts to followers. One corner per account |
 | Brand | A verified business profile run by one or more players | Host parties with cash, product or experience prizes; message players who joined its parties; never joins as a player |
 | Brand team member | A player attached to a brand with a role | Host on the brand's behalf; the brand is shown as host, the person is recorded |
@@ -30,8 +30,8 @@ Onboarding is a 90-second game that ends on Home. Three entry states decide what
 | # | Intent | Acceptance rules | Touches |
 | --- | --- | --- | --- |
 | 1.1 | As a visitor, I want to understand what Contestly is in one screen so I can decide to jump in | Welcome shows the brand, one line, three mode rows, Jump in. Never leads with money paid out, pots or "win cash" | App shell |
-| 1.2 | As a visitor with an invite to a free party, I want to join as a guest with just a name so I can play without signing up | Allowed only when entry is 0 and there is no cash to be won. Guest plays and chats; score not saved; not eligible for prizes; persistent sign-up nudge in lobby and on result | Invite links, party rules, guest session |
-| 1.3 | As a visitor with an invite to a staked party, I want to sign up and land in that party so I can put my stake in | Required when entry > 0 or a cash prize exists. Welcome says why in one line. Sign-up ends in that lobby, auto-joined if coins cover the entry | Invite links, onboarding, wallet |
+| 1.2 | As a visitor with an invite to a free party, I want to join as a guest with just a name so I can play without signing up | Allowed only when the party is free (no prize of any kind). Guest plays and chats; score not saved; not eligible for prizes; persistent sign-up nudge in lobby and on result | Invite links, party rules, guest session |
+| 1.3 | As a visitor with an invite to a prize party, I want to sign up and land in that party so I can play for the prize | Required when there's a prize (cash or goods). Welcome says why in one line. Sign-up ends in that lobby | Invite links, onboarding, wallet |
 | 1.4 | As a visitor, I want to say whether I'm a person or a brand so the rest of onboarding fits me | Two tiles. Brand path gets brand picks and the verification checklist afterwards | Accounts |
 | 1.5 | As a new player, I want a few quick questions about me, at my own pace, so the app knows my interests and what I'm here for without a form | Questions and options are set in the admin console (versioned) and map to lanes and the archetype (competitor / host / grinder / fan). Not timed; back allowed. No pick is asked twice. Editable later from Me | Profile, admin config, recommendation |
 | 1.6 | (Removed Oct 2026: the coins bridge screen) | | |
@@ -63,21 +63,21 @@ Home is one card and one bar: the mode I'm in, what's happening, what to tap. It
 
 ## 3. Party creation
 
-Creation is a six-scene builder, not a form, and ends with the questions being generated in front of the host.
+Creation is a five-scene builder, not a form (ADR 0020): About → Questions → Pace → Stakes → Doors. The host writes every question; there is no AI.
 
 | # | Intent | Acceptance rules | Touches |
 | --- | --- | --- | --- |
-| 3.1 | As a host, I want to name my party and describe it in my own words, or attach a file, and have the questions made from that | Free text of any length and/or PDF, DOCX, slides, photos of notes. No category picker; the engine infers topic, audience and tone and reads a one-line summary back. A category tag is still derived for discovery | Question engine, file parsing (text + OCR), storage |
-| 3.2 | As a host, I want a live poster that fills in as I type so the party feels real before it exists | Poster shows name, brief, count, difficulty, pace, AI tag, cover colour | UI only |
-| 3.3 | As a host, I want to set difficulty, seconds per question, how many questions and which formats are allowed | Difficulty easy / mixed / hard / brutal; pace 8–20s; count 5–20; formats pick one, pick all that apply, put in order, match pairs, picture round. At least one format | Question engine config |
-| 3.4 | As a host, I want to choose whether I play or only host, and understand the consequence | Playing = sealed: I never see the questions, generated at start. Hosting only = curate: I review every question and cannot play. Anyone who has seen a draft is barred from playing that party | Party rules, question engine |
-| 3.5 | As a host, I want to set the stakes: everyone chips in, or I put up the prize | Pooled: entry 100–2,000, seats 4–50, split winner-takes-all / 70-30 / 60-30-10, pot shown. Host-funded: cash amount from my cash balance, or a product or experience with a description and approximate value, one winner, free entry, seats up to 100 | Ledger, prize fulfilment |
+| 3.1 | As a host, I want to name my party, pick a cover and a lane | Name, cover, one lane picked by hand (for discovery) | Party service |
+| 3.2 | As a host, I want a head start for an occasion | Questions opens on Templates: occasion cards (birthday, bridal shower, couples' hangout, game night, office party, reunion) with a pitch and question count; picking one prefills its questions (and suggested options where the admin wrote them), its pace and cover. "From scratch" starts an empty set. Both land in the same editor | Templates (admin config) |
+| 3.3 | As a host, I want to write my own questions | Question cards with four options; tap one to mark it correct; add, delete, reorder. At least 3, each with one right answer, to publish. A word the chat filter catches blocks publishing and names the question | Party questions |
+| 3.4 | As a host, I want to set the pace | Seconds per question | Party service |
+| 3.5 | As a host, I want to set the stakes: free, or I put up the prize | Free (bragging rights, open to guests) or the host's prize: a cash amount from my cash balance, plus the platform fee shown before publishing, or for a verified brand a product or experience per winning place. Split winner-takes-all / 70-30 / 60-30-10, one more seat than winners. No entry fees (switched off) | Ledger, prize fulfilment |
 | 3.6 | As a brand, I want to give away a product or an experience rather than cash | Needs a verified brand to publish; winner and brand are messaged to arrange delivery within 7 days; status tracked | Brand verification, fulfilment state machine |
-| 3.7 | As a host, I want to decide who can join and pick a cover | Public (listed; my corner's followers pinged if I have a corner) or private (link only); colour or photo | Visibility, uploads |
-| 3.8 | As a host, I want to watch the questions being forged so I trust them, even when I'm not allowed to see them | Deck of cards fills one by one with the pipeline stage named (reading, drafting, checking, dedupe, balance). Sealed: cards face-down with lock and format icon. Curate: cards flip; approve, un-approve, swap per question; at least 3 approved to publish | Question engine progress events |
-| 3.9 | As a host, I want to open the party and have my corner's followers told | Publish creates the party, enqueues corner follower alerts (when the host has a corner), invites any named rival, and lands me in the lobby with the invite sheet open | Party service, notifications |
-| 3.10 | As a new host on my first party, I want my first small pot funded so I can try hosting | ₦2,000 sponsored pot, free entry for contacts, once | Promotions, ledger |
-| 3.11 | As a player on someone's profile, I want to challenge them and have the party pre-filled | Title "Me vs X", brief seeded from my lane, they're invited on publish | Party creation, invites |
+| 3.7 | As a host, I want to decide who can join | Public (listed; my corner's followers pinged if I have a corner) or private (link only) | Visibility |
+| 3.8 | As a host, I want to understand that I don't play | Plain line: "You wrote the answers, so you're hosting this one." The host, their team and anyone who has seen the set can't join it | Party rules |
+| 3.9 | As a host, I want to open the party and have my corner's followers told | Publish creates the party with its questions, enqueues corner follower alerts (when the host has a corner) and lands me in the lobby with the invite sheet open | Party service, notifications |
+| 3.10 | As a host, I want to fix a question before the start | Edit, add, delete or reorder the party's questions while it's open (never below 3) | Party questions |
+| 3.11 | As a host, I want something back for hosting | Bonus coins for hosting a party that counts (real players), up to a daily cap; never withdrawable | Coins, ledger |
 
 ## 4. Party lobby and gameplay
 
@@ -85,8 +85,8 @@ Every round is three beats on a server clock: question, reveal, standings. Chat 
 
 | # | Intent | Acceptance rules | Touches |
 | --- | --- | --- | --- |
-| 4.1 | As a player, I want to see what a party is before I join: host, pot or prize, seats, start time, which of my people are in, and that the questions are AI-made | Lobby header, stats row, members row, pill "AI questions · sealed / host-reviewed" | Party read model |
-| 4.2 | As a player, I want to join and pay from coins first, then cash, with a clear confirmation | Confirm sheet shows entry, source, prizes, refund rule. Join locks the party row; full party cannot be oversubscribed; replay is a no-op; insufficient funds routes to top up | Ledger, concurrency |
+| 4.1 | As a player, I want to see what a party is before I join: host, pot or prize, seats, start time, which of my people are in, and that the questions are host-written | Lobby header, stats row, members row, pill "Host-written" | Party read model |
+| 4.2 | As a player, I want to join with a clear confirmation | Confirm sheet shows the prizes and the start. Join locks the party row; full party cannot be oversubscribed; replay is a no-op. No entry fees (switched off, ADR 0020) | Ledger, concurrency |
 | 4.3 | As a guest, I want to be in the lobby and play without an account | Banner states guest limits; Sign up link; result screen repeats the offer | Guest session |
 | 4.4 | As a player in a lobby, I want to chat with @mentions, emoji and voice notes, and invite people | Composer shared with DMs; voice notes capped and stored; invite sheet with share targets, my people and my crews | Chat, media storage, share links |
 | 4.5 | As a player, I want to follow the host's corner from the lobby | "Follow corner" beside the host name, shown only when the host has a corner | Corner follows |
@@ -94,15 +94,15 @@ Every round is three beats on a server clock: question, reveal, standings. Chat 
 | 4.7 | As a player, I want to change my answer until time runs out | Selection changeable until the clock ends; no Lock in; whatever is selected at the end is the answer (or no answer); the speed bonus uses the time of the final change; the question always runs its full length | Game engine |
 | 4.8 | As a player, I want to be scored on correctness and speed, with partial credit where it applies | Base + speed bonus from server open time; pick-many: right minus wrong over total; order and match: per position/pair | Game engine |
 | 4.9 | As a player, I want to see the answer, my pick, my points and how the room answered right after each question | Reveal: verdict card (Correct +N / Partly / Not this one / No answer / Voided), correct option highlighted, "Your pick" marker, per-option distribution bars and %, "N didn't answer". Distribution and correct index are null until the round closes | Game engine, reveal payload |
-| 4.10 | As a player, I want to know why the answer is right without it taking up the screen | Explanation behind an ⓘ, opens a sheet; marked AI-generated and fact-checked | Question engine |
+| 4.10 | As a player, I want to know why the answer is right without it taking up the screen | Explanation behind an ⓘ, opens a sheet; shown only if the host wrote one | Party questions |
 | 4.11 | As a player, I want to see standings after every question, animated so I can feel myself move | Top-5 ladder animates from `prev_rank` sent by the server; ▲/▼ deltas; my row pinned below with gap to 5th if outside; reduced motion cross-fades | Game engine, realtime |
 | 4.12 | As a player, I want to chat on the standings screen only, live-stream style | Pinned composer, last three messages floating; chat closed during question and reveal; thread persists in the room | Chat gating |
 | 4.13 | As a host, I want to move the room on when everyone has seen the reveal or standings | "Show standings" after a 3s floor; "Next question" on standings; all later rounds shift by the saved time in one transaction | Scheduling |
-| 4.14 | As a player, I want to flag a bad question and have it fixed for everyone | Reasons: wrong answer, more than one right, unclear, out of date, inappropriate. Past a threshold the engine voids it for the room, removes it from scoring, appends a verified replacement, retires it from the bank pending review | Question engine, realtime |
+| 4.14 | As a player, I want to flag a bad question and have it fixed for everyone | Reasons: wrong answer, more than one right, unclear, out of date, inappropriate. Past a threshold (share of players, with a floor) it's voided for the room and removed from scoring, with no replacement, and the room is told. Inappropriate flags and voids go to the moderation queue | Realtime, moderation |
 | 4.15 | As a player, I want a result screen that settles the money or the prize and lets me act | Final board; cash prizes credited to cash balance; non-cash prize starts fulfilment with both sides messaged; voided count shown; Share, Rematch, follow the host's corner; everyone I finished with becomes one of my people | Ledger, fulfilment, share |
 | 4.16 | As a player, I want a rematch with the same people in one tap | New party cloned, everyone invited, chat seeded | Party service, invites |
 | 4.17 | As a player who dropped off, I want to rejoin the round in progress | Reconnect token re-enters the room at the current beat | Realtime |
-| 4.18 | As a player, I want a party that doesn't fill to refund me | Under 2 players at start: cancelled, entries and host pot refunded with idempotent ledger entries | Worker, ledger |
+| 4.18 | As a player, I want a party that doesn't fill to refund me | Under 2 players at start: cancelled, the host's prize and fee released (and any entries refunded) with idempotent ledger entries | Worker, ledger |
 
 ## 5. The Climb
 
@@ -176,7 +176,7 @@ A corner is a host's home: one per account, earned by bringing people together. 
 | 8.2 | As a person, I want to create a brand later from my personal profile | Goes through the brand onboarding and verification | Accounts |
 | 8.3 | As a brand owner, I want to invite teammates by username or phone and give them a role | Teammates host as the brand; the brand is shown as host and the person is recorded | Brand team, roles |
 | 8.4 | As a brand, I want to know my verification status and what's missing | Checklist with status pill; badge on the brand's corner once approved | Verification |
-| 8.5 | As a player, I want to see coins and cash separately and understand the difference | Coins: for entries, never withdrawable. Cash: winnings, withdrawable. Entries drain coins first, then cash | Ledger |
+| 8.5 | As a player, I want to see coins and cash separately and understand the difference | Coins: earned for hosting, never withdrawable; what they buy is open. Cash: winnings, withdrawable | Ledger |
 | 8.6 | As a player, I want to add coins | Paystack top-up via verified webhook, idempotent | Payments |
 | 8.7 | As a player, I want to withdraw cash to my bank | Payout rail pluggable per platform: bank transfer on iOS/web, vouchers or airtime on Android | Payments, policy |
 | 8.8 | As a player, I want a full history of entries, wins, refunds and top-ups | Append-only ledger shown as history | Ledger |
@@ -214,7 +214,7 @@ Every nudge is a worker-emitted event delivered as push when the app is closed a
 - **Lead with play, not money.** No screen or push leads with amounts paid out, pots or "win cash". Money appears only where it is a fact about a game in view. The app must read as a skill game.
 - **Server is authoritative.** Round timing, scoring, prize settlement, seat allocation and flag thresholds are server-side. Correct answers and distributions never leave the server before a round closes.
 - **Money is integer kobo in an append-only ledger** with idempotency keys; coins and cash are separate accounts; non-cash prizes are a fulfilment state machine, not a ledger entry.
-- **AI disclosure.** Players are always told questions are AI-generated and whether the set was sealed or host-reviewed. Whoever has seen a set cannot play it.
+- **Host-written disclosure.** Players are always told the questions are host-written. Whoever has seen a set cannot play it; the host never plays. No AI anywhere (ADR 0020).
 - **Never fake presence.** "Online", "playing now" and "N in your round" must be true.
 - **Guests** play and chat only; no saved score, no prizes, no coins; allowed only for free parties with no cash to be won.
 - **Chat scope.** No general chat room. Party chat is open in the lobby, on standings and after; closed during question and reveal.
@@ -227,42 +227,41 @@ Every nudge is a worker-emitted event delivered as push when the app is closed a
 ## 11. Open questions for architecture
 
 - [ ] Host entity: `created_by_user` + nullable `brand` with a host-type flag, or a `hosts` table that is a user or a brand. Decide at party creation; write an ADR.
-- [ ] Question generation thresholds: flag share and floor that voids a question; verification sources; first model/provider; bank-first vs generation-first at launch.
+- [x] Questions: decided (ADR 0020): host-written only, no AI; the flag share and floor that void a question are admin config.
 - [ ] Concurrency targets for load testing: parties in flight, players per party, rounds per second.
 - [ ] Sign-up bonus: a fixed admin-set amount, or none.
-- [x] Voice notes: decided (ADR 0007): 60 s cap and 1.5 MB (config), kept 90 days then deleted from storage (the line stays as expired), transcribed by the worker into the moderation queue. Transcription provider still to choose.
+- [x] Voice notes: decided (ADR 0007): 60 s cap and 1.5 MB (config), kept 90 days then deleted from storage (the line stays as expired); moderated only when someone reports one (no transcription, ADR 0020).
 - [ ] Payout rail per platform and the Play Store policy boundary for cash withdrawal on Android.
 - [x] Leaderboard scope beyond friends and everyone: crews done (row 6b, ADR 0008: Climb points plus party points from bragging-rights parties, weekly champion); interest communities later on the same scope key.
 - [ ] Presence: what counts as "in the room" for live nudges and early-start decisions.
 - [ ] Corners (ADR 0012): anti-farming for new players brought (verified email, unseen device, plays a party someone else hosted?); default unlock thresholds; the played-with window; whether a corner's follower list is public; level perks.
 
-## Party templates (row 13, ADR 0015)
+## Party templates (ADR 0020; replaces ADR 0015's)
 
 **Host**
 
 | # | The host wants to… | What the app does |
 |---|---|---|
-| T1 | throw a quiz for an occasion (Ada's 25th, a bridal shower) without writing a brief | "Pick an occasion" in the builder's first scene: the templates admins have published (at launch: Birthday, Bridal shower, Couples' hangout, Game night, Office party, Reunion). One tap fills in a name, cover, settings and a starter set. |
-| T2 | ask questions only they know the answer to ("What's Ada's go-to order?") | The starter set includes questions written for the occasion with blanks to fill. The host types the right answer; the app suggests three believable wrong ones, which the host can change. |
-| T3 | mix in general questions so it's still a real game | Themed questions ("Birthday theme") come from the bank or are generated, fact-checked, and can be swapped. |
-| T4 | make it their own | Edit, reorder or delete anything, down to an empty set; add their own questions. |
-| T5 | know what they're signing up for | Plain lines: "You know the answers, so you're hosting this one", and that occasion parties have an entry fee or a prize they put up. |
-| T6 | not get stuck | "1 question still needs an answer" blocks Continue until every host question has its answer. |
-| T7 | put up a prize or charge entry | The Stakes scene works as usual, within the caps for occasion parties. |
+| T1 | throw a quiz for an occasion (Ada's 25th, a bridal shower) without starting from nothing | Questions opens on Templates: the occasions admins have published, each with a pitch and how many questions. One tap prefills the questions, their suggested options where there are some, the pace and the cover. |
+| T2 | ask questions only they know the answer to ("What's Ada's go-to order?") | Every question is theirs to finish: they write or keep the options and always mark the right one. |
+| T3 | make it their own | Edit, reorder or delete anything; add their own questions. At least 3 to publish. |
+| T4 | know what they're signing up for | A plain line: "You wrote the answers, so you're hosting this one." |
+| T5 | put up a prize or keep it free | The Stakes scene works as usual; a template party can be free (guests welcome) or carry the host's prize with the fee shown. |
 
 **Player**
 
 | # | The player wants to… | What the app does |
 |---|---|---|
-| T8 | know it's a fair game | The lobby says the set includes questions written by the host, and that the host isn't playing. |
-| T9 | play it like any party | Same three beats (question, reveal, standings), chat on standings, the same scoring. |
-| T10 | get paid if they win | Prizes pay out as normal. Only a winner who is close to the host and scores suspiciously high on the host's own questions has the prize held for a quick admin check. |
+| T6 | know it's a fair game | The lobby says "Host-written", and the host isn't playing. |
+| T7 | play it like any party | Same three beats (question, reveal, standings), chat on standings, the same scoring. |
+| T8 | get paid if they win | Prizes pay out as normal. A cash prize won by someone linked to the host (one of their people, or the same device or network) above the admin's threshold waits for an admin to clear it. |
 
 **Admin**
 
 | # | The admin wants to… | What the app does |
 |---|---|---|
-| T11 | add, edit, reorder, hide or remove templates without a release | Templates are data in the console, with a preview: name, pitch, cover, default settings, host prompts and the theme. Nothing is hard-coded; removing one never changes parties already made from it. |
-| T12 | catch a host feeding answers to a friend | The held-prize queue with the evidence: who's linked, how, and their score on the host's questions against the room's. Clear or reject with a reason. |
+| T9 | add, edit, reorder, hide or remove templates without a release | Templates are versioned data in the console, with a preview that names what a host would have to fix; every save takes a reason. Removing one never changes parties already made from it. |
+| T10 | catch a host feeding a prize to a friend | The held-prize queue: who's linked to the host and how. One admin clears or rejects, with a reason. |
+| T11 | see bad questions | Flagged questions: what players flagged, by reason, and which were voided; the host is reachable from the moderation queue. |
 
-**How it plays:** pick an occasion → fill in your answers (the app suggests wrong options) → keep or swap the themed questions, up to half the set your own → set an entry fee or a prize → curate mode (you host, you don't play) → friends join and play like any party → prizes pay out, unless a linked winner's score on your questions looks wrong, in which case it's held for an admin → your questions stay with that party and never enter the shared bank.
+**How it plays:** pick an occasion (or start from scratch) → write or finish every question and mark the right answers → set the pace → keep it free or put up a prize (the fee shown) → you host, you don't play → friends join and play like any party → prizes pay out, unless a linked winner's cash prize is held for an admin → your questions stay with that party.
