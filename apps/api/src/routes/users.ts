@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, asc, count, desc, eq, inArray, min, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { climbRuns, climbWeeks, db, dmPermissionBetween, liveUser, users, parties, partyPlayers, partiesHostedBy, viewerSafetyState, yourPeople } from "@contestly/db";
+import { challengeMeetings, climbRuns, climbWeeks, db, ownRuns, dmPermissionBetween, liveUser, users, parties, partyPlayers, partiesHostedBy, viewerSafetyState, yourPeople } from "@contestly/db";
 import { currentStreak, feedQuerySchema, lagosDay, MAX_PROFILE_RECENT_PARTIES, peopleSearchQuerySchema, peopleSearchResponseSchema, type Person } from "@contestly/shared";
 import { countSearch, findPeople } from "../peopleSearch.js";
 import { requireUser } from "../auth.js";
@@ -22,13 +22,17 @@ const visibleTo = (viewerId: string | undefined): SQL =>
 /** Their seats in finished parties: what stats and recent parties count. */
 const finishedSeatOf = (userId: string) => and(eq(partyPlayers.userId, userId), eq(parties.status, "finished"));
 
+/** Finished parties played together, and Climb challenges between them either way (ADR 0020 decision 13). */
 async function headToHeadWith(meId: string, themId: string) {
   const them = alias(partyPlayers, "them");
-  const rows = await db.select({ myRank: partyPlayers.rank, theirRank: them.rank }).from(partyPlayers)
-    .innerJoin(them, and(eq(them.partyId, partyPlayers.partyId), eq(them.userId, themId)))
-    .innerJoin(parties, eq(parties.id, partyPlayers.partyId))
-    .where(finishedSeatOf(meId));
-  return headToHead(rows);
+  const [rows, challenges] = await Promise.all([
+    db.select({ myRank: partyPlayers.rank, theirRank: them.rank }).from(partyPlayers)
+      .innerJoin(them, and(eq(them.partyId, partyPlayers.partyId), eq(them.userId, themId)))
+      .innerJoin(parties, eq(parties.id, partyPlayers.partyId))
+      .where(finishedSeatOf(meId)),
+    challengeMeetings(db, meId, themId),
+  ]);
+  return headToHead([...rows, ...challenges]);
 }
 
 async function recentParties(userId: string, viewerId: string | undefined) {
@@ -47,7 +51,7 @@ const MUTUAL_FACES = 3;
 /** Their best Climb ever: most points, most stages, and whether any run cleared the whole ladder. */
 async function climbBest(userId: string) {
   const [[runs], [weeks]] = await Promise.all([
-    db.select({ points: sql<number>`coalesce(max(${climbRuns.points}), 0)`, stages: sql<number>`coalesce(max(${climbRuns.stagesCleared}), 0)` }).from(climbRuns).where(eq(climbRuns.userId, userId)),
+    db.select({ points: sql<number>`coalesce(max(${climbRuns.points}), 0)`, stages: sql<number>`coalesce(max(${climbRuns.stagesCleared}), 0)` }).from(climbRuns).where(and(eq(climbRuns.userId, userId), ownRuns)),
     db.select({ clearedAll: sql<boolean>`coalesce(bool_or(${climbWeeks.clearedAll}), false)` }).from(climbWeeks).where(eq(climbWeeks.userId, userId)),
   ]);
   return { bestRunPoints: Number(runs.points), bestStagesCleared: Number(runs.stages), clearedAll: !!weeks.clearedAll };

@@ -1,6 +1,6 @@
 /** Everything the Climb home shows, from the record and the boards. */
 import { and, eq, sql } from "drizzle-orm";
-import { climbDays, climbRuns, currentLadder, db, prizesForWeek, type User } from "@contestly/db";
+import { climbDays, climbRuns, currentLadder, db, ownRuns, prizesForWeek, type User } from "@contestly/db";
 import { currentStreak, lagosDay, stageMaxSeconds, weekDays, weekEndsAt, weekOf, type ClimbHome } from "@contestly/shared";
 import { everyoneRank, friendsBoard, prizeLine } from "./boards.js";
 import { todayChallenge } from "./challenge.js";
@@ -16,7 +16,7 @@ export async function climbHome(user: User): Promise<ClimbHome> {
     db.select({
       bestRunPoints: sql<number>`coalesce(max(${climbRuns.points}), 0)::int`,
       fastestStageOneMs: sql<number | null>`min(${climbRuns.stageMs}[1])`,
-    }).from(climbRuns).where(eq(climbRuns.userId, user.id)),
+    }).from(climbRuns).where(and(eq(climbRuns.userId, user.id), ownRuns)),
     todayChallenge(user),
     activeRunId(user),
   ]);

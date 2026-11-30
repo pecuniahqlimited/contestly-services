@@ -7,7 +7,7 @@
  */
 import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { cleanName,
-  chatMembers, climbRuns, climbWeekResults, crewInvites, crewLine, crewMembers, crewThreadId, crews, db, getSocialConfig, joinThread, ladderAt,
+  chatMembers, climbRuns, climbWeekResults, crewInvites, crewLine, crewMembers, crewThreadId, crews, db, getSocialConfig, joinThread, ladderAt, ownRuns,
   parties, partyPlayers, socialScores, users, type Crew, type Tx, type User,
 } from "@contestly/db";
 import { socialBoardRanks } from "@contestly/game";
@@ -181,7 +181,7 @@ export async function crewRecords(crewId: string): Promise<CrewRecords> {
   const [[climb], [wins], [streak]] = await Promise.all([
     db.select({ person: personColumns, stagesCleared: climbRuns.stagesCleared, points: climbRuns.points, ladderVersion: climbRuns.ladderVersion }).from(climbRuns)
       .innerJoin(crewMembers, and(eq(crewMembers.userId, climbRuns.userId), inCrew)).innerJoin(users, eq(users.id, climbRuns.userId))
-      .where(sql`${climbRuns.stagesCleared} > 0`)
+      .where(and(sql`${climbRuns.stagesCleared} > 0`, ownRuns))
       .orderBy(desc(climbRuns.stagesCleared), desc(climbRuns.points), asc(climbRuns.endedAt)).limit(1),
     db.select({ person: personColumns, wins: count() }).from(partyPlayers)
       .innerJoin(parties, and(eq(parties.id, partyPlayers.partyId), eq(parties.crewId, crewId), eq(parties.status, "finished")))

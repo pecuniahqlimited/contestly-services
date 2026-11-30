@@ -2,7 +2,7 @@ import { Worker } from "bullmq";
 import { eq } from "drizzle-orm";
 import {
   db, parties, cornerPostReplies, recordPartyProgress, lineDeliveries, deliverDueNudges, emitCornerParty, emitCornerReply, emitFillingUp, emitHostCancelled,
-  emitMentions, emitPartyLive, emitPartyStarting, emitPeopleJoined, emitRecentlyLive, emitStreakRisk, emitGuestFollowUps, emitWinBack, type DeliveryDeps, purgeEmailSends, adminCancelParty, clearExpiredArchives, cornersAfterStandingChange, liftExpiredSuspensions, getAccountsConfig, currentEmailConfig, recordDeliveryNudges } from "@contestly/db";
+  emitMentions, emitPartyLive, emitPartyStarting, expireChallengeInvites, emitPeopleJoined, emitRecentlyLive, emitStreakRisk, emitGuestFollowUps, emitWinBack, type DeliveryDeps, purgeEmailSends, adminCancelParty, clearExpiredArchives, cornersAfterStandingChange, liftExpiredSuspensions, getAccountsConfig, currentEmailConfig, recordDeliveryNudges } from "@contestly/db";
 import { climbQueue, housekeepingQueue, makeRedis, nudgeChannel, nudgeClockQueue, notifyQueue, PARTY_EVENTS_CHANNEL, partyQueue, questionsQueue, QUEUE_PREFIX, startHeartbeat } from "@contestly/queue";
 import { objectStoreFromEnv } from "@contestly/storage";
 import { CLIMB_TIME_ZONE, type ChatMessage, EMAIL_SEND_RETENTION_DAYS, QUEUES, partyHereKey, partyRoomKey, type ChatJob, type ClimbJob, type HousekeepingJob, type NotifyJob, type PartyJob } from "@contestly/shared";
@@ -13,7 +13,6 @@ import { watchdogLink, type WatchdogDeps } from "./watchdog.js";
 import { nudgeClockWorker } from "./nudgeClock.js";
 import { LIVENESS_CHECK_EVERY_MS, graceMsFromEnv, lastCompletions, livenessCheck, missedIntervalsFromEnv, raiseStalled, recordCompletion, schedule, scheduledJobs, watchCompletions, type WatchedJob } from "./liveness.js";
 import { settle as settleWith, type SettleDeps } from "./partySettle.js";
-import { runChallengeJob } from "./challenges.js";
 import { routedTranscriber } from "./transcribe/index.js";
 import { sendersFromEnv } from "@contestly/email";
 import { ALERT_DELIVERY_EVERY_MS, alertChannelsFromEnv, alertDeliveryConfigFromEnv, deliverAlerts } from "./alertDelivery.js";
@@ -153,7 +152,6 @@ const startDeps: StartDeps = {
   emit, publishLine,
   queueQuestions: (kind, partyId, jobId) => questionJobs.add(kind, { kind, partyId }, { jobId }),
   queueWatchdog: (partyId, jobId) => partyJobs.add("watchdog", { kind: "watchdog", partyId }, { delay: WATCHDOG_FIRST_MS, jobId }),
-  inLobby: async (partyId) => new Set(Object.entries(await pub.hgetall(partyHereKey(partyId))).filter(([, n]) => Number(n) > 0).map(([id]) => id)),
 };
 const settleDeps: SettleDeps = {
   emit, publishLine,
@@ -185,11 +183,6 @@ const partyWorker = new Worker<PartyJob>(QUEUES.party, async (job) => {
     if (out === "live" || out === "replayed") await emitPartyLive(d.partyId);
     return out;
   }
-  if (d.kind === "challenge_expire" || d.kind === "challenge_remind" || d.kind === "challenge_ready") {
-    const out = await runChallengeJob(startDeps, d.kind, d.partyId);
-    if (out === "live" || out === "replayed") await emitPartyLive(d.partyId);
-    return out;
-  }
   if (d.kind === "settle") return settle(d.partyId);
   if (d.kind === "record_progress") return recordPartyProgress(d.partyId);
   if (d.kind === "watchdog") return watchdog(d.partyId, job.id);
@@ -206,6 +199,7 @@ await schedule(partyJobs, "sweep", { every: SWEEP_EVERY_MS }, { kind: "sweep" },
 const climbJobs = climbQueue();
 const climbWorker = new Worker<ClimbJob>(QUEUES.climb, async (job) => {
   if (job.data.kind === "day_start") return startDay(pub);
+  if (job.data.kind === "challenge_expire") return expireChallengeInvites(job.data.challengeId);
   if (job.data.kind === "week_close") {
     await closeWeeks();
     return closeCrewWeeks();

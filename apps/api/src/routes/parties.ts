@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, asc, count } from "drizzle-orm";
-import { assertBrandCan, db, users, parties, partyPlayers, partyPrizes, publicHostId, ledger, getPartyConfig, hostCancelParty, leaveSeat, takeSeat, isHostTeam, joinPartyThread, messagesPage, partyCardLine, partyThreadId, prospectiveHost, canOfferNonCashPrize, systemLine, crewMembers, simVisibleTo, cornerReach, assertNotChallenge, challengeAfterLeave, challengeOf } from "@contestly/db";
+import { assertBrandCan, db, users, parties, partyPlayers, partyPrizes, publicHostId, ledger, getPartyConfig, hostCancelParty, leaveSeat, takeSeat, isHostTeam, joinPartyThread, messagesPage, partyCardLine, partyThreadId, prospectiveHost, canOfferNonCashPrize, systemLine, crewMembers, simVisibleTo, cornerReach } from "@contestly/db";
 import { type ChatMessage, type LeavePartyResponse, type PartyCancelledEvent, type SeatsChangedEvent, hostCancelMessage, hostCancelSchema, partiesTabOrder, MAX_INVITES_PER_PARTY, SIGN_UP_REQUIRED, SPLIT_IDS, SPLITS, isStaked, createPartySchema, partyLimitsResponseSchema, inviteToPartySchema, isGoods, questionDisclosure, visibleLimits, postsToCorner } from "@contestly/shared";
 import { notifyQueue, PARTY_EVENTS_CHANNEL } from "@contestly/queue";
 import { requireSession, requireUser, uuidParam } from "../auth.js";
@@ -11,7 +11,6 @@ import { potKobo } from "../places.js";
 import { publishLine } from "../chats.js";
 import { valkey } from "../redis.js";
 import { createParty } from "../partyCreate.js";
-import { announceChallengeCancelled, challengeFlag, queueChallengeReady, rematchChallenge } from "../challenges.js";
 import { withTemplate } from "../partyTemplates.js";
 import { acceptInvite, dismissInvite, inviteToParty, partyLinks, pendingInviter } from "../invites.js";
 import { followedCornerIds, hostCornerOf } from "../corners.js";
@@ -64,19 +63,18 @@ export async function partiesRoutes(app: FastifyInstance) {
     const [p] = await db.select().from(parties).where(eq(parties.id, id));
     if (!p) return reply.code(404).send({ error: "not_found" });
     const me = req.auth?.user;
-    const [[summary], invitedBy, hostCorner, challenge] = await Promise.all([partySummaries([p], me?.id), pendingInviter(p.id, me?.id), hostCornerOf(publicHostId(p), me?.id), challengeFlag(p, me?.id)]);
+    const [[summary], invitedBy, hostCorner] = await Promise.all([partySummaries([p], me?.id), pendingInviter(p.id, me?.id), hostCornerOf(publicHostId(p), me?.id)]);
     const players = await db.select({ id: users.id, handle: users.handle, displayName: users.displayName, avatarEmoji: users.avatarEmoji, score: partyPlayers.score, rank: partyPlayers.rank, prizeKobo: partyPlayers.prizeKobo }).from(partyPlayers).innerJoin(users, eq(users.id, partyPlayers.userId)).where(eq(partyPlayers.partyId, id));
     const threadId = await partyThreadId(db, p.id);
     const { messages } = await messagesPage(threadId, { limit: PARTY_DETAIL_CHAT_LINES, viewerId: me?.id });
-    return { ...summary, brief: me && (await isHostTeam(p, me.id)) ? p.brief : null, questions: questionDisclosure(p), invite: partyLinks(p.id), invitedBy, hostCorner, players, joined: !!me && players.some((x) => x.id === me.id), threadId, chat: messages, challenge };
+    return { ...summary, brief: me && (await isHostTeam(p, me.id)) ? p.brief : null, questions: questionDisclosure(p), invite: partyLinks(p.id), invitedBy, hostCorner, players, joined: !!me && players.some((x) => x.id === me.id), threadId, chat: messages };
   });
 
   /**
    * Rematch from a finished party, for anyone who played it (or its host's team). One per party: the first tap
    * makes it and everyone after lands in the same one; joining is the usual POST /parties/:id/join. Same brief,
    * sources, format and seats; a host's prize (cash or goods) carries over only when the original host starts it,
-   * otherwise it's a pooled party at the same entry. A challenge's rematch is a new challenge with the same settings,
-   * from whoever taps it to the other players who can still be challenged (ADR 0019).
+   * otherwise it's a pooled party at the same entry.
    */
   app.post("/parties/:id/rematch", async (req, reply) => {
     const me = requireUser(req);
@@ -96,8 +94,6 @@ export async function partiesRoutes(app: FastifyInstance) {
     const brand = sameHost && p.brandId ? await assertBrandCan(db, p.brandId, me, "parties.host") : null;
     const goods = sameHost && isGoods(p.prizeKind) ? await db.select().from(partyPrizes).where(eq(partyPrizes.partyId, id)).orderBy(asc(partyPrizes.place)) : [];
     const split = SPLIT_IDS.find((sid) => SPLITS[sid].shares.join() === p.split.join()) ?? SPLIT_IDS[0];
-    const source = await challengeOf(db, id);
-    const challenge = source ? await rematchChallenge(me, source.challenge, seats.map((s) => s.userId)) : undefined;
     const inCrew = p.crewId ? (await db.select().from(crewMembers).where(and(eq(crewMembers.crewId, p.crewId), eq(crewMembers.userId, me.id)))).length > 0 : false;
     // Same brief, same answer to it: a recent period stays history, as the original was made (a party from before
     // the choice existed was made as history too), so a rematch never asks again.
@@ -106,11 +102,11 @@ export async function partiesRoutes(app: FastifyInstance) {
       formats: p.formats, mode: "sealed", questionCount: p.questionCount, secondsPerQuestion: p.questionSeconds, maxPlayers: p.maxPlayers, entryKobo: p.entryKobo,
       funding: sameHost ? p.funding : "pooled", hostPoolKobo: sameHost ? p.hostPoolKobo : 0, prizeKind: sameHost ? p.prizeKind : "cash",
       places: goods.map((g) => ({ text: g.text, valueKobo: g.valueKobo ?? undefined })), split,
-      visibility: p.visibility, coverColor: p.coverColor, coverEmoji: p.coverEmoji, crewId: inCrew ? p.crewId : undefined, challenge,
+      visibility: p.visibility, coverColor: p.coverColor, coverEmoji: p.coverEmoji, crewId: inCrew ? p.crewId : undefined,
     });
     let party;
     try {
-      const alsoInvite = challenge ? [] : seats.map((s) => s.userId).slice(0, MAX_INVITES_PER_PARTY - 1);
+      const alsoInvite = seats.map((s) => s.userId).slice(0, MAX_INVITES_PER_PARTY - 1);
       ({ party } = await createParty(me, body, { rematchOf: id, brand, alsoInvite }));
     } catch (e) {
       const lost = (e as { code?: string }).code === "23505" ? await existing() : undefined; // someone else's tap made it first
@@ -127,7 +123,6 @@ export async function partiesRoutes(app: FastifyInstance) {
     const me = requireUser(req);
     const id = uuidParam(req);
     const { userIds } = inviteToPartySchema.parse(req.body);
-    await assertNotChallenge(db, id); // who a challenge asks is fixed when it's made
     const invited = await db.transaction(async (tx) => {
       const [p] = await tx.select().from(parties).where(eq(parties.id, id)).for("update");
       if (!p) throw Object.assign(new Error("not_found"), { statusCode: 404 });
@@ -150,7 +145,6 @@ export async function partiesRoutes(app: FastifyInstance) {
     const id = uuidParam(req);
     let line: ChatMessage | undefined;
     let seats: SeatsChangedEvent["seats"] | undefined;
-    await assertNotChallenge(db, id); // a challenge is joined by accepting it (ADR 0019)
     const result = await db.transaction(async (tx) => {
       const [p] = await tx.select().from(parties).where(eq(parties.id, id)).for("update");
       if (!p) return { status: 404, body: { error: "not_found" } };
@@ -188,21 +182,16 @@ export async function partiesRoutes(app: FastifyInstance) {
     const result = await db.transaction(async (tx) => {
       const [p] = await tx.select().from(parties).where(eq(parties.id, id)).for("update");
       if (!p) return null;
-      const out = await leaveSeat(tx, p, me);
-      // A challenge's acceptor gone: if nobody else is still asked or coming, it ends now (ADR 0019).
-      const challenge = out.ok && !out.replayed ? await challengeAfterLeave(tx, p) : null;
-      return { p, out, challenge };
+      return { p, out: await leaveSeat(tx, p, me) };
     });
     if (!result) return reply.code(404).send({ error: "not_found" });
-    const { p, out, challenge } = result;
+    const { p, out } = result;
     req.log.info({ partyId: id, userId: me.id, outcome: out.ok ? (out.replayed ? "replayed" : "left") : out.error }, "party leave");
     if (!out.ok) return reply.code(out.status).send({ error: out.error });
     const seats = { taken: out.taken, max: p.maxPlayers };
     if (!out.replayed) {
       if (out.line) await publishLine(out.line);
       await publishPartyEvent({ partyId: id, status: "player_left", userId: me.id, seats } satisfies SeatsChangedEvent);
-      if (challenge?.cancelled) await announceChallengeCancelled(id, challenge.cancelled);
-      else if (challenge) await queueChallengeReady(id);
     }
     const body: LeavePartyResponse = { left: true, replayed: out.replayed, refund: out.refund, potKobo: potKobo(p, out.taken), seats };
     return body;
