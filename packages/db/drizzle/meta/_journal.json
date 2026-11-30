@@ -505,6 +505,13 @@
       "when": 1796074579526,
       "tag": "0071_linked_winner_hold",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796074784094,
+      "tag": "0072_host_written_only",
+      "breakpoints": true
     }
   ]
 }

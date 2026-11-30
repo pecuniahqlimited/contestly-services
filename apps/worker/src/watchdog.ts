@@ -10,11 +10,11 @@
  *
  * A heartbeat at any look starts the count again, and so does a question opening since the re-kick: a party whose
  * rounds are still progressing is never refunded. A missing key after the last question settles from the recorded
- * scores, and a live party whose set never arrived is still refunded at the generation timeout, as before.
+ * scores.
  * Kept out of the worker's entry file so it runs against a real database in tests.
  */
 import { eq } from "drizzle-orm";
-import { db, getQuestionsConfig, parties } from "@contestly/db";
+import { db, parties } from "@contestly/db";
 import { allQuestionsPlayed, refundInterrupted, rekick, settleFromRecords, type StallDeps } from "./partyStart.js";
 
 /** Looks in a row without a heartbeat before the re-kick. */
@@ -53,15 +53,8 @@ export async function watchdogLink(deps: WatchdogDeps, partyId: string, link: st
   const [p] = await db.select().from(parties).where(eq(parties.id, partyId));
   if (!p || p.status !== "live") {
     await deps.memory.clear(partyId);
-    if (p?.status === "cancelled") await refundInterrupted(deps, partyId, false);
+    if (p?.status === "cancelled") await refundInterrupted(deps, partyId);
     return "retired";
-  }
-  const qcfg = await getQuestionsConfig();
-  const generationStalled = p.liveAt !== null && now.getTime() - p.liveAt.getTime() > qcfg.generationTimeoutSeconds * 1000 && p.questionsStatus !== "ready";
-  if (generationStalled) {
-    await deps.memory.clear(partyId);
-    await refundInterrupted(deps, partyId, true);
-    return "refunded";
   }
   const carryOn = async (outcome: WatchdogOutcome, state: WatchState | null) => {
     await (state ? deps.memory.set(partyId, state) : deps.memory.clear(partyId));
@@ -97,7 +90,7 @@ export async function watchdogLink(deps: WatchdogDeps, partyId: string, link: st
     return carryOn("progressing", null);
   }
   await deps.memory.clear(partyId);
-  const refunded = await refundInterrupted(deps, partyId, false);
+  const refunded = await refundInterrupted(deps, partyId);
   console.log(`[party] watchdog: ${p.title} (${p.id}) no heartbeat and no progress since the re-kick at ${was.rekickedAt} → ${refunded ? "cancelled and refunded" : "already ended"}`);
   return "refunded";
 }

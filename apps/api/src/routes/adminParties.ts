@@ -42,9 +42,9 @@ async function partyRows(list: Party[]): Promise<AdminPartyRow[]> {
     const h = hosts.get(p.id)!;
     const host: Person = { id: h.id, handle: h.handle, displayName: h.displayName, avatarEmoji: h.avatarEmoji, isVerified: h.isVerified };
     return {
-      id: p.id, title: p.title, status: p.status, mode: p.mode, visibility: p.visibility, startsAt: p.startsAt.toISOString(), endedAt: p.endedAt?.toISOString() ?? null,
+      id: p.id, title: p.title, status: p.status, visibility: p.visibility, startsAt: p.startsAt.toISOString(), endedAt: p.endedAt?.toISOString() ?? null,
       host, createdBy: creatorOf.get(p.createdByUserId)!, playerCount: countOf.get(p.id) ?? 0, maxPlayers: p.maxPlayers,
-      entryKobo: p.entryKobo, funding: p.funding, prizeKind: p.prizeKind, hostPoolKobo: p.hostPoolKobo, questionsStatus: p.questionsStatus,
+      entryKobo: p.entryKobo, funding: p.funding, prizeKind: p.prizeKind, hostPoolKobo: p.hostPoolKobo, feeKobo: p.feeKobo,
     };
   });
 }
@@ -55,7 +55,7 @@ async function partyDetail(id: string) {
   const [[row], players, setRows, [flags], money, fulfilments, actions] = await Promise.all([
     partyRows([p]),
     db.select({ u: users, pp: partyPlayers }).from(partyPlayers).innerJoin(users, eq(users.id, partyPlayers.userId)).where(eq(partyPlayers.partyId, id)).orderBy(asc(partyPlayers.rank), asc(partyPlayers.joinedAt)),
-    db.select({ status: partyQuestions.status, reserve: partyQuestions.reserve }).from(partyQuestions).where(eq(partyQuestions.partyId, id)),
+    db.select({ status: partyQuestions.status }).from(partyQuestions).where(eq(partyQuestions.partyId, id)),
     db.select({ n: count() }).from(partyQuestionEvents).where(and(eq(partyQuestionEvents.partyId, id), eq(partyQuestionEvents.kind, "flag"))),
     db.select({ type: ledgerEntries.type, totalKobo: sql<number>`sum(${ledgerEntries.amountKobo})::bigint`, entries: count() })
       .from(ledgerEntries).innerJoin(ledgerAccounts, eq(ledgerAccounts.id, ledgerEntries.accountId))
@@ -64,13 +64,11 @@ async function partyDetail(id: string) {
     db.select({ f: prizeFulfilments, u: users }).from(prizeFulfilments).innerJoin(users, eq(users.id, prizeFulfilments.winnerUserId)).where(eq(prizeFulfilments.partyId, id)).orderBy(asc(prizeFulfilments.place)),
     actionsView({ targetType: "party", targetId: id }),
   ]);
-  const inPlay = setRows.filter((q) => !q.reserve);
   return adminPartyDetailSchema.parse({
     party: { ...row, split: p.split, limits: p.limits, questionCount: p.questionCount, questionSeconds: p.questionSeconds, category: p.category },
     players: players.map(({ u, pp }) => ({ person: toPerson(u), isGuest: u.isGuest, banned: !!u.bannedAt, joinedAt: pp.joinedAt.toISOString(), score: pp.score, rank: pp.rank, prizeKobo: pp.prizeKobo })),
     questions: {
-      status: p.questionsStatus, error: p.questionsError, total: inPlay.length,
-      played: inPlay.filter((q) => q.status === "played").length, voided: setRows.filter((q) => q.status === "voided").length, flags: Number(flags.n),
+      total: setRows.length, played: setRows.filter((q) => q.status === "played").length, voided: setRows.filter((q) => q.status === "voided").length, flags: Number(flags.n),
     },
     settlement: {
       byType: money.map((m) => ({ type: m.type, totalKobo: Number(m.totalKobo), entries: Number(m.entries) })),

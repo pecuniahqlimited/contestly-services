@@ -11,7 +11,7 @@ import { QUESTION_FORMATS, answerSchemas, questionPayloadSchemas, type QuestionF
 
 export { QUESTION_FORMATS, type QuestionFormat };
 
-/** Payloads (answers included) live in @contestly/shared too, so a curate host's review and the engine parse the same shapes. */
+/** Payloads (answers included) live in @contestly/shared too, so the API, the room and the app parse the same shapes. */
 export const payloadSchemas = questionPayloadSchemas;
 
 /** Answer shapes live in @contestly/shared so the app's answer UIs and these graders can't drift apart. */

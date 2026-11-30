@@ -65,7 +65,7 @@ export async function prospectiveHost(creatorId: string, brandId: string | null 
 export const canOfferNonCashPrize = (host: Pick<PublicHost, "isBrand" | "isVerified">) => host.isBrand && host.isVerified;
 
 /**
- * Whose curate caps a host gets (ADR 0015's capsByHost): the ONLY place this is decided. A verified brand gets the
+ * Whose prize caps a host gets (capsByHost in the party template config): the ONLY place this is decided. A verified brand gets the
  * brand caps (ADR 0017 §12); everyone else, unverified brands included, a person's.
  */
 export const curateHostType = (host: Pick<PublicHost, "isBrand" | "isVerified">): CurateHostType => (canOfferNonCashPrize(host) ? "brand" : "person");
@@ -75,7 +75,7 @@ const partyBrandId = sql.raw(`"parties"."brand_id"`);
 const hostTeamRoles = sql.join(HOST_TEAM_ROLES.map((r) => sql`${r}`), sql`, `);
 
 /**
- * Who may act for the host: review curate drafts, attach source files, invite as the host, cancel. The creator,
+ * Who may act for the host: write and read the party's questions (and so never play it), invite as the host, cancel. The creator,
  * and for a brand's party its owners, admins and hosts (ADR 0017 §3). Callers never check the columns directly.
  */
 export async function isHostTeam(party: Pick<PartyHostFields, "createdByUserId" | "brandId">, userId: string, conn: Conn = db): Promise<boolean> {

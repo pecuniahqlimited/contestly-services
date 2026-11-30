@@ -3,17 +3,16 @@ import { eq } from "drizzle-orm";
 import {
   db, parties, cornerPostReplies, recordPartyProgress, lineDeliveries, deliverDueNudges, emitCornerParty, emitCornerReply, emitFillingUp, emitHostCancelled,
   emitMentions, emitPartyLive, emitPartyStarting, expireChallengeInvites, emitPeopleJoined, emitRecentlyLive, emitStreakRisk, emitGuestFollowUps, emitWinBack, type DeliveryDeps, purgeEmailSends, adminCancelParty, clearExpiredArchives, cornersAfterStandingChange, liftExpiredSuspensions, getAccountsConfig, currentEmailConfig, recordDeliveryNudges } from "@contestly/db";
-import { climbQueue, housekeepingQueue, makeRedis, nudgeChannel, nudgeClockQueue, notifyQueue, PARTY_EVENTS_CHANNEL, partyQueue, questionsQueue, QUEUE_PREFIX, startHeartbeat } from "@contestly/queue";
+import { climbQueue, housekeepingQueue, makeRedis, nudgeChannel, nudgeClockQueue, notifyQueue, PARTY_EVENTS_CHANNEL, partyQueue, QUEUE_PREFIX, startHeartbeat } from "@contestly/queue";
 import { objectStoreFromEnv } from "@contestly/storage";
-import { CLIMB_TIME_ZONE, type ChatMessage, EMAIL_SEND_RETENTION_DAYS, QUEUES, partyHereKey, partyRoomKey, type ChatJob, type ClimbJob, type HousekeepingJob, type NotifyJob, type PartyJob } from "@contestly/shared";
+import { CLIMB_TIME_ZONE, type ChatMessage, EMAIL_SEND_RETENTION_DAYS, QUEUES, partyHereKey, partyRoomKey, type ClimbJob, type HousekeepingJob, type NotifyJob, type PartyJob } from "@contestly/shared";
 import { closeCrewWeeks, closeWeeks, startDay } from "./climb.js";
-import { purgeVoiceNotes, transcribeVoice } from "./voice.js";
-import { announceCancelled, cancelFailedGeneration, startOrCancel, sweepOverdue, sweepStalled, type StartDeps } from "./partyStart.js";
+import { purgeVoiceNotes } from "./voice.js";
+import { announceCancelled, startOrCancel, sweepOverdue, sweepStalled, type StartDeps } from "./partyStart.js";
 import { watchdogLink, type WatchdogDeps } from "./watchdog.js";
 import { nudgeClockWorker } from "./nudgeClock.js";
 import { LIVENESS_CHECK_EVERY_MS, graceMsFromEnv, lastCompletions, livenessCheck, missedIntervalsFromEnv, raiseStalled, recordCompletion, schedule, scheduledJobs, watchCompletions, type WatchedJob } from "./liveness.js";
 import { settle as settleWith, type SettleDeps } from "./partySettle.js";
-import { routedTranscriber } from "./transcribe/index.js";
 import { sendersFromEnv } from "@contestly/email";
 import { ALERT_DELIVERY_EVERY_MS, alertChannelsFromEnv, alertDeliveryConfigFromEnv, deliverAlerts } from "./alertDelivery.js";
 import { selectPushSender } from "./push/index.js";
@@ -23,7 +22,6 @@ import { applyBanEffects, type BanEffectDeps } from "./banEffects.js";
 const connection = makeRedis();
 const pub = makeRedis();
 const partyJobs = partyQueue();
-const questionJobs = questionsQueue();
 const emit = (ev: { partyId: string; status: string }) => pub.publish(PARTY_EVENTS_CHANNEL, JSON.stringify(ev));
 /** A system line the worker wrote reaches the party's room once its transaction has committed. */
 async function publishLine(line: ChatMessage) {
@@ -61,8 +59,6 @@ const notifyWorker = new Worker<NotifyJob>(QUEUES.notify, async (job) => {
     await emitHostCancelled(d.partyId, d.toUserIds, d.refunded);
   } else if (d.kind === "party_invite") {
     console.log(`[notify] invites for party ${d.partyId} → ${d.toUserIds.length} users (no nudge for invites yet)`);
-  } else if (d.kind === "questions_failed") {
-    console.log(`[notify] host ${d.hostId}: questions for party ${d.partyId} couldn't be made — "${d.reason}" (retry or edit the brief)`);
   }
 }, { connection, prefix: QUEUE_PREFIX });
 const notifyJobs = notifyQueue();
@@ -150,12 +146,10 @@ async function watchdogChains(): Promise<WatchedJob[]> {
 /** Starts, cancels and the sweep (partyStart.ts) reach the rest of the system through these. */
 const startDeps: StartDeps = {
   emit, publishLine,
-  queueQuestions: (kind, partyId, jobId) => questionJobs.add(kind, { kind, partyId }, { jobId }),
   queueWatchdog: (partyId, jobId) => partyJobs.add("watchdog", { kind: "watchdog", partyId }, { delay: WATCHDOG_FIRST_MS, jobId }),
 };
 const settleDeps: SettleDeps = {
   emit, publishLine,
-  queueRecordPlay: (partyId, jobId) => questionJobs.add("record_play", { kind: "record_play", partyId }, { jobId }),
   queueRecordProgress: (partyId, jobId) => partyJobs.add("record_progress", { kind: "record_progress", partyId }, { jobId }),
 };
 const settle = (partyId: string) => settleWith(settleDeps, partyId);
@@ -186,7 +180,6 @@ const partyWorker = new Worker<PartyJob>(QUEUES.party, async (job) => {
   if (d.kind === "settle") return settle(d.partyId);
   if (d.kind === "record_progress") return recordPartyProgress(d.partyId);
   if (d.kind === "watchdog") return watchdog(d.partyId, job.id);
-  if (d.kind === "cancel_generation_failed") return cancelFailedGeneration(startDeps, d.partyId);
   if (d.kind === "admin_cancel") return adminCancel(d.partyId);
   if (d.kind === "ban_effects") {
     const out = await applyBanEffects(banDeps, d.userId);
@@ -212,10 +205,6 @@ await schedule(climbJobs, "day_start", { pattern: CLIMB_DAY_START, tz: CLIMB_TIM
 await schedule(climbJobs, "week_close", { pattern: CLIMB_WEEK_CLOSE, tz: CLIMB_TIME_ZONE }, { kind: "week_close" }, 7 * DAY_MS);
 
 const store = objectStoreFromEnv();
-const transcriber = routedTranscriber();
-const chatWorker = new Worker<ChatJob>(QUEUES.chat, async (job) => {
-  if (job.data.kind === "transcribe_voice") return transcribeVoice(store, transcriber, job.data.voiceNoteId);
-}, { connection, prefix: QUEUE_PREFIX });
 
 const alertChannels = alertChannelsFromEnv(process.env, { senders: sendersFromEnv(process.env), primary: async () => (await currentEmailConfig()).primary });
 const alertConfig = alertDeliveryConfigFromEnv();
@@ -259,11 +248,11 @@ await schedule(housekeepingJobs, "purge_voice_notes", { pattern: PURGE_VOICE_NOT
 const PURGE_DELETED_ARCHIVES = "0 4 * * *";
 await schedule(housekeepingJobs, "purge_deleted_archives", { pattern: PURGE_DELETED_ARCHIVES, tz: CLIMB_TIME_ZONE }, { kind: "purge_deleted_archives" }, DAY_MS);
 
-for (const w of [notifyWorker, partyWorker, climbWorker, housekeepingWorker, chatWorker, nudgeClockWorker_]) {
+for (const w of [notifyWorker, partyWorker, climbWorker, housekeepingWorker, nudgeClockWorker_]) {
   w.on("failed", (job, err) => console.error(`[${w.name}] job ${job?.id} failed:`, err.message));
 }
 // A scheduler's run completing is what the liveness check looks for.
-for (const w of [notifyWorker, partyWorker, climbWorker, housekeepingWorker, chatWorker, nudgeClockWorker_, paymentsWorker]) watchCompletions(w, pub);
+for (const w of [notifyWorker, partyWorker, climbWorker, housekeepingWorker, nudgeClockWorker_, paymentsWorker]) watchCompletions(w, pub);
 
 /** Repeatable jobs that stop completing raise a critical alert (liveness.ts); a timer, so a stuck queue can't silence it. */
 const checkLiveness = livenessCheck({

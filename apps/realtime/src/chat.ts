@@ -1,12 +1,12 @@
 /**
  * Sending a chat line from a room, the same way from the party room and the inbox room: rate limit,
  * postMessage (packages/db: the thread's rules, masking, mentions, the client message id), ack the
- * sender, publish the line, then the follow-ups (mention nudges, voice transcription). Rooms check their
+ * sender, publish the line, then the follow-ups (mention nudges). Rooms check their
  * own rules first (the party's phase; whether a party can be written to from outside its room).
  */
 import type { Client } from "colyseus";
 import { getChatConfig, lineDeliveries, postMessage, type ChatSender, type ChatThread } from "@contestly/db";
-import { chatQueue, makeRedis, notifyQueue, valkeyCounter } from "@contestly/queue";
+import { makeRedis, notifyQueue, valkeyCounter } from "@contestly/queue";
 import { objectStoreFromEnv, type ObjectStore } from "@contestly/storage";
 import { MSG, chatRateCheck, type ChatMessage, type ChatSend, type RoomError, type WindowCounter } from "@contestly/shared";
 
@@ -20,7 +20,6 @@ let store: ObjectStore | undefined;
 const rate = () => (counter ??= valkeyCounter(makeRedis()));
 const storage = () => (store ??= objectStoreFromEnv());
 const notify = notifyQueue();
-const chatJobs = chatQueue();
 
 type Refusal = Error & { statusCode: number; details?: { until?: string } };
 const isRefusal = (e: unknown): e is Refusal => e instanceof Error && typeof (e as { statusCode?: unknown }).statusCode === "number";
@@ -54,7 +53,6 @@ export async function sendLine(presence: Publisher, client: Client, thread: Chat
   if (posted.mentionedUserIds.length) {
     await notify.add("chat_mention", { kind: "chat_mention", threadId: thread.id, messageId: posted.message.id, fromUserId: sender.id, toUserIds: posted.mentionedUserIds });
   }
-  if (posted.message.voice) await chatJobs.add("transcribe_voice", { kind: "transcribe_voice", voiceNoteId: posted.message.voice.id }, { jobId: `transcribe-${posted.message.voice.id}` });
 }
 
 /** After commit: the line to its thread's channel, and to members' inboxes for DMs and crews (lineDeliveries). */

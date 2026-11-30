@@ -135,6 +135,8 @@ const KINDS: Record<ModerationKind, KindDef> = {
     hide: async (tx, refId) => { await tx.update(cornerPostReplies).set({ hiddenAt: new Date() }).where(eq(cornerPostReplies.id, refId)); return []; },
     show: async (tx, refId) => { await tx.update(cornerPostReplies).set({ hiddenAt: null }).where(eq(cornerPostReplies.id, refId)); return []; },
   },
+  /** A party's question, flagged inappropriate or voided by flags: nothing to hide (a void already took it out of play). */
+  party_question: {},
   party: {
     hide: async (tx, refId) => { await tx.update(parties).set({ title: HIDDEN_PARTY_TITLE, ...HIDDEN_PARTY_COVER }).where(eq(parties.id, refId)); return []; },
     show: async (tx, refId, snap) => {

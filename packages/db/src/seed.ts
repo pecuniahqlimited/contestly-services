@@ -1,15 +1,15 @@
 /**
  * Demo data. Safe to re-run: the demo users (fixed IDs) are upserted back to their demo state, and the demo
- * corners (seedCorners.ts) are written once. Each run opens four new demo parties, scheduled like any party the API creates: entries
- * and the host's prize go through the ledger, the sealed sets are queued now and the start jobs for startsAt.
+ * corners (seedCorners.ts) are written once. Each run opens four new demo parties, scheduled like any party the API creates: free
+ * or host-funded (ADR 0020), each with its host's own questions, the host's prize through the ledger, the start jobs for startsAt.
  * Parties from earlier runs are left alone; the worker's sweep starts or cancels them once they're overdue.
- * Wallets are append-only: the one-off seed credits are posted once, and each seat or prize is topped up by
- * exactly what it costs, so a demo party's pot was really paid in.
+ * Wallets are append-only: the one-off seed credits are posted once, and each prize is topped up by exactly
+ * what it costs, so a demo party's pot was really paid in.
  */
 import { randomUUID } from "node:crypto";
 import { sql as dsql } from "drizzle-orm";
 import { kobo, SPLITS, WELCOME_BONUS_KOBO, DEFAULT_CLIMB_SETTINGS, DEFAULT_PARTY_CONFIG, lagosDay, addDays, DEFAULT_QUESTIONS_CONFIG, type SplitId } from "@contestly/shared";
-import { closeQueues, partyQueue, questionsQueue } from "@contestly/queue";
+import { closeQueues, partyQueue } from "@contestly/queue";
 import { db, sql, type Tx } from "./client.js";
 import { users, parties, partyPlayers, partyPrizes, chatMessages, appConfig, climbChallenges, brands, brandMembers } from "./schema.js";
 import { seedCorners } from "./seedCorners.js";
@@ -18,6 +18,7 @@ import { currentPrizes, savePrizes } from "./climb.js";
 import { seedAboutConfigs, seedPartyTemplates, seedSampleTemplates } from "./config.js";
 import { joinThread, partyThreadId, systemLine } from "./chat.js";
 import { takeSeat } from "./seats.js";
+import { insertPartyQuestions } from "./partyQuestions.js";
 import { devAdminHandles, grantDevAdmins } from "./devAdmins.js";
 
 const uid = (n: number) => `00000000-0000-4000-8000-1000000000${String(n).padStart(2, "0")}`;
@@ -90,14 +91,24 @@ await db.transaction(async (tx) => {
   const soon = (m: number) => new Date(Date.now() + m * 60_000);
   const split = (id: SplitId) => [...SPLITS[id].shares];
   const limits = DEFAULT_PARTY_CONFIG.limits;
+  const common = { limits, visibility: "public" as const, questionCount: 3, questionSeconds: 15, prizeKind: "cash" as "cash" | "product" };
   const demoParties = [
-    { id: randomUUID(), createdByUserId: by["funmi"], brandId: by["afrobeatsweekly"], title: "Afrobeats 2010s throwback", brief: "2010s Afrobeats — the hits, the artists, the moments that made the decade", category: "Afrobeats", entryKobo: kobo(200), maxPlayers: 10, funding: "pooled" as const, hostPoolKobo: 0, split: split("60_30_10"), limits, visibility: "public" as const, coverColor: "#7B5CFF", coverEmoji: "🎶", questionsStatus: "generating" as const, startsAt: soon(15) },
-    { id: randomUUID(), createdByUserId: by["tunde"], brandId: null, title: "Friday night football", brief: "Football: Super Eagles history, Premier League and classic World Cup moments", category: "Football", entryKobo: kobo(500), maxPlayers: 6, funding: "pooled" as const, hostPoolKobo: 0, split: split("70_30"), limits, visibility: "public" as const, coverColor: "#0FA97A", coverEmoji: "⚽", questionsStatus: "generating" as const, startsAt: soon(30) },
-    { id: randomUUID(), createdByUserId: by["chidi"], brandId: by["jollofrepublic"], title: "Jollof Republic lunch break", brief: "Nigerian food: dishes, ingredients and which city claims them", category: "Food", entryKobo: 0, maxPlayers: 50, funding: "host" as const, hostPoolKobo: kobo(20_000), split: split("60_30_10"), limits, visibility: "public" as const, coverColor: "#FF8A3D", coverEmoji: "🍛", questionsStatus: "generating" as const, startsAt: soon(60) },
-    { id: randomUUID(), createdByUserId: by["funmi"], brandId: by["afrobeatsweekly"], title: "Afrobeats Weekly giveaway", brief: "Afrobeats in the 2020s: the albums, the collaborations and the global hits", category: "Afrobeats", entryKobo: 0, maxPlayers: 30, funding: "host" as const, hostPoolKobo: 0, prizeKind: "product" as const, split: split("60_30_10"), limits, visibility: "public" as const, coverColor: "#E8467C", coverEmoji: "🎧", questionsStatus: "generating" as const, startsAt: soon(90) },
+    { ...common, id: randomUUID(), createdByUserId: by["funmi"], brandId: by["afrobeatsweekly"], title: "Afrobeats 2010s throwback", category: "Afrobeats", entryKobo: 0, maxPlayers: 10, funding: "pooled" as const, hostPoolKobo: 0, split: split("60_30_10"), coverColor: "#7B5CFF", coverEmoji: "🎶", startsAt: soon(15) },
+    { ...common, id: randomUUID(), createdByUserId: by["tunde"], brandId: null, title: "Friday night football", category: "Football", entryKobo: 0, maxPlayers: 6, funding: "pooled" as const, hostPoolKobo: 0, split: split("70_30"), coverColor: "#0FA97A", coverEmoji: "⚽", startsAt: soon(30) },
+    { ...common, id: randomUUID(), createdByUserId: by["chidi"], brandId: by["jollofrepublic"], title: "Jollof Republic lunch break", category: "Food", entryKobo: 0, maxPlayers: 50, funding: "host" as const, hostPoolKobo: kobo(20_000), split: split("60_30_10"), coverColor: "#FF8A3D", coverEmoji: "🍛", startsAt: soon(60) },
+    { ...common, id: randomUUID(), createdByUserId: by["funmi"], brandId: by["afrobeatsweekly"], title: "Afrobeats Weekly giveaway", category: "Afrobeats", entryKobo: 0, maxPlayers: 30, funding: "host" as const, hostPoolKobo: 0, prizeKind: "product" as const, split: split("60_30_10"), coverColor: "#E8467C", coverEmoji: "🎧", startsAt: soon(90) },
   ];
   const [afro, football, jollof, giveaway] = demoParties;
   await tx.insert(parties).values(demoParties);
+  // Every question is the host's own (ADR 0020).
+  const q = (question: string, options: [string, string, string, string], correctIndex: number) => ({ question, options, correctIndex });
+  const demoQuestions = {
+    [afro.id]: [q("Which artist released \"Ojuelegba\"?", ["Wizkid", "Davido", "Burna Boy", "Olamide"], 0), q("What year did \"Fall\" by Davido come out?", ["2015", "2017", "2019", "2012"], 1), q("Which label did Don Jazzy found after Mo' Hits?", ["Chocolate City", "Mavin", "YBNL", "DMW"], 1)],
+    [football.id]: [q("Who captained Nigeria to AFCON 2013?", ["Joseph Yobo", "Vincent Enyeama", "Mikel Obi", "Ahmed Musa"], 0), q("Which club did Kanu win the Champions League with?", ["Arsenal", "Ajax", "Inter", "Portsmouth"], 1), q("How many times have the Super Eagles won AFCON?", ["Once", "Twice", "Three times", "Four times"], 2)],
+    [jollof.id]: [q("Which leaf gives efo riro its name?", ["Spinach", "Bitter leaf", "Ugu", "Waterleaf"], 0), q("What is the base of a classic party jollof?", ["Tomato and pepper", "Coconut milk", "Palm oil only", "Groundnut"], 0), q("Which city does Jollof Republic say makes the best jollof?", ["Lagos", "Accra", "Dakar", "Abuja"], 0)],
+    [giveaway.id]: [q("Which Afrobeats album won a Grammy in 2021?", ["Twice as Tall", "Made in Lagos", "A Better Time", "Celia"], 0), q("Who sang \"Essence\" with Wizkid?", ["Tems", "Ayra Starr", "Tiwa Savage", "Yemi Alade"], 0), q("Which festival is Afro Nation?", ["A music festival", "A film festival", "A food festival", "A fashion week"], 0)],
+  };
+  for (const p of demoParties) await insertPartyQuestions(tx, p, demoQuestions[p.id], 0, p.createdByUserId);
 
   // The host's prize is held up front, as POST /parties does.
   // From the brand's wallet: the brand publicly hosts it (publicHostId).
@@ -110,16 +121,15 @@ await db.transaction(async (tx) => {
     { partyId: giveaway.id, place: 3, text: "An Afrobeats Weekly hoodie" },
   ]);
 
-  // Sealed hosts play, so Tunde holds a seat in his own party; the brands don't.
+  // Hosts never play their own party (ADR 0020): Tunde hosts the football and plays the Afrobeats throwback.
   const seats = [
     [afro, "kemz"], [afro, "zee"], [afro, "ada.o"],
-    [football, "tunde"], [football, "segunola"],
+    [football, "ada.o"], [football, "segunola"],
     [jollof, "ada.o"], [jollof, "kemz"],
     [giveaway, "zee"],
   ] as const;
   for (const [p, handle] of seats) {
-    if (p.entryKobo) await topUp(tx, by[handle], p.entryKobo, `party_entry:${p.id}:${by[handle]}`);
-    await takeSeat(tx, { ...p, prizeKind: p.prizeKind ?? "cash" }, by[handle], p.entryKobo);
+    await takeSeat(tx, p, by[handle], 0);
   }
 
   // Each party's chat: the host and seats are members; a few lines in the Afrobeats lobby.
@@ -135,7 +145,7 @@ await db.transaction(async (tx) => {
     { threadId: afroThread, userId: by["kemz"], text: "Who's ready? 😤" },
     { threadId: afroThread, userId: by["zee"], kind: "sticker", sticker: "🔥" },
     { threadId: afroThread, userId: by["ada.o"], text: "@kemz you're going down this time", mentions: ["kemz"] },
-    { threadId: footballThread, userId: by["tunde"], text: "Pot grows with every seat. Bring your people." },
+    { threadId: footballThread, userId: by["tunde"], text: "Bragging rights on the line. Bring your people." },
   ]);
   scheduled.push(...demoParties);
 
@@ -153,14 +163,12 @@ await db.transaction(async (tx) => {
   await tx.insert(appConfig).values({ key: "questions", value: DEFAULT_QUESTIONS_CONFIG }).onConflictDoUpdate({ target: appConfig.key, set: { value: DEFAULT_QUESTIONS_CONFIG, updatedAt: new Date() } });
 });
 
-// After commit, like the API: the questions service builds each sealed set now, the worker starts each party at startsAt.
+// After commit, like the API: the worker starts each party at startsAt.
 const partyJobs = partyQueue();
-const questionJobs = questionsQueue();
 for (const p of scheduled) {
-  await questionJobs.add("generate_set", { kind: "generate_set", partyId: p.id }, { jobId: `generate-set-${p.id}` });
   await partyJobs.add("start", { kind: "start", partyId: p.id }, { delay: Math.max(0, p.startsAt.getTime() - Date.now()), jobId: `start-${p.id}` });
 }
-await closeQueues(partyJobs, questionJobs);
+await closeQueues(partyJobs);
 
 console.log(`Seeded ${people.length} users and ${scheduled.length} parties starting in 15, 30, 60 and 90 minutes. Try: curl -H 'x-dev-user: tunde' http://localhost:4000/me`);
 await sql.end();

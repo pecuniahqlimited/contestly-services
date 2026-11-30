@@ -90,7 +90,7 @@ export async function moderationDetail(id: string) {
     item: view,
     reports: reportRows.map(({ reporter, r }) => ({ reporter, reason: r.reason as ReportReason, note: r.note, at: r.createdAt.toISOString() })),
     context,
-    voice: item.kind === "voice_note" ? { transcript: item.transcript, provider: item.provider, objectKey: note && note.status !== "expired" ? note.objectKey : null } : null,
+    voice: item.kind === "voice_note" ? { objectKey: note && note.status !== "expired" ? note.objectKey : null } : null,
     subjectState: subject ? { bannedAt: iso(subject.bannedAt), bannedUntil: iso(subject.bannedUntil), banCategory: subject.banCategory, chatTimeoutUntil: iso(subject.chatTimeoutUntil) } : null,
     history: {
       items: await views(others),

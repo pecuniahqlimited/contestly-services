@@ -4,8 +4,8 @@
  * what it tells the outside world (room events, chat lines, follow-up jobs) is passed in.
  */
 import { and, asc, count, eq, lte } from "drizzle-orm";
-import { db, getPartyConfig, getQuestionsConfig, parties, partyAnswers, partyLifecycleLine, partyLineByKey, partyPlayers, partyQuestions, refundAndCancel, seenInSet, type Party, type Tx } from "@contestly/db";
-import { stallThresholdSeconds, type ChatMessage } from "@contestly/shared";
+import { db, getPartyConfig, parties, partyAnswers, partyLifecycleLine, partyLineByKey, partyPlayers, partyQuestions, refundAndCancel, type Party, type Tx } from "@contestly/db";
+import { MIN_PARTY_QUESTIONS, stallThresholdSeconds, type ChatMessage } from "@contestly/shared";
 import { standingsFromRecords } from "@contestly/game";
 
 /**
@@ -18,20 +18,14 @@ export interface StartDeps {
   emit(ev: { partyId: string; status: string }): Promise<unknown>;
   /** Deliver a committed system line to the party's room and inboxes. */
   publishLine(line: ChatMessage): Promise<unknown>;
-  /** Queue the questions service: swap seen questions, or build a set that was never started. */
-  queueQuestions(kind: "reseal_for_roster" | "generate_set", partyId: string, jobId: string): Promise<unknown>;
   /** Queue the first watchdog check of a live party. */
   queueWatchdog(partyId: string, jobId: string): Promise<unknown>;
 }
 
 /** The fixed job ids of what a start queues (BullMQ ignores an add whose id it already holds). */
 export const startJobIds = {
-  reseal_for_roster: (partyId: string) => `reseal-${partyId}`,
-  generate_set: (partyId: string) => `generate-set-${partyId}-start`,
   watchdog: (partyId: string) => `watchdog-${partyId}-start`,
 };
-
-export const GENERATION_FAILED_MESSAGE = "We couldn't build the questions for this party. Everyone has been refunded.";
 
 /**
  * Tell the room and the chat a party was cancelled: only once the cancel's transaction has committed, so
@@ -42,39 +36,19 @@ export async function announceCancelled(deps: Pick<StartDeps, "emit" | "publishL
   await deps.emit({ partyId, status: "cancelled" });
 }
 
-/**
- * A live party's set couldn't be made playable (the start-time re-check, or a build still running at
- * start, exhausted its retries): fail closed, refund and cancel, unless the set became ready meanwhile.
- * Money only ever moves here, never in questions. True when this call cancelled it.
- */
-export async function cancelFailedGeneration(deps: Pick<StartDeps, "emit" | "publishLine">, partyId: string): Promise<boolean> {
-  const line = await db.transaction(async (tx) => {
-    const [p] = await tx.select().from(parties).where(eq(parties.id, partyId)).for("update");
-    if (p && cancelledLiveBySystem(p)) return partyLineByKey(tx, partyId, "cancelled"); // a replay: announce it again
-    if (!p || p.status !== "live") return null; // before start a failed set never cancels: the host retries
-    if (p.questionsStatus === "ready") return null; // a retry made the set playable after all; let the round run
-    const out = await refundAndCancel(tx, p, GENERATION_FAILED_MESSAGE);
-    console.log(`[party] ${p.title}: question generation failed, cancelled and ${out.players} refunded`);
-    return out.line;
-  });
-  if (!line) return false;
-  await announceCancelled(deps, partyId, line);
-  return true;
-}
-
 /** Cancelled by the system after it went live (a refund job, the stall check): what a replayed refund job finds. */
 const cancelledLiveBySystem = (p: Party) => p.status === "cancelled" && p.cancelledBy === "system" && p.liveAt !== null;
 
 export const INTERRUPTED_MESSAGE = "The round was interrupted. Everyone has been refunded.";
 
-/** The watchdog's refund: the room vanished mid-round, or the set never arrived. True when this call cancelled it. */
-export async function refundInterrupted(deps: Pick<StartDeps, "emit" | "publishLine">, partyId: string, generationStalled: boolean): Promise<boolean> {
+/** The watchdog's refund: the room vanished mid-round. True when this call cancelled it. */
+export async function refundInterrupted(deps: Pick<StartDeps, "emit" | "publishLine">, partyId: string): Promise<boolean> {
   const line = await db.transaction(async (tx) => {
     const [p] = await tx.select().from(parties).where(eq(parties.id, partyId)).for("update");
     if (p && cancelledLiveBySystem(p)) return partyLineByKey(tx, partyId, "cancelled"); // a replay: announce it again
     if (!p || p.status !== "live") return null;
-    const out = await refundAndCancel(tx, p, generationStalled ? GENERATION_FAILED_MESSAGE : INTERRUPTED_MESSAGE);
-    console.log(`[party] ${p.title}: ${generationStalled ? "generation stalled" : "room disappeared mid-round"}, cancelled and ${out.players} refunded`);
+    const out = await refundAndCancel(tx, p, INTERRUPTED_MESSAGE);
+    console.log(`[party] ${p.title}: room disappeared mid-round, cancelled and ${out.players} refunded`);
     return out.line;
   });
   if (!line) return false;
@@ -82,24 +56,12 @@ export async function refundInterrupted(deps: Pick<StartDeps, "emit" | "publishL
   return true;
 }
 
-/** A curate party may start only when its whole play order exists and every question in it was approved. */
-async function curateSetApproved(tx: Tx, p: Party): Promise<boolean> {
-  const rows = await tx.select({ status: partyQuestions.status }).from(partyQuestions).where(and(eq(partyQuestions.partyId, p.id), eq(partyQuestions.reserve, false)));
-  return rows.length === p.questionCount && rows.every((r) => r.status === "pending");
-}
+export const TOO_FEW_QUESTIONS_MESSAGE = "This party didn't have enough questions to play. Everyone has been refunded.";
 
-/**
- * What a sealed set needs at start (ADR 0002). It was built at creation, so normally the only work
- * is checking the final roster: if nobody seated has seen any of its questions it starts as is,
- * instantly; otherwise just those are swapped first.
- */
-type StartFollowUp = "none" | "reseal" | "generate";
-
-async function sealedFollowUp(p: Party): Promise<StartFollowUp> {
-  if (p.mode !== "sealed") return "none";
-  if (p.questionsStatus === "not_started") return "generate"; // a party from before sets were built at creation
-  if (p.questionsStatus === "generating") return "none"; // still building: it runs the roster check itself when done
-  return (await seenInSet(p.id)).length ? "reseal" : "none";
+/** The host's set is playable: at least MIN_PARTY_QUESTIONS, as many as the party says it plays (ADR 0020). */
+async function setPlayable(tx: Tx, p: Party): Promise<boolean> {
+  const rows = await tx.select({ id: partyQuestions.id }).from(partyQuestions).where(and(eq(partyQuestions.partyId, p.id), eq(partyQuestions.status, "pending")));
+  return rows.length >= MIN_PARTY_QUESTIONS && rows.length === p.questionCount;
 }
 
 /**
@@ -110,12 +72,12 @@ async function sealedFollowUp(p: Party): Promise<StartFollowUp> {
 export type StartOutcome = "live" | "cancelled" | "replayed" | "skipped";
 
 type StartDecision =
-  | { outcome: "live" | "replayed"; status: "live"; line: ChatMessage | null; followUp: StartFollowUp }
+  | { outcome: "live" | "replayed"; status: "live"; line: ChatMessage | null }
   | { outcome: "cancelled" | "replayed"; status: "cancelled"; line: ChatMessage | null }
   | { outcome: "skipped" };
 
 /**
- * Start a party at startsAt, or cancel + refund if too few people joined or it has nothing to play. Everything
+ * Start a party at startsAt, or cancel + refund if too few people joined or its set isn't playable. Everything
  * the outside world hears comes after the commit; a replay that finds the party already live (or cancelled
  * before it ever went live) sends it all again: the event, the chat line, and the follow-up jobs.
  */
@@ -129,28 +91,18 @@ export async function startOrCancel(deps: StartDeps, partyId: string): Promise<S
   const decided = await db.transaction(async (tx): Promise<StartDecision> => {
     const [p] = await tx.select().from(parties).where(eq(parties.id, partyId)).for("update");
     if (!p) return { outcome: "skipped" };
-    if (p.status === "live") {
-      // Already started: the questions follow-up only while it's still pending (the set is still being made).
-      const followUp = p.questionsStatus === "generating" ? (p.startFollowUp ?? "none") : "none";
-      return { outcome: "replayed", status: "live", line: await partyLineByKey(tx, partyId, "live"), followUp };
-    }
+    if (p.status === "live") return { outcome: "replayed", status: "live", line: await partyLineByKey(tx, partyId, "live") };
     if (p.status === "cancelled" && p.cancelledBy === "system" && !p.liveAt) {
       return { outcome: "replayed", status: "cancelled", line: await partyLineByKey(tx, partyId, "cancelled") };
     }
     if (p.status !== "open") return { outcome: "skipped" };
     const [{ n }] = await tx.select({ n: count() }).from(partyPlayers).where(eq(partyPlayers.partyId, partyId));
     if (Number(n) < cfg.minPlayers) return cancel(tx, p, "Not enough players joined. Everyone has been refunded.", `${n} player(s), fewer than ${cfg.minPlayers}`);
-    if (p.mode === "curate" && !(await curateSetApproved(tx, p))) return cancel(tx, p, "The host didn't finish reviewing the questions. Everyone has been refunded.", "curate set not approved at start");
-    if (p.mode === "sealed" && p.questionsStatus === "failed") return cancel(tx, p, GENERATION_FAILED_MESSAGE, "question set still failed at start");
-    const followUp = await sealedFollowUp(p);
-    await tx.update(parties).set({
-      status: "live",
-      liveAt: new Date(),
-      ...(followUp === "none" ? {} : { questionsStatus: "generating" as const, startFollowUp: followUp }),
-    }).where(eq(parties.id, partyId));
+    if (!(await setPlayable(tx, p))) return cancel(tx, p, TOO_FEW_QUESTIONS_MESSAGE, "set not playable at start");
+    await tx.update(parties).set({ status: "live", liveAt: new Date() }).where(eq(parties.id, partyId));
     const line = await partyLifecycleLine(tx, partyId, "live", "The party is starting. Good luck!");
-    console.log(`[party] ${p.title} is live with ${n} players${followUp === "reseal" ? "; swapping questions a player has already seen" : ""}`);
-    return { outcome: "live", status: "live", line, followUp };
+    console.log(`[party] ${p.title} is live with ${n} players`);
+    return { outcome: "live", status: "live", line };
   });
   if (decided.outcome === "skipped") return "skipped";
   if (decided.status === "cancelled") {
@@ -161,8 +113,6 @@ export async function startOrCancel(deps: StartDeps, partyId: string): Promise<S
   if (decided.line) await deps.publishLine(decided.line);
   // After commit, so the room never reads the set's state from before this transaction.
   await deps.emit({ partyId, status: "live" });
-  if (decided.followUp === "reseal") await deps.queueQuestions("reseal_for_roster", partyId, startJobIds.reseal_for_roster(partyId));
-  if (decided.followUp === "generate") await deps.queueQuestions("generate_set", partyId, startJobIds.generate_set(partyId));
   // Watchdog: if the realtime room's heartbeat key goes stale mid-round, cancel and refund.
   await deps.queueWatchdog(partyId, startJobIds.watchdog(partyId));
   return decided.outcome;
@@ -213,10 +163,9 @@ export type StallDeps = Pick<StartDeps, "emit" | "publishLine"> & { settle(party
 
 /**
  * Every minute: a live party whose room isn't moving. A healthy room opens a question at least every
- * stallThresholdSeconds (one whole question cycle plus a grace; while its set is still being sealed, the
- * generation timeout plus the grace). Past that with no progress:
+ * stallThresholdSeconds (one whole question cycle plus a grace). Past that with no progress:
  *
- * - Every question of the play order played (replacements included) and its scores recorded: the room
+ * - Every question of the play order played (or voided) and its scores recorded: the room
  *   died, or its settle is late, after the last question. It's settled from the recorded scores through
  *   the one settle path (ranks rebuilt by standingsFromRecords if the room never wrote them); a late
  *   settle from the room is then a no-op. Never refunded.
@@ -227,18 +176,18 @@ export type StallDeps = Pick<StartDeps, "emit" | "publishLine"> & { settle(party
  * Each intervention is logged with the path it took and how long the party had been stalled.
  */
 export async function sweepStalled(deps: StallDeps, now = new Date()): Promise<StalledParty[]> {
-  const [cfg, qcfg] = await Promise.all([getPartyConfig(), getQuestionsConfig()]);
+  const cfg = await getPartyConfig();
   const live = await db.select().from(parties).where(eq(parties.status, "live")).orderBy(asc(parties.liveAt)).limit(SWEEP_BATCH);
   const out: StalledParty[] = [];
   const failures: unknown[] = [];
   for (const p of live) {
-    const thresholdMs = 1000 * (p.questionsStatus === "ready" ? stallThresholdSeconds(p.questionSeconds, cfg) : qcfg.generationTimeoutSeconds + cfg.stallGraceSeconds);
+    const thresholdMs = 1000 * stallThresholdSeconds(p.questionSeconds, cfg);
     const since = progressSince(p);
     const stalledMs = now.getTime() - since.getTime();
     if (stalledMs < thresholdMs) continue;
     const rekickedSinceProgress = p.stallRekickedAt !== null && p.stallRekickedAt > since;
     try {
-      const complete = p.questionsStatus === "ready" && (await allQuestionsPlayed(p.id));
+      const complete = await allQuestionsPlayed(p.id);
       if (!complete && rekickedSinceProgress && now.getTime() - p.stallRekickedAt!.getTime() < thresholdMs) continue; // give the re-kick its chance
       const outcome = complete ? await settleFromRecords(deps, p.id) : rekickedSinceProgress ? await endStalled(deps, p.id) : await rekick(deps, p.id, now);
       if (!outcome) continue; // it moved, or ended, in the meantime
@@ -253,9 +202,9 @@ export async function sweepStalled(deps: StallDeps, now = new Date()): Promise<S
   return out;
 }
 
-/** Every question of the play order (reserves promoted as replacements included) has been played or voided, and at least one played. */
+/** Every question of the play order has been played or voided, and at least one played. */
 export async function allQuestionsPlayed(partyId: string): Promise<boolean> {
-  const order = await db.select({ status: partyQuestions.status }).from(partyQuestions).where(and(eq(partyQuestions.partyId, partyId), eq(partyQuestions.reserve, false)));
+  const order = await db.select({ status: partyQuestions.status }).from(partyQuestions).where(eq(partyQuestions.partyId, partyId));
   return order.some((q) => q.status === "played") && order.every((q) => q.status === "played" || q.status === "voided");
 }
 
@@ -271,7 +220,7 @@ export async function settleFromRecords(deps: StallDeps, partyId: string): Promi
     const seats = await tx.select({ userId: partyPlayers.userId, rank: partyPlayers.rank }).from(partyPlayers).where(eq(partyPlayers.partyId, partyId));
     if (seats.length && seats.every((s) => s.rank !== null)) return true; // the room wrote them before it stopped
     const questions = await tx.select({ id: partyQuestions.id, seconds: partyQuestions.seconds, status: partyQuestions.status }).from(partyQuestions)
-      .where(and(eq(partyQuestions.partyId, partyId), eq(partyQuestions.reserve, false))).orderBy(asc(partyQuestions.idx));
+      .where(eq(partyQuestions.partyId, partyId)).orderBy(asc(partyQuestions.idx));
     const answers = await tx.select({ questionId: partyAnswers.questionId, userId: partyAnswers.userId, points: partyAnswers.points, answeredMs: partyAnswers.answeredMs })
       .from(partyAnswers).where(eq(partyAnswers.partyId, partyId));
     const rows = standingsFromRecords(seats.map((s) => s.userId), questions.map((q) => ({ id: q.id, seconds: q.seconds, voided: q.status === "voided" })), answers);
@@ -293,7 +242,7 @@ async function stillStalled(tx: Tx, partyId: string) {
   return p && p.status === "live" ? p : null;
 }
 
-/** Republish the start once: a room that missed it (or the set's readiness) picks the round up. The heartbeat watchdog's recovery too. */
+/** Republish the start once: a room that missed it picks the round up. The heartbeat watchdog's recovery too. */
 export async function rekick(deps: Pick<StallDeps, "emit">, partyId: string, now: Date): Promise<"rekicked" | null> {
   const marked = await db.transaction(async (tx) => {
     const p = await stillStalled(tx, partyId);

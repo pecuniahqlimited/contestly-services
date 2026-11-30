@@ -42,7 +42,7 @@ const party = configEntry("party", partyConfigSchema, DEFAULT_PARTY_CONFIG);
 export const getPartyConfig = party.get;
 export const setPartyConfig = party.set;
 
-/** Question-engine config (reserves, generation timeout, dedupe threshold, flag rules). */
+/** Player flags: the share of the room that voids a question, and its floor (ADR 0020 §8). */
 const questions = configEntry("questions", questionsConfigSchema, DEFAULT_QUESTIONS_CONFIG);
 export const getQuestionsConfig = questions.get;
 export const setQuestionsConfig = questions.set;

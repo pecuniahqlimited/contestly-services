@@ -73,8 +73,8 @@ async function seedKemiProgress(tx: Tx, by: Record<string, string>, now: Date) {
     const endedAt = new Date(now.getTime() - (groups.length - i) * DAY_MS);
     const partyId = id(2005, i + 1);
     const [made] = await tx.insert(parties).values({
-      id: partyId, createdByUserId: kemi, title: `Nollywood night #${i + 1}`, brief: "Nollywood classics: the films, the stars, the lines", category: "Nollywood",
-      entryKobo: kobo(0), maxPlayers: 10, funding: "pooled", split: [100], visibility: "public", status: "finished", questionsStatus: "ready",
+      id: partyId, createdByUserId: kemi, title: `Nollywood night #${i + 1}`, category: "Nollywood",
+      entryKobo: kobo(0), maxPlayers: 10, funding: "pooled", split: [100], visibility: "public", status: "finished",
       startsAt: new Date(endedAt.getTime() - 10 * 60_000), liveAt: new Date(endedAt.getTime() - 10 * 60_000), endedAt, coverEmoji: "🎬", coverColor: "#E8467C",
     }).onConflictDoNothing().returning({ id: parties.id });
     if (!made) continue; // seeded before

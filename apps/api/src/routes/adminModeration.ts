@@ -36,14 +36,14 @@ export async function adminModerationRoutes(app: FastifyInstance) {
     return moderationPageSchema.parse(await moderationPage(moderationQuerySchema.parse(req.query ?? {})));
   });
 
-  /** One item: the snapshot, every report, the surrounding chat lines, the subject's history, a voice note's transcript and audio. */
+  /** One item: the snapshot, every report, the surrounding chat lines, the subject's history, a voice note's audio. */
   app.get("/admin/moderation/:id", async (req) => {
     requireAdmin(req);
     const { voice, ...detail } = await moderationDetail(uuidParam(req));
     const audio = voice?.objectKey ? await storage().presignGet({ key: voice.objectKey, expiresSeconds: VOICE_PLAYBACK_URL_SECONDS }) : null;
     return moderationItemDetailSchema.parse({
       ...detail,
-      voice: voice ? { transcript: voice.transcript, provider: voice.provider, audioUrl: audio?.url ?? null, expiresAt: audio?.expiresAt ?? null } : null,
+      voice: voice ? { audioUrl: audio?.url ?? null, expiresAt: audio?.expiresAt ?? null } : null,
     });
   });
 

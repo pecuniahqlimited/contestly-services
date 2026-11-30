@@ -33,10 +33,8 @@ import { BRAND_ROLES } from "./brandRoles.js";
 import { CORNER_STATUSES, cornerColorSchema, cornerPostsPageSchema, cornerRefSchema, cornerRegularSchema, cornerViewerCanSchema, cornerViewerSchema, cornerWinnerSchema, hostCornerSchema, yourPeopleFollowingSchema } from "./corners.js";
 import { chatMessageSchema, chatPreviewSchema } from "./chat.js";
 import { CATEGORIES, type Category } from "./categories.js";
-import { recentPeriodChoiceSchema } from "./briefPeriod.js";
 import { owedSchema } from "./payments.js";
 import { DELETED_HANDLE_PREFIX, GUEST_HANDLE_PREFIX, handleSchema } from "./accounts.js";
-import { DEFAULT_PROVIDERS_CONFIG, providersConfigSchema } from "./providers.js";
 import { MAX_PARTY_QUESTIONS, MIN_PARTY_QUESTIONS, partyQuestionSchema, templateRefSchema } from "./partyQuestions.js";
 
 /** All money is stored in kobo (integer). ₦200 = 20_000 kobo. */
@@ -111,52 +109,20 @@ export const DEFAULT_PARTY_CONFIG: PartyConfig = {
 };
 
 /**
- * Question-engine config. Admin-editable (stored under key "questions" in app_config);
- * this is the default when nothing is stored. Flag keys are read by flag → void → replace (step 2b).
+ * Player flags (ADR 0020 §8). Admin-editable (stored under key "questions" in app_config); this is the default when
+ * nothing is stored. A question is voided for everyone in the party once its flaggers reach the share, never on fewer
+ * than the floor.
  */
 export const questionsConfigSchema = z.object({
-  /** Reserve questions generated on top of every set so a void never needs a live generation call. */
-  reserveCount: z.number().int().min(1).max(10),
-  /** A live party with no gated set after this long is cancelled and refunded (worker watchdog). */
-  generationTimeoutSeconds: z.number().int().min(10).max(600),
-  /** Cosine similarity at or above which two questions count as the same fact reworded. */
-  dedupeSimilarity: z.number().min(0).max(1),
   /** A question is voided when flaggers reach this share of the room… */
   flagThresholdPct: z.number().int().min(1).max(100),
   /** …but never on fewer than this many flaggers. */
   flagFloorPlayers: z.number().int().min(1),
-  /** Retirement sweep: play-stat rules only apply once a question has this many graded answers. */
-  retireMinAnswers: z.number().int().min(1),
-  /** Retire when the average correctness falls below this (the question is broken or unfair). */
-  retireBelowCorrectPct: z.number().min(0).max(100),
-  /** Retire when this share of players don't answer at all (unclear, or too slow to read). */
-  retireAboveSkipPct: z.number().min(0).max(100),
-  /** Retire when flags across all parties reach this many, played or not. */
-  retireFlagCount: z.number().int().min(1),
-  /** A party's source-file chunks are deleted this many days after it finishes (kept that long for disputes and flag review). */
-  sourceRetentionDays: z.number().int().min(1).max(365),
-  /** AI providers: per-step models and the spend caps (ADR 0016). */
-  providers: providersConfigSchema,
 });
 export type QuestionsConfig = z.infer<typeof questionsConfigSchema>;
-export const DEFAULT_QUESTIONS_CONFIG: QuestionsConfig = {
-  reserveCount: 2,
-  generationTimeoutSeconds: 120,
-  dedupeSimilarity: 0.92,
-  flagThresholdPct: 30,
-  flagFloorPlayers: 3,
-  retireMinAnswers: 30,
-  retireBelowCorrectPct: 5,
-  retireAboveSkipPct: 50,
-  retireFlagCount: 5,
-  sourceRetentionDays: 30,
-  providers: DEFAULT_PROVIDERS_CONFIG,
-};
+export const DEFAULT_QUESTIONS_CONFIG: QuestionsConfig = { flagThresholdPct: 30, flagFloorPlayers: 3 };
 
 export * from "./safety.js";
-export * from "./providers.js";
-export * from "./aiRouting.js";
-export * from "./briefPeriod.js";
 
 /** Why a player flagged a question. */
 export const FLAG_REASONS = ["wrong_answer", "multiple_correct", "unclear", "out_of_date", "inappropriate"] as const;
@@ -167,63 +133,7 @@ export const flagSchema = z.object({ questionId: z.string().uuid(), reason: z.en
 /** Bonus coins a dev-header user (AUTH_MODE=dev) starts with. Real accounts start with none (no sign-up bonus yet, open question 5). */
 export const WELCOME_BONUS_KOBO = kobo(500);
 
-/**
- * Host source files: sent to the API as multipart (one file, field SOURCE_FILE_FIELD), read in memory
- * and never stored. Only the extracted text is kept, chunked, as the party's retrieval source.
- */
-export const UPLOAD_CONTENT_TYPES = {
-  "application/pdf": "pdf",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
-} as const;
-export type UploadContentType = keyof typeof UPLOAD_CONTENT_TYPES;
-export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
-export const MAX_UPLOAD_FILENAME_CHARS = 200;
-export const SOURCE_FILE_FIELD = "file";
-
-/** Curate mode: a host edit replaces the question's payload (validated against its format) and explanation. */
-export const editDraftSchema = z.object({
-  payload: z.record(z.unknown()),
-  explanation: z.string().max(500).optional(),
-});
-
-
-import { DIFFICULTIES, QUESTION_FORMATS, type Difficulty, type QuestionFormat } from "./questionKinds.js";
-
-/** Width of bank-question and file-chunk embeddings (text-embedding-3-small's size, so a real embedder needs no migration). */
-export const EMBEDDING_DIM = 1536;
-
-/**
- * There is no category picker: the engine infers the category tag from the host's brief, and this
- * keyword map is the v1 inference, shared by the API (at create) and the question engine (in the spec).
- * A single clear winner takes the tag; no hit at all, or a tie across topics (a mixed brief), lands
- * on General knowledge. A hint matches at the start of a word ("rap" isn't "trap"), so a hint can be a stem
- * ("wrestl" for wrestler, wrestling, WrestleMania).
- */
-const CATEGORY_HINTS: Partial<Record<Category, string[]>> = {
-  Afrobeats: ["afrobeat", "music", "song", "artist", "burna", "wizkid", "davido", "tems"],
-  Football: ["football", "soccer", "super eagles", "premier league", "world cup", "afcon"],
-  Nollywood: ["nollywood", "movie", "film", "actor", "actress"],
-  History: ["history", "independence", "colonial", "civil war", "president"],
-  Science: ["science", "biology", "chemistry", "physics", "space"],
-  Tech: ["tech", "startup", "coding", "software", "internet"],
-  Fashion: ["fashion", "style", "designer", "ankara"],
-  Food: ["food", "dish", "recipe", "jollof", "soup", "cuisine"],
-  Geography: ["geography", "capital", "river", "state", "cities", "map"],
-  "Brain teasers": ["puzzle", "riddle", "brain teaser", "logic"],
-  "Reality TV": ["reality tv", "bbnaija", "big brother"],
-  Maths: ["maths", "math", "number", "algebra", "arithmetic"],
-  "Hip hop": ["hip hop", "rap", "rapper"],
-  Sports: ["sport", "wwe", "wrestl", "monday night raw", "smackdown", "boxing", "boxer", "ufc", "mma", "nba", "basketball", "tennis", "olympic", "athletics", "formula 1", "f1", "golf", "cricket"],
-};
-const HINT_PATTERNS = Object.fromEntries(Object.entries(CATEGORY_HINTS).map(([cat, hints]) =>
-  [cat, hints.map((h) => new RegExp(`\\b${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`))])) as Partial<Record<Category, RegExp[]>>;
-export function inferCategory(brief: string): Category {
-  const text = brief.toLowerCase();
-  const scored = CATEGORIES.map((cat) => ({ cat, hits: (HINT_PATTERNS[cat] ?? []).filter((h) => h.test(text)).length }));
-  const top = Math.max(...scored.map((s) => s.hits));
-  const leaders = scored.filter((s) => s.hits === top);
-  return top > 0 && leaders.length === 1 ? leaders[0].cat : "General knowledge";
-}
+import { QUESTION_FORMATS, type QuestionFormat } from "./questionKinds.js";
 
 export const upsertMeSchema = z.object({
   displayName: z.string().min(1).max(40),
@@ -321,10 +231,8 @@ export const MSG = {
   presence: "presence",
   /** Lobby: the seat count changed (someone joined or left): { partyId, taken, max }. */
   seats: "seats",
-  /** A question was voided by player flags: { questionId, idx, replacementAdded, total }. */
+  /** A question was voided by player flags: { questionId, idx, total }. No replacement (ADR 0020 §8). */
   questionVoided: "question:voided",
-  /** The party's question set changed state (generating / ready / failed). Never carries content. */
-  questionsStatus: "questions:status",
   error: "error",
 } as const;
 
@@ -336,7 +244,7 @@ export const partyRoomKey = (partyId: string) => `party:room:${partyId}`;
 export const PARTY_EVENTS_CHANNEL = "party:events";
 
 /** BullMQ queue names and job payloads. */
-export const QUEUES = { notify: "notify", nudgeClock: "nudge_clock", party: "party", questions: "questions", distractors: "distractors", climb: "climb", housekeeping: "housekeeping", chat: "chat", payments: "payments" } as const;
+export const QUEUES = { notify: "notify", nudgeClock: "nudge_clock", party: "party", climb: "climb", housekeeping: "housekeeping", payments: "payments" } as const;
 /**
  * Payments (ADR 0013). `webhook`: process a stored, authenticated provider event. `topup_check` /
  * `payout_submit` / `payout_check`: one top-up or withdrawal, through the same locked transitions as every
@@ -348,7 +256,6 @@ export const QUEUES = { notify: "notify", nudgeClock: "nudge_clock", party: "par
  * waits for the result, so it has its own queue and workers in the questions service: a host in the builder never
  * waits behind a set generation.
  */
-export type DistractorsJob = { kind: "suggest_distractors"; question: string; answer: string; brief: string; stakes?: { entryKobo: number; maxPlayers: number; hostPrizeKobo: number } };
 
 export type PaymentsJob =
   | { kind: "webhook"; eventId: string }
@@ -367,7 +274,6 @@ export type ClimbJob = { kind: "day_start" } | { kind: "week_close" } | { kind: 
 export type NotifyFollowersJob = { kind: "party_created"; partyId: string; hostId: string };
 export type NotifyInviteJob = { kind: "party_invite"; partyId: string; fromUserId: string; toUserIds: string[] };
 /** The host's question set couldn't be built; they can retry or edit the brief. */
-export type NotifyQuestionsFailedJob = { kind: "questions_failed"; partyId: string; hostId: string; reason: string };
 /** People were @-mentioned in a chat line (only real members of the thread; never the author): the mention nudge, batched per thread. */
 export type NotifyMentionJob = { kind: "chat_mention"; threadId: string; messageId: string; fromUserId: string; toUserIds: string[] };
 /**
@@ -386,16 +292,15 @@ export type NotifyCornerReplyJob = { kind: "corner_reply"; postId: string; reply
  * `nudge_hourly` streaks at risk, guest follow-ups and win-backs, each at its local hour.
  */
 export type NudgeClockJob = { kind: "deliver_nudges" } | { kind: "nudge_minute" } | { kind: "nudge_hourly" };
-export type NotifyJob = NotifyFollowersJob | NotifyInviteJob | NotifyQuestionsFailedJob | NotifyMentionJob | NotifyPartyCancelledJob | NotifyPartyJoinedJob | NotifyCornerReplyJob;
+export type NotifyJob = NotifyFollowersJob | NotifyInviteJob | NotifyMentionJob | NotifyPartyCancelledJob | NotifyPartyJoinedJob | NotifyCornerReplyJob;
 /** Chat jobs in the worker: transcribe a voice note into the moderation queue. */
-export type ChatJob = { kind: "transcribe_voice"; voiceNoteId: string };
 /**
  * `cancel_generation_failed`: a party that is already live has no playable set (its start-time
  * re-check couldn't be completed); the worker refunds (it owns that cancel). Before
  * start, a failed generation never cancels: the host is notified and can retry.
  */
 export type PartyJob =
-  | { kind: "start" | "cancel_if_empty" | "settle" | "watchdog" | "cancel_generation_failed"; partyId: string }
+  | { kind: "start" | "cancel_if_empty" | "settle" | "watchdog"; partyId: string }
   /** After a settle commits: who played whom and the host's corner progress (ADR 0012). Never part of settlement. */
   | { kind: "record_progress"; partyId: string }
   /** An admin cancelled the party: refund and cancel through the same path as every other cancel. */
@@ -417,40 +322,11 @@ export type PartyJob =
 export type HousekeepingJob = { kind: "purge_email_sends" } | { kind: "purge_voice_notes" } | { kind: "purge_deleted_archives" } | { kind: "deliver_alerts" }
   /** Every minute: lift suspensions and chat timeouts that have run out (ADR 0014). */
   | { kind: "lift_expired" };
-/**
- * Questions-service jobs (ADR 0002). `generate_set` builds and seals the set when the party is
- * created (curate: when the host asks for drafts) and publishes the set's state on
- * PARTY_EVENTS_CHANNEL; `reseal_for_roster` runs at start only if someone seated has already seen
- * a question in the set, and swaps just those; `record_play` folds a finished party's answer
- * stats back into the bank.
- */
-export type QuestionsJob =
-  | { kind: "generate_set"; partyId: string }
-  | { kind: "reseal_for_roster"; partyId: string }
-  | { kind: "record_play"; partyId: string }
-  /** Curate mode: replace one draft with a freshly generated, gated question. */
-  | { kind: "regenerate_one"; partyId: string; partyQuestionId: string; requestedBy: string }
-  /** The API has read a source file (or failed to): embed its chunks, then build a set that was waiting for it. */
-  | { kind: "file_read"; fileId: string }
-  /** A question was voided by flags in a room: take it out of retrieval pending review. */
-  | { kind: "question_voided"; partyQuestionId: string; flags: number }
-  /** An admin edited a bank question: re-check it (verify, safety, dedupe) and apply it only if it passes. */
-  | { kind: "review_edit"; reviewId: string }
-  /** A curate host edited a draft: the model safety check on it (the term filter already ran in the API). Stale checkIds are ignored. */
-  | { kind: "check_host_edit"; partyId: string; partyQuestionId: string; checkId: string }
-  /** Repeatable: retire flagged and underperforming bank questions. */
-  | { kind: "retire_sweep" }
-  /** Repeatable: delete the source chunks of parties that finished more than sourceRetentionDays ago. */
-  | { kind: "source_sweep" }
-  /** Re-embed bank questions and file chunks whose embedding came from another model; re-queues itself until none are left (ADR 0016). */
-  /** waits: rate-limited batches in a row, for the backoff (ADR 0016). */
-  | { kind: "reembed"; waits?: number };
-
 /** Response shapes. The UI's api-client parses every response with these. */
 export const healthResponseSchema = z.object({ ok: z.boolean(), service: z.string(), time: z.string() });
 
 /** The processes that write a heartbeat to Valkey; GET /health/deep reports each. */
-export const HEALTH_PROCESSES = ["api", "worker", "realtime", "questions"] as const;
+export const HEALTH_PROCESSES = ["api", "worker", "realtime"] as const;
 export type HealthProcess = (typeof HEALTH_PROCESSES)[number];
 /** A heartbeat older than this means the process is down (or every instance of it is). */
 export const HEARTBEAT_FRESH_SECONDS = 60;
@@ -550,9 +426,6 @@ export const partyRowSchema = z.object({
   id: z.string().uuid(),
   title: z.string(),
   category: z.string(),
-  difficulty: z.enum(DIFFICULTIES),
-  formats: z.array(z.enum(QUESTION_FORMATS)),
-  mode: z.enum(["sealed", "curate"]),
   entryKobo: z.number().int(),
   maxPlayers: z.number().int(),
   questionCount: z.number().int(),
@@ -605,34 +478,7 @@ export const partySummarySchema = partyRowSchema.extend({
 }).merge(partyPeopleSchema);
 export const partiesResponseSchema = z.array(partySummarySchema);
 
-/**
- * Where the party's question set is: not_started (a curate party before the host asks for drafts),
- * generating, ready, or failed (the host can retry or edit the brief; the party stays open).
- */
-export const QUESTIONS_STATUSES = ["not_started", "generating", "ready", "failed"] as const;
-export type QuestionsStatus = (typeof QUESTIONS_STATUSES)[number];
-
-/** The question engine's pipeline, in order, as the Forge names it while the deck is made. */
-export const FORGE_STAGES = ["reading", "drafting", "checking", "dedupe", "balance"] as const;
-export type ForgeStage = (typeof FORGE_STAGES)[number];
-/**
- * How far the deck is: the stage the engine is at, and the cards made so far (questions that passed
- * every check, of `total`) with each card's format. Nothing else about any question, so it's safe to
- * show everyone, sealed or not. The last report of a ready set holds the play order's formats.
- */
-export const forgeProgressSchema = z.object({
-  stage: z.enum(FORGE_STAGES),
-  done: z.number().int().min(0),
-  total: z.number().int().min(0),
-  formats: z.array(z.enum(QUESTION_FORMATS)),
-});
-export type ForgeProgress = z.infer<typeof forgeProgressSchema>;
-
-/**
- * Always disclosed in the lobby and the game: AI-generated, sealed or host-reviewed, and the set's
- * state. Never any content: `error` is a plain reason for the host ("make the brief broader"), not
- * anything from the questions; `forge` is stages and formats only.
- */
+/** Always disclosed in the lobby and the game (ADR 0020 §11). Never any content. */
 export const questionDisclosureSchema = z.object({
   /** "Host-written" in the lobby and on the game screen (ADR 0020 §11): the host wrote every question and hosts, never plays. */
   hostWritten: z.literal(true),
@@ -642,18 +488,6 @@ export const questionDisclosureSchema = z.object({
 
 /** The disclosure for a party row. One builder for the API and the room. Never content. */
 export const questionDisclosure = (p: { questionCount: number }): z.infer<typeof questionDisclosureSchema> => ({ hostWritten: true, count: p.questionCount });
-
-/** POST /parties/:id/questions/retry → 202: the set is being made again. */
-export const retryQuestionsResponseSchema = z.object({ status: z.literal("generating") });
-
-/** POST /parties/:id/questions/retry: try a failed set again, optionally with a changed brief. */
-export const retryQuestionsSchema = z.object({
-  brief: z.string().min(3).max(2000).optional(),
-  /** As on create: needed when the new brief asks about a recent period. */
-  recentPeriod: recentPeriodChoiceSchema.optional(),
-  difficulty: z.enum(DIFFICULTIES).optional(),
-  formats: z.array(z.enum(QUESTION_FORMATS)).min(1).max(QUESTION_FORMATS.length).optional(),
-});
 
 export const partyPlayerSchema = z.object({
   id: z.string().uuid(),
@@ -826,29 +660,6 @@ export type PartyLimitsResponse = z.infer<typeof partyLimitsResponseSchema>;
 /** GET and PUT /admin/party-limits: the limits as stored, quick picks outside their range included. */
 export const adminPartyLimitsSchema = z.object({ limits: partyLimitsSchema });
 
-/** parsing: the text is out and chunked, the questions service is indexing it. parsed: ready to make questions from. */
-export const PARTY_FILE_STATUSES = ["parsing", "parsed", "failed"] as const;
-export type PartyFileStatus = (typeof PARTY_FILE_STATUSES)[number];
-/**
- * A party's source file, as metadata only (the bytes were never kept). PUT /parties/:id/files → 201 with
- * one of these, replacing any file before it; GET /parties/:id/files (host's team) lists them. `error` is
- * worded for the host.
- */
-export const partyFileSchema = z.object({
-  id: z.string().uuid(),
-  filename: z.string(),
-  contentType: z.string(),
-  sizeBytes: z.number().int(),
-  status: z.enum(PARTY_FILE_STATUSES),
-  error: z.string().nullable(),
-  createdAt: z.string().datetime(),
-});
-export const partyFilesResponseSchema = z.array(partyFileSchema);
-
-/** POST /parties/:id/drafts → 202: the curate set is being drafted. */
-export const requestDraftsResponseSchema = z.object({ status: z.literal("generating") });
-/** POST /parties/:id/drafts/:qid/regenerate → 202: a fresh draft replaces this one when it passes the gate. */
-export const regenerateDraftResponseSchema = z.object({ status: z.literal("regenerating") });
 
 /** The `error` code in a refused request's body, e.g. insufficient_funds (402), party_full (409). */
 export const apiErrorBodySchema = z.object({ error: z.string() });
@@ -878,9 +689,6 @@ export type InviteToPartyInput = z.infer<typeof inviteToPartySchema>;
 export type CreatePartyInput = z.infer<typeof createPartySchema>;
 export type UpsertMeInput = z.infer<typeof upsertMeSchema>;
 export type CreatePartyResponse = z.infer<typeof createPartyResponseSchema>;
-export type PartyFile = z.infer<typeof partyFileSchema>;
-export type DraftQuestion = z.infer<typeof draftQuestionSchema>;
-export type DraftsResponse = z.infer<typeof draftsResponseSchema>;
 
 /**
  * The party room protocol: every message the room sends, as the app parses it. The room builds these
@@ -1018,7 +826,7 @@ export const roomStandingsSchema = z.object({
 });
 export const roomFinalSchema = z.object({ rows: z.array(standingRowSchema) });
 
-export const ROOM_PHASES = ["lobby", "generating", "question", "reveal", "standings", "finished", "cancelled"] as const;
+export const ROOM_PHASES = ["lobby", "question", "reveal", "standings", "finished", "cancelled"] as const;
 export type RoomPhase = (typeof ROOM_PHASES)[number];
 /** Sent on join (with the party's status and disclosure) and on lifecycle changes (phase only). */
 export const roomPhaseSchema = z.object({
@@ -1036,9 +844,7 @@ export const roomSeatsSchema = z.object({ partyId: z.string().uuid(), taken: z.n
 export const roomMemberSchema = z.object({ id: z.string().uuid(), handle: z.string(), displayName: z.string(), avatarEmoji: z.string(), plays: z.boolean() });
 export const roomPresenceSchema = z.object({ partyId: z.string().uuid(), online: z.array(roomMemberSchema) });
 /** The room's msgpack encoding turns the row's timestamp into a Date; normalise it to the ISO string HTTP sends. */
-export const roomVoidedSchema = z.object({ questionId: z.string().uuid(), idx: z.number().int(), replacementAdded: z.boolean(), total: z.number().int() });
-/** MSG.questionsStatus: the set's state changed. Same shape as the disclosure on party detail. */
-export const roomQuestionsStatusSchema = questionDisclosureSchema;
+export const roomVoidedSchema = z.object({ questionId: z.string().uuid(), idx: z.number().int(), total: z.number().int() });
 /** not_open, too_late, chat_closed, flag_closed, validation, rate_limited, chat_timeout, cannot_message, request_pending, … */
 export const roomErrorSchema = z.object({
   error: z.string(),
@@ -1062,55 +868,6 @@ export type RoomPhaseMessage = z.infer<typeof roomPhaseSchema>;
 export type RoomMember = z.infer<typeof roomMemberSchema>;
 export type RoomPresence = z.infer<typeof roomPresenceSchema>;
 export type RoomVoided = z.infer<typeof roomVoidedSchema>;
-export type RoomQuestionsStatus = z.infer<typeof roomQuestionsStatusSchema>;
-export type RetryQuestionsInput = z.infer<typeof retryQuestionsSchema>;
-export type EditDraftInput = z.infer<typeof editDraftSchema>;
 export type RoomError = z.infer<typeof roomErrorSchema>;
 
-/** Curate review (host's team only): drafts carry full payloads, so they come after the payload schemas. */
-export const PARTY_QUESTION_STATUSES = ["draft", "pending", "played", "voided"] as const;
-
-/**
- * The model safety check on a host's edit (ADR 0016): checking until the questions service has run it, then
- * passed or failed with the reasons. Fail closed: a check that couldn't run is failed ("safety_unavailable"),
- * and the host edits again or swaps. Only a passed edit can be approved.
- */
-export const HOST_EDIT_CHECK_STATUSES = ["checking", "passed", "failed"] as const;
-export const hostEditCheckSchema = z.object({
-  id: z.string().uuid(),
-  status: z.enum(HOST_EDIT_CHECK_STATUSES),
-  reasons: z.array(z.string()),
-  reviewedBy: z.string().optional(),
-  checkedAt: z.string().optional(),
-});
-export type HostEditCheck = z.infer<typeof hostEditCheckSchema>;
-const draftFields = {
-  id: z.string().uuid(),
-  idx: z.number().int(),
-  /** Reserves stand by for swaps and voids; they aren't in the play order. */
-  reserve: z.boolean(),
-  /** draft: awaiting approval; pending: approved, ready to play; voided: swapped out. */
-  status: z.enum(PARTY_QUESTION_STATUSES),
-  explanation: z.string().nullable(),
-  hostAuthored: z.boolean(),
-  /** Written from scratch by the host (ADR 0015): pick-one, never fact-checked, never in the bank. Edits of generated questions are hostAuthored only. */
-  hostWritten: z.boolean(),
-  /** The independent fact-check: the sources it checked against. Null for host-authored questions. */
-  verification: z.object({ sources: z.array(z.string()), difficulty: z.unknown() }).nullable(),
-  /** The model safety check on the host's edit; null when it wasn't edited. */
-  editCheck: hostEditCheckSchema.pick({ status: true, reasons: true }).nullable(),
-};
-/** One curate draft, answers included (host's team only; looking bars the viewer from playing). */
-export const draftQuestionSchema = z.discriminatedUnion("format", [
-  z.object({ ...draftFields, format: z.literal("pick_one"), payload: questionPayloadSchemas.pick_one }),
-  z.object({ ...draftFields, format: z.literal("pick_all"), payload: questionPayloadSchemas.pick_all }),
-  z.object({ ...draftFields, format: z.literal("order"), payload: questionPayloadSchemas.order }),
-  z.object({ ...draftFields, format: z.literal("match"), payload: questionPayloadSchemas.match }),
-  z.object({ ...draftFields, format: z.literal("picture"), payload: questionPayloadSchemas.picture }),
-]);
-/** GET /parties/:id/drafts: the engine's one-line "what we understood", and the drafts in play order (reserves last). */
-export const draftsResponseSchema = z.object({
-  specSummary: z.string().nullable(),
-  questions: z.array(draftQuestionSchema),
-});
 export * from "./chatRate.js";

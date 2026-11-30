@@ -99,16 +99,6 @@ services:
       REDIS_URL: redis://valkey:6379
     depends_on: { postgres: { condition: service_healthy }, valkey: { condition: service_healthy } }
 
-  questions:
-    profiles: ["services"]
-    build: { context: ., args: { APP: questions } }
-    env_file: .env
-    environment:
-      DATABASE_URL: postgres://contestly:contestly@postgres:5432/contestly
-      REDIS_URL: redis://valkey:6379
-      S3_ENDPOINT: http://storage:8333
-    depends_on: { postgres: { condition: service_healthy }, valkey: { condition: service_healthy }, storage: { condition: service_healthy } }
-
 volumes:
   pgdata:
   valkeydata:

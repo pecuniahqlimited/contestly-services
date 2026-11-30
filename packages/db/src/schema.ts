@@ -1,6 +1,6 @@
-import { pgTable, uuid, text, integer, bigint, real, boolean, timestamp, jsonb, vector, primaryKey, uniqueIndex, index, pgEnum, serial, check, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, integer, bigint, real, boolean, timestamp, jsonb, primaryKey, uniqueIndex, index, pgEnum, serial, check, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import { type AiRoute, type AiRoutingConfig, ALERT_SEVERITIES, CREW_ROLES, FEED_KINDS, CHAT_MEMBER_STATES, CHAT_MESSAGE_KINDS, CHAT_THREAD_KINDS, CLIMB_AWARD_STATUSES, CLIMB_RUN_STATUSES, EMBEDDING_DIM, PARTY_FILE_STATUSES, PRIZE_KINDS, QUESTIONS_STATUSES, type CancelledBy, type ChallengeQuestion, type ClimbLadder, type ClimbWordGame, type ForgeProgress, type AboutAnswers, type AboutConfig, type PartyLimits, FEE_BEARERS, PAYMENT_PERMISSIONS, PAYOUT_STATUSES, TOPUP_STATUSES, CORNER_STATUSES, CORNER_COLORS, type CornerColor, type Category, type CornerUnlockConfig, type NewPlayerExclusion, type NewPlayerStatus, type NewPlayerVia, DEFAULT_TIME_ZONE, type NudgeActor, type NudgeCategory, type NudgeChannel, type NudgeKind, type NudgeSkipReason, type NudgeStatus, HELD_PRIZE_STATUSES, type HeldPrizeEvidence, type HeldPrizeOutcome, type HostWrittenRules, type PartyTemplateCopy, type PartyTemplatesConfig, BRAND_ROLES, BRAND_VERIFICATION_STATUSES, BRAND_INVITE_STATUSES, BRAND_EVENT_KINDS, type BrandEventKind, type RecentPeriodChoice } from "@contestly/shared";
+import { ALERT_SEVERITIES, CREW_ROLES, FEED_KINDS, CHAT_MEMBER_STATES, CHAT_MESSAGE_KINDS, CHAT_THREAD_KINDS, CLIMB_AWARD_STATUSES, CLIMB_RUN_STATUSES, PRIZE_KINDS, type CancelledBy, type ChallengeQuestion, type ClimbLadder, type ClimbWordGame, type AboutAnswers, type AboutConfig, type PartyLimits, FEE_BEARERS, PAYMENT_PERMISSIONS, PAYOUT_STATUSES, TOPUP_STATUSES, CORNER_STATUSES, CORNER_COLORS, type CornerColor, type Category, type CornerUnlockConfig, type NewPlayerExclusion, type NewPlayerStatus, type NewPlayerVia, DEFAULT_TIME_ZONE, type NudgeActor, type NudgeCategory, type NudgeChannel, type NudgeKind, type NudgeSkipReason, type NudgeStatus, HELD_PRIZE_STATUSES, type HeldPrizeEvidence, type HeldPrizeOutcome, type HostWrittenRules, type PartyTemplateCopy, type PartyTemplatesConfig, BRAND_ROLES, BRAND_VERIFICATION_STATUSES, BRAND_INVITE_STATUSES, BRAND_EVENT_KINDS, type BrandEventKind } from "@contestly/shared";
 
 export const partyStatus = pgEnum("party_status", ["open", "live", "finished", "cancelled"]);
 export const fundingKind = pgEnum("funding_kind", ["pooled", "host"]);
@@ -9,20 +9,13 @@ export const visibilityKind = pgEnum("visibility_kind", ["public", "private"]);
 /** entry_forfeited is unused (banned players' entries are refunded; ADR 0013); Postgres can't drop an enum value. */
 export const accountKind = pgEnum("account_kind", ["cash", "bonus", "party_pot", "bonus_issued", "prize_funding", "dev_mint", "topup_in", "payout_pending", "payout_settled", "payout_fees", "platform_funds", "payout_owed", "contradiction_hold", "entry_forfeited", "fee_variance", "prize_hold"]);
 export const questionFormat = pgEnum("question_format", ["pick_one", "pick_all", "order", "match", "picture"]);
-/** "draft" exists only in curate mode: generated, awaiting host approval (approve → "pending"). */
+/** "draft" is unused since host-written questions (ADR 0020): a host's question is ready to play as written. */
 export const partyQuestionStatus = pgEnum("party_question_status", ["pending", "played", "voided", "draft"]);
-export const partyMode = pgEnum("party_mode", ["sealed", "curate"]);
-export const questionsStatus = pgEnum("questions_status", QUESTIONS_STATUSES);
-export const partyFileStatus = pgEnum("party_file_status", PARTY_FILE_STATUSES);
-/** "author": the host wrote a question themselves (ADR 0015). */
+/** "author": the host wrote a question (ADR 0020). approve, swap, regenerate and replace are the AI engine's, kept for old rows. */
 export const questionEventKind = pgEnum("question_event_kind", ["flag", "void", "replace", "approve", "edit", "swap", "regenerate", "author"]);
 export const inviteStatus = pgEnum("invite_status", ["pending", "accepted", "dismissed"]);
 export const prizeKind = pgEnum("prize_kind", PRIZE_KINDS);
 export const fulfilmentStatus = pgEnum("fulfilment_status", ["awarded", "arranged", "delivered", "disputed"]);
-export const partyDifficulty = pgEnum("party_difficulty", ["easy", "mixed", "hard", "brutal"]);
-export const difficultySource = pgEnum("difficulty_source", ["model_estimate", "play_stats"]);
-export const bankQuestionStatus = pgEnum("bank_question_status", ["active", "pending_review", "retired"]);
-export const generationOutcome = pgEnum("generation_outcome", ["accepted", "rejected_invalid", "rejected_verify", "rejected_dedupe", "rejected_safety"]);
 
 /**
  * A person (or, until row 8, a brand) — or a guest. Every session is a Firebase user from the first
@@ -214,7 +207,7 @@ export const aboutConfigs = pgTable("about_configs", {
 }, (t) => [primaryKey({ columns: [t.audience, t.version] })]);
 
 /**
- * Party templates (ADR 0015): one immutable row per admin save of the whole config (templates and the
+ * Party templates (ADR 0020): one immutable row per admin save of the whole config (templates and the
  * host-written rules); the highest version is current. A party keeps its own copy of the template it used.
  */
 export const partyTemplateConfigs = pgTable("party_template_configs", {
@@ -274,32 +267,11 @@ export const parties = pgTable("parties", {
    */
   createdByUserId: uuid("created_by_user_id").notNull().references(() => users.id),
   title: text("title").notNull(),
-  /** The host's free-text source for question generation. Files land in step 2b. */
-  brief: text("brief").notNull().default(""),
-  /** The host's explicit choice for a brief that asks about a period too recent to cover ("history"); null otherwise. */
-  recentPeriod: text("recent_period").$type<RecentPeriodChoice>(),
-  /** Inferred from the brief (no category picker); the engine may refine it when it builds the spec. */
+  /** The party's lane, picked by hand by the host (ADR 0020). */
   category: text("category").notNull(),
-  difficulty: partyDifficulty("difficulty").notNull().default("mixed"),
-  formats: questionFormat("formats").array().notNull().default(sql`'{pick_one,pick_all,order,match,picture}'::question_format[]`),
-  /** The engine's one-line "what we understood", written when the set is generated. */
-  specSummary: text("spec_summary"),
-  /**
-   * sealed: generated at start, nobody sees it first, the host plays.
-   * curate: generated at creation as drafts the host's team reviews; the host can't play (ADR 0003).
-   */
-  mode: partyMode("mode").notNull().default("sealed"),
-  /**
-   * The set's state, shown on party detail and in the lobby without any content. Sealed parties
-   * start generating at creation; the room starts a round only once this is "ready" (ADR 0002).
-   */
-  questionsStatus: questionsStatus("questions_status").notNull().default("not_started"),
-  /** Why the set failed, worded for the host. Never anything from the questions themselves. */
-  questionsError: text("questions_error"),
-  /** The Forge: the engine's stage and the cards made so far (formats only), written as it goes. */
-  forgeProgress: jsonb("forge_progress").$type<ForgeProgress>(),
   entryKobo: integer("entry_kobo").notNull().default(0),
   maxPlayers: integer("max_players").notNull(),
+  /** How many questions the party plays: its party_questions, kept in step with them (partyQuestions.ts in the API). */
   questionCount: integer("question_count").notNull().default(5),
   questionSeconds: integer("question_seconds").notNull().default(15),
   funding: fundingKind("funding").notNull(),
@@ -326,7 +298,7 @@ export const parties = pgTable("parties", {
   isSim: boolean("is_sim").notNull().default(false),
   status: partyStatus("status").notNull().default("open"),
   startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
-  /** When the party went live; the worker's watchdog cancels if no set lands within the generation timeout. */
+  /** When the party went live; the stall sweep counts from here until the first question opens. */
   liveAt: timestamp("live_at", { withTimezone: true }),
   /** When it finished or was cancelled; the source sweep counts its retention window from here. */
   endedAt: timestamp("ended_at", { withTimezone: true }),
@@ -343,21 +315,12 @@ export const parties = pgTable("parties", {
   roundProgressAt: timestamp("round_progress_at", { withTimezone: true }),
   /** When the worker last republished the start of a stalled live party; a second stall after it cancels and refunds. */
   stallRekickedAt: timestamp("stall_rekicked_at", { withTimezone: true }),
-  /** What the start asked of the questions service when it went live (a roster swap, a set never built), so a replayed start job queues it again. */
-  startFollowUp: text("start_follow_up", { enum: ["reseal", "generate"] }),
-  /** Set when record_play has folded this party's answer stats into the bank (job idempotency). */
-  playStatsRecordedAt: timestamp("play_stats_recorded_at", { withTimezone: true }),
   /** Set when record_progress has written who played whom and the host's corner progress (job idempotency). */
   progressRecordedAt: timestamp("progress_recorded_at", { withTimezone: true }),
-  /** The party's copy of the template it was made from (ADR 0015); null for a party made without one. */
+  /** The party's copy of the template it was made from (its name and occasion, ADR 0020); null for a party made without one. Older rows carry more. */
   template: jsonb("template").$type<PartyTemplateCopy>(),
   /** The host-written rules (caps, outlier margin) when this party was created; later changes never apply to it. */
   hostRules: jsonb("host_rules").$type<HostWrittenRules>(),
-  /**
-   * Host-written questions in the play order (party_questions.host_written, reserves out), kept by
-   * syncHostQuestionCount() whenever they change. Over 0: curate, never free, the caps and the settlement check.
-   */
-  hostQuestionCount: integer("host_question_count").notNull().default(0),
   /** The brand that publicly hosts it (ADR 0001 option A, ADR 0017); null: the creator hosts. Read only through host.ts. */
   brandId: uuid("brand_id").references((): AnyPgColumn => brands.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -406,86 +369,43 @@ export const partyInvites = pgTable("party_invites", {
 }, (t) => [primaryKey({ columns: [t.partyId, t.inviteeId] }), index("party_invites_invitee_idx").on(t.inviteeId, t.status)]);
 
 /**
- * The set attached to a party when it goes live. `payload` is the full server payload, correct
- * answers included — it never leaves the server before the question closes; clients get the
- * stripped public view from packages/game. Reserves (`reserve: true`) sit after the play order
- * and are appended by flag → void → replace (step 2).
+ * A party's own questions (ADR 0020), written by the host's team, in play order. `payload` is the full server
+ * payload, the right answer included: it never leaves the server before the question closes; clients get the
+ * stripped public view from packages/game. A void (player flags) takes one out of scoring, with no replacement.
  */
 export const partyQuestions = pgTable("party_questions", {
   id: uuid("id").primaryKey().defaultRandom(),
   partyId: uuid("party_id").notNull().references(() => parties.id, { onDelete: "cascade" }),
-  idx: integer("idx").notNull(), // play order, 0-based; reserves continue the numbering
+  idx: integer("idx").notNull(), // play order, 0-based
   format: questionFormat("format").notNull(),
   payload: jsonb("payload").notNull(),
   seconds: integer("seconds").notNull(),
   explanation: text("explanation"),
   status: partyQuestionStatus("status").notNull().default("pending"),
-  reserve: boolean("reserve").notNull().default(false),
-  /** The bank question this came from (the bank row cites its file chunk). Null for host-authored edits, which stay out of the bank. */
-  sourceRef: text("source_ref"),
-  /** Edited by the host in curate mode, or written by them (hostWritten). Never enters the bank. */
-  hostAuthored: boolean("host_authored").notNull().default(false),
-  /**
-   * The model safety check on the host's latest edit (HostEditCheck in shared: id, checking | passed | failed,
-   * reasons). Null when the question was never edited. An edited draft can't be approved until it passed.
-   */
-  editCheck: jsonb("edit_check"),
-  /** Written from scratch by the host (ADR 0015): pick-one, its answer known only to the host, never fact-checked. */
-  hostWritten: boolean("host_written").notNull().default(false),
 }, (t) => [uniqueIndex("party_questions_party_idx").on(t.partyId, t.idx)]);
 
 /**
- * Per-party log of everything that happened to a party's questions: player flags, voids (with
- * the tally and threshold), replacements, and curate-mode review actions (approve, edit, swap,
- * regenerate) — so an admin can see who approved what, and why a question disappeared mid-game.
+ * Per-party log of everything that happened to a party's questions: who wrote and edited them, player flags and
+ * voids (with the tally and threshold), so an admin can see why a question disappeared mid-game. Older rows carry
+ * the AI engine's kinds (approve, swap, regenerate, replace).
  */
 export const partyQuestionEvents = pgTable("party_question_events", {
   id: uuid("id").primaryKey().defaultRandom(),
   partyId: uuid("party_id").notNull().references(() => parties.id, { onDelete: "cascade" }),
   questionId: uuid("question_id").notNull().references(() => partyQuestions.id, { onDelete: "cascade" }),
   kind: questionEventKind("kind").notNull(),
-  userId: uuid("user_id").references(() => users.id), // null for engine actions (void, replace)
+  userId: uuid("user_id").references(() => users.id), // null for the room's own actions (void)
   reason: text("reason"), // flag reason
-  detail: jsonb("detail"), // void: { flaggers, threshold, playerCount }; replace: { replacedQuestionId }; …
+  detail: jsonb("detail"), // void: { flaggers, threshold, playerCount }; edit: { before }
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("party_question_events_party_idx").on(t.partyId, t.createdAt)]);
 
-/** Who has seen a curate party's drafts. Anyone here is barred from playing that party. */
+/** Who has seen a party's set (its host's team reading it, ADR 0020 §4). Anyone here is barred from playing that party. */
 export const partyDraftViews = pgTable("party_draft_views", {
   partyId: uuid("party_id").notNull().references(() => parties.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => users.id),
   firstViewedAt: timestamp("first_viewed_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.partyId, t.userId] })]);
-
-/**
- * A source file the host attached to a party (PDF/DOCX), as metadata only: the API read it in memory
- * and kept just its text, chunked (file_chunks); the bytes were never stored. The questions service
- * embeds the chunks. Questions are generated only from them and cite the chunk they came from. A new
- * file replaces the old one; the source sweep deletes both a retention window after the party ends.
- */
-export const partyFiles = pgTable("party_files", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  partyId: uuid("party_id").notNull().references(() => parties.id, { onDelete: "cascade" }),
-  uploaderId: uuid("uploader_id").notNull().references(() => users.id),
-  filename: text("filename").notNull(),
-  contentType: text("content_type").notNull(),
-  sizeBytes: integer("size_bytes").notNull(),
-  status: partyFileStatus("status").notNull().default("parsing"),
-  error: text("error"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [index("party_files_party_idx").on(t.partyId)]);
-
-export const fileChunks = pgTable("file_chunks", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  fileId: uuid("file_id").notNull().references(() => partyFiles.id, { onDelete: "cascade" }),
-  idx: integer("idx").notNull(),
-  text: text("text").notNull(),
-  /** Null until the questions service has embedded it (file status "parsing"). */
-  embedding: vector("embedding", { dimensions: EMBEDDING_DIM }),
-  /** The model that made `embedding`; only vectors of the current model are compared (ADR 0016). */
-  embeddingModel: text("embedding_model"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [uniqueIndex("file_chunks_file_idx").on(t.fileId, t.idx)]);
 
 /**
  * One row per (question, player): the submitted answer, server-measured time, and the grade.
@@ -501,94 +421,6 @@ export const partyAnswers = pgTable("party_answers", {
   points: integer("points").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.questionId, t.userId] }), index("party_answers_party_idx").on(t.partyId)]);
-
-/**
- * The question bank: every question that passed the generation gate, plus (from step 2b) host-authored
- * ones. Retrieval pulls from here before generating; play stats flow back in via record_play and
- * recalibrate difficulty once a question has been answered enough. `payload` includes correct answers
- * and never leaves the server. Stats are raw counters so recalibration is pure math over the row.
- */
-export const bankQuestions = pgTable("bank_questions", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  format: questionFormat("format").notNull(),
-  payload: jsonb("payload").notNull(),
-  explanation: text("explanation"),
-  categoryTag: text("category_tag").notNull(),
-  language: text("language").notNull().default("en"),
-  embedding: vector("embedding", { dimensions: EMBEDDING_DIM }).notNull(),
-  /** The model that made `embedding` ("mock" for rows from before ADR 0016); retrieval and dedupe compare only the current model's. */
-  embeddingModel: text("embedding_model").notNull().default("mock"),
-  /** 0 (everyone gets it) … 1 (nobody does). Marked by provenance: a model estimate until real answer rates recalibrate it. */
-  difficulty: real("difficulty").notNull(),
-  difficultySource: difficultySource("difficulty_source").notNull().default("model_estimate"),
-  status: bankQuestionStatus("status").notNull().default("active"),
-  origin: text("origin").notNull().default("generated"),
-  /**
-   * Which provider wrote it: mock | gemini | anthropic, or unknown (an admin's insert). A mock-written question is
-   * never served to a party on a real profile, nor re-embedded into a real model's space (migration 0065).
-   */
-  writtenBy: text("written_by").notNull().default("unknown"),
-  sourceChunkId: uuid("source_chunk_id"), // the file chunk this question was generated from (file-sourced parties)
-  timesPlayed: integer("times_played").notNull().default(0), // parties this question ran in
-  timesAnswered: integer("times_answered").notNull().default(0),
-  correctnessSum: integer("correctness_sum").notNull().default(0), // sum of per-answer correctness (0–100)
-  answeredMsSum: bigint("answered_ms_sum", { mode: "number" }).notNull().default(0),
-  timesSkipped: integer("times_skipped").notNull().default(0), // graded with no answer submitted
-  flagCount: integer("flag_count").notNull().default(0), // player flags across all parties
-  retiredReason: text("retired_reason"), // flagged | too_hard | skipped (the retirement sweep) | mock_written (0065)
-  retiredAt: timestamp("retired_at", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  lastPlayedAt: timestamp("last_played_at", { withTimezone: true }),
-}, (t) => [
-  index("bank_questions_status_category_idx").on(t.status, t.categoryTag),
-  index("bank_questions_embedding_idx").using("hnsw", t.embedding.op("vector_cosine_ops")),
-  index("bank_questions_embedding_model_idx").on(t.embeddingModel),
-]);
-
-/**
- * The generation record: one row per generated draft, accepted or rejected, so an admin can see for
- * any question the brief, the spec, what the verifier said, what it nearly duplicated, and why the
- * gate let it through or not. Bank-reused questions get no row; their provenance is party_questions.source_ref.
- * `outcome` is the per-draft gate result. `bank_question_id` is set only when the whole set sealed:
- * an "accepted" row without one belonged to an attempt that couldn't fill count + reserves (each
- * retry of a failed generate_set leaves its own batch of rows).
- */
-export const questionGenerations = pgTable("question_generations", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  partyId: uuid("party_id").notNull().references(() => parties.id, { onDelete: "cascade" }),
-  bankQuestionId: uuid("bank_question_id").references(() => bankQuestions.id), // null when rejected
-  brief: text("brief").notNull(),
-  spec: jsonb("spec").notNull(), // the full GenerationSpec, one-line summary included
-  draft: jsonb("draft").notNull(), // { format, payload, explanation, claim } as generated
-  verify: jsonb("verify"), // { verdict, sources, note } from the independent verification pass
-  dedupe: jsonb("dedupe"), // { nearestId, similarity } against bank + batch
-  difficulty: jsonb("difficulty"), // { value, source }
-  safety: jsonb("safety"), // { passed, reasons }
-  outcome: generationOutcome("outcome").notNull(),
-  /** The AI routing it was made under: profile, what the config said, the party's tier, the config version (null before 11 Nov 2026). */
-  route: jsonb("route").$type<AiRoute>(),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [index("question_generations_party_idx").on(t.partyId)]);
-
-/**
- * An admin's edit of a bank question, re-checked like a new draft (verify, safety, dedupe) by the
- * questions service before it replaces the bank row. Pending until judged; the bank is untouched on a
- * rejection. The edit itself and every check result stay here.
- */
-export const questionReviews = pgTable("question_reviews", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  bankQuestionId: uuid("bank_question_id").notNull().references(() => bankQuestions.id, { onDelete: "cascade" }),
-  adminUserId: uuid("admin_user_id").notNull().references(() => users.id),
-  reason: text("reason").notNull(),
-  /** { payload, explanation, claim } as the admin wrote it. */
-  edit: jsonb("edit").notNull(),
-  status: text("status").notNull().default("pending"), // pending | accepted | rejected_invalid | rejected_verify | rejected_dedupe | rejected_safety
-  verify: jsonb("verify"),
-  safety: jsonb("safety"),
-  dedupe: jsonb("dedupe"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  judgedAt: timestamp("judged_at", { withTimezone: true }),
-}, (t) => [index("question_reviews_bank_idx").on(t.bankQuestionId, t.createdAt)]);
 
 export const chatThreadKind = pgEnum("chat_thread_kind", CHAT_THREAD_KINDS);
 export const chatMessageKind = pgEnum("chat_message_kind", CHAT_MESSAGE_KINDS);
@@ -623,7 +455,7 @@ export const chatMembers = pgTable("chat_members", {
 
 /**
  * A voice note: the client asks for an upload URL (pending), uploads straight to object storage, then sends
- * a line with it (attached). The worker transcribes it into moderation_items. Retention deletes the object
+ * a line with it (attached). Moderated only when someone reports it (ADR 0020 §8). Retention deletes the object
  * later (expired); the line stays.
  */
 export const voiceNotes = pgTable("voice_notes", {
@@ -633,13 +465,11 @@ export const voiceNotes = pgTable("voice_notes", {
   objectKey: text("object_key").notNull().unique(),
   contentType: text("content_type").notNull(),
   bytes: integer("bytes").notNull(),
-  /** As the recorder reported it (capped); measuredMs is the transcriber's own measure, when it gives one. */
+  /** As the recorder reported it (capped). */
   durationMs: integer("duration_ms").notNull(),
-  measuredMs: integer("measured_ms"),
   status: voiceNoteStatus("status").notNull().default("pending"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   attachedAt: timestamp("attached_at", { withTimezone: true }),
-  transcribedAt: timestamp("transcribed_at", { withTimezone: true }),
 }, (t) => [index("voice_notes_status_created_idx").on(t.status, t.createdAt)]);
 
 /**
@@ -672,8 +502,8 @@ export const chatMessages = pgTable("chat_messages", {
 
 /**
  * The moderation queue (ADR 0014): one item per reported or reviewable thing (kind + ref), with what it looked
- * like when first reported (snapshot) and who's behind it (userId). Voice notes arrive with their transcript
- * before anyone reports them. Each reporter is a `reports` row. Status: open, actioned, dismissed.
+ * like when first reported (snapshot) and who's behind it (userId). A party question arrives when a player flags it
+ * inappropriate or flags void it (ADR 0020 §8). Each reporter is a `reports` row. Status: open, actioned, dismissed.
  */
 export const moderationItems = pgTable("moderation_items", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -681,8 +511,6 @@ export const moderationItems = pgTable("moderation_items", {
   refId: uuid("ref_id").notNull(),
   userId: uuid("user_id").references(() => users.id),
   threadId: uuid("thread_id").references(() => chatThreads.id, { onDelete: "set null" }),
-  transcript: text("transcript"),
-  provider: text("provider"),
   detail: jsonb("detail"),
   /** What it looked like at the first report: kept, so a deleted or edited thing can still be reviewed. */
   snapshot: jsonb("snapshot"),
@@ -1183,48 +1011,6 @@ export const prizeFulfilmentEvents = pgTable("prize_fulfilment_events", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("prize_fulfilment_events_fulfilment_idx").on(t.fulfilmentId, t.createdAt)]);
 
-/**
- * One row per AI provider call (ADR 0016): which model, for which step, for which party (when there is one) and
- * job, tokens, search queries, latency, estimated cost in micro-USD and the outcome. Budgets sum these; the
- * admin usage view groups them. Prompts and answers are never stored here.
- */
-export const providerCalls = pgTable("provider_calls", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  provider: text("provider").notNull(),
-  model: text("model").notNull(),
-  step: text("step").notNull(),
-  /** free (a Gemini free-tier call, costs nothing) | paid. */
-  tier: text("tier").notNull().default("paid"),
-  /** Requests sent, retries included (an embedding batch: one per text); a free tier's daily quota counts these. */
-  requests: integer("requests").notNull().default(1),
-  partyId: uuid("party_id").references(() => parties.id, { onDelete: "set null" }),
-  job: text("job"),
-  /** The routed profile it ran under (mock | free | paid); null for calls nobody routed (the eval, before 11 Nov 2026). */
-  profile: text("profile"),
-  inputTokens: integer("input_tokens").notNull().default(0),
-  outputTokens: integer("output_tokens").notNull().default(0),
-  cachedInputTokens: integer("cached_input_tokens").notNull().default(0),
-  searchQueries: integer("search_queries").notNull().default(0),
-  latencyMs: integer("latency_ms").notNull(),
-  costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
-  attempts: integer("attempts").notNull().default(1),
-  outcome: text("outcome").notNull(), // ok | rate_limited | timeout | server | network | bad_request | auth | malformed | refused | budget | circuit_open
-  error: text("error"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [index("provider_calls_created_idx").on(t.createdAt), index("provider_calls_party_idx").on(t.partyId), index("provider_calls_model_created_idx").on(t.model, t.createdAt)]);
-
-/**
- * Verification results per question (ADR 0016), keyed by a hash of the verifier model, format, payload, claim and
- * source text: the same question checked again (a reseal, a regenerate, an edit that changed nothing, the eval)
- * costs nothing. Only definite verdicts are cached; an unavailable verifier is never cached.
- */
-export const verificationCache = pgTable("verification_cache", {
-  key: text("key").primaryKey(),
-  model: text("model").notNull(),
-  verdict: jsonb("verdict").notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
-
 /** Admin-editable settings, one JSON document per key (e.g. "payout"). Read through packages/db/src/config.ts, which validates. */
 export const appConfig = pgTable("app_config", {
   key: text("key").primaryKey(),
@@ -1593,17 +1379,6 @@ export const corners = pgTable("corners", {
 }, (t) => [index("corners_status_idx").on(t.status)]);
 
 /** The unlock thresholds (P, R, D, N): one immutable row per admin save; the newest is current. Version 1 from the migration. */
-/**
- * AI routing (ADR 0016, 11 Nov 2026): one immutable row per admin save. The newest is current; version 1 is written
- * the first time it's read, from AI_PROFILE. Who and why are here and in admin_actions.
- */
-export const aiRoutingConfigs = pgTable("ai_routing_configs", {
-  version: integer("version").primaryKey(),
-  config: jsonb("config").$type<AiRoutingConfig>().notNull(),
-  createdByUserId: uuid("created_by_user_id").references(() => users.id),
-  reason: text("reason"),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
 
 export const cornerConfigs = pgTable("corner_configs", {
   version: integer("version").primaryKey(),
@@ -1808,13 +1583,11 @@ export type PaymentPermissionGrant = typeof paymentPermissionGrants.$inferSelect
 export type LinkedIssueClearance = typeof linkedIssueClearances.$inferSelect;
 export type AdminBanRequest = typeof adminBanRequests.$inferSelect;
 export type InvariantAcknowledgment = typeof invariantAcknowledgments.$inferSelect;
-export type QuestionReviewRow = typeof questionReviews.$inferSelect;
 export type Party = typeof parties.$inferSelect;
 export type PartyPrize = typeof partyPrizes.$inferSelect;
 export type ChatMessageRow = typeof chatMessages.$inferSelect;
 export type ChatThread = typeof chatThreads.$inferSelect;
 export type VoiceNote = typeof voiceNotes.$inferSelect;
-export type BankQuestion = typeof bankQuestions.$inferSelect;
 export type PartyQuestion = typeof partyQuestions.$inferSelect;
 export type ClimbRunRow = typeof climbRuns.$inferSelect;
 export type ClimbRoundRow = typeof climbRounds.$inferSelect;
@@ -1824,11 +1597,11 @@ export type ClimbAwardRow = typeof climbAwards.$inferSelect;
 export type ClimbWordRow = typeof climbWords.$inferSelect;
 
 /**
- * A cash prize held for an admin (ADR 0015): a party with host-written questions paid it to a winner linked to the
- * host who did far better than the room. The prize was credited into their prize_hold ledger account, not their
- * cash, so it can't be withdrawn or spent while this row is held (their own cash is untouched). Cleared: the hold
- * moves into their cash (one admin below ADR 0013's second-admin threshold, two at or above it). Rejected: taken back and passed on
- * by the rule in ADR 0015's implementation notes, every movement keyed by this row's id. One per winner per party.
+ * A cash prize held for an admin (ADR 0020 §9): paid to a winner linked to the host, above the threshold. The prize
+ * was credited into their prize_hold ledger account, not their cash, so it can't be withdrawn or spent while this row
+ * is held (their own cash is untouched). One admin decides, with a reason. Cleared: the hold moves into their cash.
+ * Rejected: taken back and passed on by the rule in heldPrizes.ts, every movement keyed by this row's id. One per
+ * winner per party. Rows from before ADR 0020 carry ADR 0015's fuller evidence.
  */
 export const heldPrizes = pgTable("held_prizes", {
   id: uuid("id").primaryKey().defaultRandom(),

@@ -62,19 +62,16 @@ describe("voiding a question", () => {
     expect(() => m.voidQuestion("q1", t0 + 4)).toThrow();
   });
 
-  it("appends a replacement that plays at the end, and late joiners aren't charged for voided time", () => {
+  it("plays on with no replacement, and late joiners aren't charged for voided time", () => {
     const { m, t0 } = played();
     m.voidQuestion("q1", t0 + 1_000);
-    m.appendQuestion(q("r1"));
-    expect(m.totalQuestions).toBe(3);
+    expect(m.totalQuestions).toBe(2);
     m.showStandings(t0 + 2_000);
     m.addPlayer("late"); // missed only the voided q1 → no time charged
     m.openQuestion(t0 + 3_000);
     m.closeQuestion(t0 + 13_000);
     const rows = m.showStandings(t0 + 14_000).rows;
     expect(rows.find((r) => r.userId === "late")!.timeMs).toBe(10_000); // only q2's no-answer
-    expect(m.hasMoreQuestions).toBe(true);
-    expect(m.openQuestion(t0 + 15_000)).toMatchObject({ idx: 2, total: 3 });
-    expect(() => m.appendQuestion(q("r1"))).toThrow();
+    expect(m.hasMoreQuestions).toBe(false);
   });
 });

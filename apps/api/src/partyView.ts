@@ -2,12 +2,11 @@ import type { Party } from "@contestly/db";
 import { splitIdOf } from "@contestly/shared";
 
 /**
- * A party row as anyone may see it. Never the host's brief (it can list the very facts a sealed set asks
- * about), the person behind the host (only publicHost() names a host, ADR 0001), or the engine's working
- * state; the question set's state goes out as questionDisclosure() instead. Nor the limits it was created under.
+ * A party row as anyone may see it. Never the person behind the host (only publicHost() names a host, ADR 0001),
+ * the limits or prize rules it was created under, or its fee; the questions go out as questionDisclosure().
  */
 function publicParty(p: Party) {
-  const { createdByUserId: _creator, brief: _brief, specSummary: _spec, questionsError: _error, forgeProgress: _forge, liveAt: _live, endedAt: _ended, playStatsRecordedAt: _stats, limits: _limits, ...view } = p;
+  const { createdByUserId: _creator, liveAt: _live, endedAt: _ended, limits: _limits, hostRules: _rules, feeKobo: _fee, ...view } = p;
   return { ...view, splitId: splitIdOf(p.split) };
 }
 
