@@ -15,7 +15,7 @@ import {
 import * as ledger from "./ledger.js";
 import { publiclyHostedBy } from "./host.js";
 import { leaveBrandsOnDelete } from "./brands/team.js";
-import { heldPrizeKobo } from "./templates/hostQuestions.js";
+import { heldPrizeKobo } from "./templates/heldPrizes.js";
 import { removeDevicesOf } from "./nudges/devices.js";
 import { isConfigHolderAtFloor, recordAdminAction, systemActorId } from "./admin.js";
 

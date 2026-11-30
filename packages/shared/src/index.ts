@@ -20,7 +20,6 @@ export * from "./payments.js";
 export * from "./nudges.js";
 export * from "./moderation.js";
 export * from "./nameFilter.js";
-export * from "./hostQuestion.js";
 export * from "./partyQuestions.js";
 export * from "./templates.js";
 export * from "./brandRoles.js";
@@ -38,7 +37,7 @@ import { recentPeriodChoiceSchema } from "./briefPeriod.js";
 import { owedSchema } from "./payments.js";
 import { DELETED_HANDLE_PREFIX, GUEST_HANDLE_PREFIX, handleSchema } from "./accounts.js";
 import { DEFAULT_PROVIDERS_CONFIG, providersConfigSchema } from "./providers.js";
-import { MAX_HOST_QUESTIONS, hostQuestionSchema, templateRefSchema } from "./hostQuestion.js";
+import { MAX_PARTY_QUESTIONS, MIN_PARTY_QUESTIONS, partyQuestionSchema, templateRefSchema } from "./partyQuestions.js";
 
 /** All money is stored in kobo (integer). ₦200 = 20_000 kobo. */
 const KOBO_PER_NAIRA = 100;
@@ -249,24 +248,8 @@ export const startsAtFor = (input: { startsAt?: string }, now = Date.now()) => (
 
 export const createPartySchema = z.object({
   title: z.string().min(3).max(60),
-  /** The source for question generation: a topic, a vibe, a list of facts — anything. File upload lands in step 2b. */
-  brief: z.string().min(3).max(2000),
-  /**
-   * The host's answer when the brief asks about a period too recent to cover (briefPeriod.ts): without it such a
-   * brief is refused with 409 recent_period_unsupported, so the choice is always the host's, never made for them.
-   */
-  recentPeriod: recentPeriodChoiceSchema.optional(),
-  /** Omitted → inferred from the brief; the engine may refine it again when it builds the spec. */
-  category: z.enum(CATEGORIES).optional(),
-  difficulty: z.enum(DIFFICULTIES).default("mixed"),
-  formats: z.array(z.enum(QUESTION_FORMATS)).min(1).max(QUESTION_FORMATS.length).default([...QUESTION_FORMATS]),
-  /** sealed: generated at creation, the host plays. curate: the host reviews drafts and can't play. */
-  mode: z.enum(["sealed", "curate"]).default("sealed"),
-  /**
-   * The host attaches source files right after creating (they need the party's id). A sealed set then
-   * waits for them: it's made once every file is read, instead of straight away from the brief alone.
-   */
-  awaitFiles: z.boolean().default(false),
+  /** The party's lane, picked by hand in About. */
+  category: z.enum(CATEGORIES),
   /**
    * Stakes. The ranges (entry, seats, host prize) and the allowed splits are the admin's party limits, checked by
    * checkStakes() on the server; this schema only holds the shape. Amounts are whole naira, in kobo.
@@ -282,7 +265,7 @@ export const createPartySchema = z.object({
   places: z.array(goodsPlaceSchema).max(MAX_WINNERS).default([]),
   /** How the prize is shared by place: the pooled pot, the host's cash prize, or how many places win goods. */
   split: z.enum(SPLIT_IDS as [SplitId, ...SplitId[]]),
-  questionCount: z.number().int().min(3).max(30).default(5),
+  /** The pace. Omitted with a template: the template's. */
   secondsPerQuestion: z.number().int().min(5).max(60).default(15),
   visibility: z.enum(["public", "private"]).default("public"),
   coverColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).default("#7B5CFF"),
@@ -293,15 +276,18 @@ export const createPartySchema = z.object({
   /** A crew party: you must be a member; every other member is invited and the party is posted in the crew's chat. */
   crewId: z.string().uuid().optional(),
   /**
-   * Made from a template (ADR 0015): the API fills in whatever of title, brief, cover and dials the host left out
-   * from that version of it, and the party keeps a copy. A template party is never free.
+   * Made from a template (ADR 0020): the API fills in the pace and cover the host left out from that version of it,
+   * and the party keeps a copy of its name and occasion. The questions are always the host's own, below.
    */
   template: templateRefSchema.optional(),
-  /** Questions only the host can answer (pick-one). Any at all makes it a curate party (the host doesn't play), never free. */
-  hostQuestions: z.array(hostQuestionSchema).max(MAX_HOST_QUESTIONS).default([]),
+  /** The party's questions, every one written by the host (from scratch or from a template), in play order. */
+  questions: z.array(partyQuestionSchema).min(MIN_PARTY_QUESTIONS).max(MAX_PARTY_QUESTIONS),
 }).refine((p) => p.funding === "pooled" ? p.prizeKind === "cash" && p.hostPoolKobo === 0 : p.entryKobo === 0, { message: "pooled parties pay cash from the entries; host-funded parties are free to enter" })
   .refine((p) => p.prizeKind === "cash" ? p.places.length === 0 : p.hostPoolKobo === 0, { message: "a cash prize has no goods places, and goods carry no cash prize" })
   .refine((p) => p.startsAt === undefined || startWindowHolds(new Date(p.startsAt)), { message: `a party starts between ${MIN_START_LEAD_MINUTES} minute and ${MAX_START_LEAD_DAYS} days from now`, path: ["startsAt"] });
+
+/** POST /parties/:id/rematch: the host's new questions (the old ones have been seen by everyone who played). */
+export const rematchSchema = z.object({ questions: z.array(partyQuestionSchema).min(MIN_PARTY_QUESTIONS).max(MAX_PARTY_QUESTIONS) });
 
 /** Colyseus room + message names — one source of truth for client and realtime service. */
 export const PARTY_ROOM = "party";
@@ -648,25 +634,14 @@ export type ForgeProgress = z.infer<typeof forgeProgressSchema>;
  * anything from the questions; `forge` is stages and formats only.
  */
 export const questionDisclosureSchema = z.object({
-  aiGenerated: z.boolean(),
-  review: z.enum(["sealed", "host_reviewed"]),
-  status: z.enum(QUESTIONS_STATUSES),
-  error: z.string().nullable(),
-  /** While the set is being made and once it's ready; null before, and when it failed. */
-  forge: forgeProgressSchema.nullable(),
-  /** "Includes host-written questions" (ADR 0015): the host wrote some of the set and knows those answers, so they host it and don't play. */
-  hostWritten: z.boolean(),
+  /** "Host-written" in the lobby and on the game screen (ADR 0020 §11): the host wrote every question and hosts, never plays. */
+  hostWritten: z.literal(true),
+  /** How many questions the party plays. */
+  count: z.number().int(),
 });
 
-/** The disclosure for a party row. One builder for the API and the room. */
-export const questionDisclosure = (p: { mode: "sealed" | "curate"; questionsStatus: QuestionsStatus; questionsError: string | null; forgeProgress: ForgeProgress | null; hostQuestionCount: number }): z.infer<typeof questionDisclosureSchema> => ({
-  aiGenerated: true,
-  review: p.mode === "curate" ? "host_reviewed" : "sealed",
-  status: p.questionsStatus,
-  error: p.questionsStatus === "failed" ? p.questionsError : null,
-  forge: p.questionsStatus === "generating" || p.questionsStatus === "ready" ? p.forgeProgress : null,
-  hostWritten: p.hostQuestionCount > 0,
-});
+/** The disclosure for a party row. One builder for the API and the room. Never content. */
+export const questionDisclosure = (p: { questionCount: number }): z.infer<typeof questionDisclosureSchema> => ({ hostWritten: true, count: p.questionCount });
 
 /** POST /parties/:id/questions/retry → 202: the set is being made again. */
 export const retryQuestionsResponseSchema = z.object({ status: z.literal("generating") });

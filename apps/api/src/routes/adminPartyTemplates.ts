@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { clearHeldPrize, currentPartyTemplates, db, recordAdminAction, rejectHeldPrize, savePartyTemplates } from "@contestly/db";
 import {
   adminHeldPrizesQuerySchema, adminHeldPrizesResponseSchema, adminPartyTemplatePreviewResponseSchema, adminPartyTemplatePreviewSchema, adminPartyTemplatesBodySchema,
-  heldPrizeDecisionResponseSchema, heldPrizeDecisionSchema, maxHostQuestions, partyTemplatesConfigSchema, partyTemplatesVersionSchema, templatePrefill, templateProblems,
+  heldPrizeDecisionResponseSchema, heldPrizeDecisionSchema, hasProfanity, partyTemplatesConfigSchema, partyTemplatesVersionSchema, templatePrefill, templateProblems,
 } from "@contestly/shared";
 import { requireAdmin, uuidParam } from "../auth.js";
 import { httpError } from "../httpError.js";
@@ -18,8 +18,8 @@ export async function adminPartyTemplatesRoutes(app: FastifyInstance) {
   });
 
   /**
-   * Save a new version: add, edit, reorder, hide or remove templates, or change the rules. New parties use it from
-   * now on; parties already made keep their copy of the template and the rules they were made under.
+   * Save a new version: add, edit, reorder, hide or remove templates, or change the prize rules. New parties use it
+   * from now on; parties already made keep their copy of the template and the rules they were made under.
    */
   app.put("/admin/party-templates", async (req) => {
     const admin = requireAdmin(req);
@@ -33,7 +33,7 @@ export async function adminPartyTemplatesRoutes(app: FastifyInstance) {
     return partyTemplatesVersionSchema.parse(templatesVersionView(saved));
   });
 
-  /** What a party made from one template would start as, against the current config or a draft not saved yet. */
+  /** One template as the builder would offer it, and what a host would have to fix, against the current config or a draft not saved yet. */
   app.post("/admin/party-templates/preview", async (req) => {
     requireAdmin(req);
     const { templateId, config: draft } = adminPartyTemplatePreviewSchema.parse(req.body);
@@ -41,7 +41,7 @@ export async function adminPartyTemplatesRoutes(app: FastifyInstance) {
     const template = config.templates.find((t) => t.id === templateId);
     if (!template) throw httpError(404, "template_not_found");
     return adminPartyTemplatePreviewResponseSchema.parse({
-      template, prefill: templatePrefill(template), hostQuestionsAllowed: maxHostQuestions(template.dials.questionCount, config.rules), problems: templateProblems(template, config.rules),
+      template, prefill: templatePrefill(template), problems: templateProblems(template, hasProfanity),
     });
   });
 

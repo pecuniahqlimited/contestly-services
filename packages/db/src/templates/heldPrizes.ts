@@ -17,7 +17,7 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { evenShares, nextPlaced, reviewPrize, type GradedAnswer } from "@contestly/game";
 import { OWN_TRANSACTION, PRIZE_LINK_KINDS, type HeldPrizeDecision, type HeldPrizeEvidence, type HeldPrizeOutcome, type HostWrittenRules, type PrizeLinkKind } from "@contestly/shared";
-import type { Tx } from "../client.js";
+import { db, type Tx } from "../client.js";
 import { blocks, liftedBlocks, contactMatches, cornerNewPlayers, crewMembers, crews, partyInvites, heldPrizes, parties, partyAnswers, partyPlayers, partyQuestions, playedWith, userSignals, users, type HeldPrize, type Party } from "../schema.js";
 import { adminAlert } from "../alerts.js";
 import { recordAdminAction } from "../admin.js";
@@ -167,6 +167,13 @@ function heldSubject(e: HeldPrizeEvidence): string {
 }
 
 /** Lock these people's users rows, in id order (the first step of ADR 0013's lock order). */
+/** What a person has in held prizes right now (0 when none). */
+export async function heldPrizeKobo(conn: Tx | typeof db, userId: string): Promise<number> {
+  const [{ total }] = await conn.select({ total: sql<number>`coalesce(sum(${heldPrizes.amountKobo}), 0)` }).from(heldPrizes)
+    .where(and(eq(heldPrizes.userId, userId), eq(heldPrizes.status, "held")));
+  return Number(total);
+}
+
 export const lockPeopleRows = (tx: Tx, ids: string[]) =>
   tx.select({ id: users.id }).from(users).where(inArray(users.id, [...new Set(ids)].sort())).orderBy(asc(users.id)).for("no key update");
 
