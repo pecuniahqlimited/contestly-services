@@ -47,6 +47,7 @@ import { mockCheckoutRoutes, paymentWebhookRoutes } from "./routes/paymentWebhoo
 import { assertPaymentsEnv } from "@contestly/payments";
 import { partyTemplatesRoutes } from "./routes/partyTemplates.js";
 import { adminPartyTemplatesRoutes } from "./routes/adminPartyTemplates.js";
+import { adminFlaggedQuestionsRoutes } from "./routes/adminFlaggedQuestions.js";
 
 export interface AppOptions {
   /** Tests inject how a request becomes a session; the server uses resolveUser (Firebase token or dev header). */
@@ -141,6 +142,7 @@ export async function buildApp(opts: AppOptions = {}) {
   await app.register(questionsRoutes);
   await app.register(partyTemplatesRoutes);
   await app.register(adminPartyTemplatesRoutes);
+  await app.register(adminFlaggedQuestionsRoutes);
   await app.register(adminRoutes);
   await app.register(climbRoutes);
   await app.register(adminClimbRoutes);

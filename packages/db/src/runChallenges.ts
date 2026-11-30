@@ -1,7 +1,7 @@
 /**
  * Climb challenges (ADR 0019 as amended by ADR 0020 decision 13): the challenge, its fixed rounds and who it
  * asked; the card line in each invitee's DM and its state from each viewer's side; declining; the expiry; what a
- * challenge run's end records (the feed); and the meetings head-to-head counts. Free: no
+ * challenge run's end records (the feed, the challenger's nudge); and the meetings head-to-head counts. Free: no
  * money moves anywhere here. The API decides who may be challenged and builds the rounds (apps/api/src/climb); the
  * worker records invites still pending at the expiry.
  */
@@ -153,8 +153,8 @@ export async function expireChallengeInvites(challengeId: string, now = new Date
 
 /**
  * A challenge run ended (in the run's transaction): the player's feed says how it went (never the scores, so nobody
- * still to play that run learns them). Nothing touches the Climb's points, days, streak or boards, and no new nudge
- * goes out (ADR 0020 decision 13 lists them rather than adding them).
+ * still to play that run learns them), and the challenger hears they played (challenge_finished, batched per
+ * challenge, never the score). Nothing touches the Climb's points, days, streak or boards.
  */
 export async function challengeRunEnded(tx: Tx, run: ClimbRunRow): Promise<void> {
   if (!run.runChallengeId) return;
@@ -167,6 +167,11 @@ export async function challengeRunEnded(tx: Tx, run: ClimbRunRow): Promise<void>
   await addFeedEvent(tx, run.userId, "challenge_played", {
     challengeId: challenge.id, challengerHandle: challenger.handle, challengerName: challenger.displayName,
     outcome: outcome === "invitee" ? "won" : outcome === "challenger" ? "lost" : "tied",
+  });
+  const [player] = await tx.select({ id: users.id, name: users.displayName }).from(users).where(eq(users.id, run.userId));
+  await nudge(tx, {
+    userId: challenge.challengerUserId, kind: "challenge_finished", data: { challengeId: challenge.id },
+    ref: { type: "challenge", id: challenge.id }, batchKey: `challenge_finished:${challenge.id}`, actor: player,
   });
 }
 

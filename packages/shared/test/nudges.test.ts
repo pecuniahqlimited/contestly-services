@@ -22,6 +22,7 @@ const SAMPLE: { [K in NudgeKind]: NudgeData[K] } = {
   guest_follow_up: { partyId: id, title: "Friday Night Quiz" },
   win_back: { personName: "Kemi", personHandle: "kemz", what: "hosted 2 parties" },
   challenge_received: { challengeId: id, challengerName: "Ada", challengerHandle: "ada", message: "Bet you can't beat me" },
+  challenge_finished: { challengeId: id },
   verification_update: { brandId: id, brandName: "Indomie", outcome: "approved" },
   prize_ready: { fulfilmentId: id, partyId: id, title: "Friday Night Quiz", brandName: "Indomie", for: "winner" },
   prize_delivery_due: { fulfilmentId: id, partyId: id, title: "Friday Night Quiz", brandName: "Indomie", day: 3, for: "brand" },
@@ -66,6 +67,13 @@ describe("the no-money guard", () => {
     expect(renderNudge("challenge_received", SAMPLE.challenge_received).body).toBe("Bet you can't beat me");
     expect(renderNudge("challenge_received", { ...SAMPLE.challenge_received, message: "Loser pays ₦2,000" }).body).toBe("Beat their Climb run. Tap to play.");
     expect(renderNudge("challenge_received", SAMPLE.challenge_received).deepLink).toBe("contestly://chats/dm/ada");
+  });
+
+  it("tells the challenger who played their challenge, batched, never the score", () => {
+    const c = renderNudge("challenge_finished", SAMPLE.challenge_finished, [{ id: "a", name: "Ada" }, { id: "b", name: "Kemi" }, { id: "c", name: "Tunde" }]);
+    expect(c.title).toBe("Ada and 2 others played your challenge");
+    expect(c.body).not.toMatch(/\d/);
+    expect(c.deepLink).toBe(`contestly://challenge/${id}`);
   });
 
   it("the host's cancel never says refund, in the title or anywhere", () => {
