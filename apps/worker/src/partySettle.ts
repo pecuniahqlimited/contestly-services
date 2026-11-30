@@ -23,7 +23,7 @@ export const recordPlayJobId = (partyId: string) => `record-play-${partyId}`;
 export const recordProgressJobId = (partyId: string) => `record-progress-${partyId}`;
 
 /**
- * Settle a finished round: rake taken once, pot split via the ledger with idempotency keys,
+ * Settle a finished round: rake taken once (pooled, switched off) or the platform fee (a host's cash prize), pot split via the ledger with idempotency keys,
  * goods become one fulfilment record per winning place, party → finished with ranks. A replay moves no
  * money; it finds the party finished (or cancelled as unplaceable) and sends what the first run may not have
  * got to after its commit: the event, the chat line, record_play and record_progress. True only for the run that settled.
@@ -90,11 +90,13 @@ export async function settle(deps: SettleDeps, partyId: string): Promise<boolean
       const s = computeSettlement({ funding: p.funding, entryKobo: p.entryKobo, playerCount: players.length, hostPoolKobo: p.hostPoolKobo, split: p.split, ranked }, cfg);
       if (s.rakeKobo > 0) await ledger.post(tx, { userId: await ledger.treasuryUserId(tx), kind: "cash", amountKobo: s.rakeKobo, type: "party_rake", refType: "party", refId: p.id, idempotencyKey: `party_rake:${p.id}` });
       if (s.hostCutKobo > 0) await ledger.post(tx, { userId: publicHostId(p), kind: "cash", amountKobo: s.hostCutKobo, type: "party_host_cut", refType: "party", refId: p.id, idempotencyKey: `party_host_cut:${p.id}` });
+      // The platform fee the host paid on top of their cash prize, held with it at creation (ADR 0020 §6).
+      if (p.feeKobo > 0) await ledger.post(tx, { userId: await ledger.treasuryUserId(tx), kind: "cash", amountKobo: p.feeKobo, type: "party_fee", refType: "party", refId: p.id, idempotencyKey: `party_fee:${p.id}` });
       if (s.prizes.some((x) => !locked.has(x.userId))) throw new Error(`settle ${partyId}: a winner's row wasn't locked (seats changed); retrying`);
-      // Each prize is decided, then paid: to cash, or (host-written questions, ADR 0015) a flagged winner's into
-      // their prize hold for an admin, with a warning alert, in this transaction.
+      // Each prize is decided, then paid: to cash, or a winner linked to the host's (above the threshold) into their
+      // prize hold for an admin, with a warning alert, in this transaction (ADR 0020 §9).
       const held = await payCashPrizes(tx, p, s.prizes.map((x) => ({ userId: x.userId, place: x.rank, amountKobo: x.amountKobo })));
-      console.log(`[party] ${p.title} settled: pot ${s.potKobo}, rake ${s.rakeKobo}, host cut ${s.hostCutKobo}, ${s.prizes.length} prize(s)${held.length ? `, ${held.length} held for review` : ""}`);
+      console.log(`[party] ${p.title} settled: pot ${s.potKobo}, rake ${s.rakeKobo}, host cut ${s.hostCutKobo}, fee ${p.feeKobo}, ${s.prizes.length} prize(s)${held.length ? `, ${held.length} held for review` : ""}`);
     }
 
     const endedAt = new Date();

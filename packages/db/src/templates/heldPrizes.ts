@@ -1,24 +1,25 @@
 /**
- * Held prizes (ADR 0015): the settlement check for curate parties (host-written questions or not) and the admin's decision.
+ * Held prizes (ADR 0020 §9): the linked-winner hold at settlement and the admin's decision.
  *
- * At settlement every cash prize is decided before it's paid (payCashPrizes): a winner who is linked to the host (or
- * a newcomer) and did far better than the room, or anyone very far better, or a repeat winner, has the prize
- * credited into their prize_hold ledger account, not their cash, so it can't be withdrawn, spent or used to repay a
- * debt; a held_prizes row records it and a warning alert is raised.
+ * At settlement every cash prize is decided before it's paid (payCashPrizes): a winner linked to the host (the raw
+ * relationships, linksToHost) whose prize is above the party's linkedHoldThresholdKobo has it credited into their
+ * prize_hold ledger account, not their cash, so it can't be withdrawn, spent or used to repay a debt; a held_prizes
+ * row records it and a warning alert is raised.
  *
- * Every decision takes two admins, neither of them the host, the winner or anyone the decision pays. Clear: the hold moves into their cash through ledger.journal() (where what they owe is repaid first, as with any
- * credit). Reject (the rule in ADR 0015's implementation notes): the hold goes back into the party's pot, then to the
- * best-placed eligible player without a prize (decided the same way, so possibly held in turn); with nobody to pass
- * it to, a host's prize goes back to the host and a pooled one is refunded evenly to the other seats (with nobody
- * at all, it's forfeited to the treasury). Every movement is a journal keyed by the row (or by the party and the
- * recipient, like settlement's own prize keys), and the row is locked, so a replay moves nothing. Lock order
- * (ADR 0013): the people's users rows, then the party and the held row, then the ledger.
+ * One admin decides, with a reason, never the host, the winner or anyone the decision pays. Clear: the hold moves
+ * into their cash through ledger.journal() (where what they owe is repaid first, as with any credit). Reject: the
+ * hold goes back into the party's pot, then to the best-placed eligible player without a prize (decided the same
+ * way, so possibly held in turn); with nobody to pass it to, a host's prize goes back to the host and a pooled one
+ * is refunded evenly to the other seats (with nobody at all, it's forfeited to the treasury). Every movement is a
+ * journal keyed by the row (or by the party and the recipient, like settlement's own prize keys), and the row is
+ * locked, so a replay moves nothing. Lock order (ADR 0013): the people's users rows, then the party and the held
+ * row, then the ledger.
  */
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { evenShares, nextPlaced, reviewPrize, type GradedAnswer } from "@contestly/game";
-import { OWN_TRANSACTION, PRIZE_LINK_KINDS, type HeldPrizeDecision, type HeldPrizeEvidence, type HeldPrizeOutcome, type HostWrittenRules, type PrizeLinkKind } from "@contestly/shared";
+import { evenShares, holdsPrize, nextPlaced } from "@contestly/game";
+import { OWN_TRANSACTION, PRIZE_LINK_KINDS, hostWrittenRulesSchema, type HeldPrizeOutcome, type HostWrittenRules, type PrizeLinkKind } from "@contestly/shared";
 import { db, type Tx } from "../client.js";
-import { blocks, liftedBlocks, contactMatches, cornerNewPlayers, crewMembers, crews, partyInvites, heldPrizes, parties, partyAnswers, partyPlayers, partyQuestions, playedWith, userSignals, users, type HeldPrize, type Party } from "../schema.js";
+import { blocks, liftedBlocks, contactMatches, cornerNewPlayers, crewMembers, crews, partyInvites, heldPrizes, parties, partyPlayers, playedWith, userSignals, users, type HeldPrize, type Party } from "../schema.js";
 import { adminAlert } from "../alerts.js";
 import { recordAdminAction } from "../admin.js";
 import { moneyTransaction } from "../retry.js";
@@ -27,7 +28,7 @@ import { brandTeamBarredFrom } from "../brands/team.js";
 import { currentPartyTemplates, getSocialConfig } from "../config.js";
 import * as ledger from "../ledger.js";
 
-export const HELD_PRIZE_ALERT_KIND = "templates.prize_held";
+export const HELD_PRIZE_ALERT_KIND = "prizes.linked_winner_held";
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 const httpError = (statusCode: number, code: string, details?: Record<string, unknown>) => Object.assign(new Error(code), { statusCode, ...(details ? { details } : {}) });
@@ -79,76 +80,41 @@ async function linksToHost(tx: Tx, p: Party, userId: string, rules: HostWrittenR
   return PRIZE_LINK_KINDS.filter((k) => row[k]);
 }
 
-/** Every seated player's graded answers on the party's played questions, marked host-written or not. */
-async function gradedAnswers(tx: Tx, partyId: string): Promise<GradedAnswer[]> {
-  const rows = await tx.select({ userId: partyAnswers.userId, hostWritten: partyQuestions.hostWritten, correctnessPct: partyAnswers.correctness })
-    .from(partyAnswers).innerJoin(partyQuestions, eq(partyQuestions.id, partyAnswers.questionId))
-    .where(and(eq(partyAnswers.partyId, partyId), eq(partyQuestions.status, "played")));
-  return rows;
-}
-
-/**
- * How many of this host's other curate parties `userId` won (a prize, held or not, that wasn't rejected) in the
- * `windowDays` before this party.
- */
-async function priorWins(tx: Tx, p: Party, userId: string, windowDays: number): Promise<number> {
-  const since = new Date((p.liveAt ?? p.startsAt).getTime() - windowDays * DAY_MS);
-  const [row] = await tx.execute(sql`
-    select count(distinct pa.id)::int as n from ${parties} pa join ${partyPlayers} pp on pp.party_id = pa.id
-    where coalesce(pa.brand_id, pa.created_by_user_id) = ${publicHostId(p)} and pa.id <> ${p.id} and (pa.mode = 'curate' or pa.host_question_count > 0) and pa.status = 'finished'
-      and pa.ended_at >= ${since.toISOString()}::timestamptz and pp.user_id = ${userId} and coalesce(pp.prize_kobo, 0) > 0`) as unknown as { n: number }[];
-  return Number(row.n);
-}
-
-/**
- * Whether the winner is a newcomer to check as if linked (ADR 0015): an account younger than `newAccountDays` at the
- * party, or one that had finished fewer than `minFinishedParties` parties before it. A fresh account made for one
- * party has none of the ties linksToHost() looks for.
- */
-async function newcomer(tx: Tx, p: Party, userId: string, rules: HostWrittenRules): Promise<{ is: boolean; finishedParties: number }> {
-  const partyAt = p.liveAt ?? p.startsAt;
-  const newSince = new Date(partyAt.getTime() - rules.newAccountDays * DAY_MS);
-  const [row] = await tx.execute(sql`
-    select (select created_at >= ${newSince.toISOString()}::timestamptz from ${users} where id = ${userId}) as young,
-      (select count(*)::int from ${partyPlayers} pp join ${parties} pa on pa.id = pp.party_id
-        where pp.user_id = ${userId} and pa.id <> ${p.id} and pa.status = 'finished') as finished`) as unknown as { young: boolean; finished: number }[];
-  const finishedParties = Number(row.finished);
-  return { is: !!row.young || finishedParties < rules.minFinishedParties, finishedParties };
-}
-
 export interface CashPrize { userId: string; place: number; amountKobo: number }
 
 /**
- * Pay cash prizes, each decided first: for a curate party (with host-written questions or not), a flagged winner's prize goes into
- * their prize hold (with a held_prizes row and a warning alert that commit with it); everyone else's into cash, as
- * any party prize. Both are keyed party_prize:<party>:<user>, so a prize is paid once, one way. Goods aren't money
- * and never get here. The caller holds the winners' users rows (ADR 0013). Returns the rows it held.
+ * The party's own copy of the rules; one from before the linked-winner hold (or before copies were kept) takes the
+ * current config's (never code's).
+ */
+async function rulesOf(tx: Tx, p: Party): Promise<HostWrittenRules> {
+  const own = hostWrittenRulesSchema.safeParse(p.hostRules);
+  return own.success ? own.data : (await currentPartyTemplates(tx)).config.rules;
+}
+
+/**
+ * Pay cash prizes, each decided first: a winner linked to the host whose prize is above the threshold has it go into
+ * their prize hold (with a held_prizes row and a warning alert that commit with it); everyone else's into cash. Both
+ * are keyed party_prize:<party>:<user>, so a prize is paid once, one way. Goods aren't money and never get here. The
+ * caller holds the winners' users rows (ADR 0013). Returns the rows it held.
  */
 export async function payCashPrizes(tx: Tx, p: Party, prizes: CashPrize[]): Promise<HeldPrize[]> {
   const paid = prizes.filter((x) => x.amountKobo > 0);
-  // Every curate party (its host saw every answer) and any with host-written questions (always curate, but say so).
-  const checked = (p.mode === "curate" || p.hostQuestionCount > 0) && paid.length > 0;
-  // The party's own copy; one from before copies were kept takes the current config's (never code's).
-  const rules = p.hostRules ?? (await currentPartyTemplates(tx)).config.rules;
-  const answers = checked ? await gradedAnswers(tx, p.id) : [];
+  const rules = paid.length ? await rulesOf(tx, p) : null;
   const held: HeldPrize[] = [];
   for (const prize of paid) {
     const key = `party_prize:${p.id}:${prize.userId}`;
-    const review = checked ? reviewPrize({
-      winnerId: prize.userId, links: await linksToHost(tx, p, prize.userId, rules), answers, marginPct: rules.outlierMarginPct,
-      newcomer: await newcomer(tx, p, prize.userId, rules), unlinkedMarginPct: rules.unlinkedMarginPct,
-      repeat: { priorWins: await priorWins(tx, p, prize.userId, rules.repeatWindowDays), max: rules.repeatWinsMax },
-    }) : null;
-    if (review?.flagged) {
+    const links = await linksToHost(tx, p, prize.userId, rules!);
+    if (holdsPrize(links, prize.amountKobo, rules!.linkedHoldThresholdKobo)) {
       await ledger.journal(tx, { type: "party_prize", refType: "party", refId: p.id, idempotencyKey: key, legs: [{ account: ledger.prizeHoldAccount(prize.userId), amountKobo: prize.amountKobo }, { account: pot(p.id), amountKobo: -prize.amountKobo }] });
-      const [row] = await tx.insert(heldPrizes).values({ partyId: p.id, userId: prize.userId, hostUserId: p.createdByUserId, place: prize.place, amountKobo: prize.amountKobo, evidence: review.evidence })
+      const evidence = { links, thresholdKobo: rules!.linkedHoldThresholdKobo };
+      const [row] = await tx.insert(heldPrizes).values({ partyId: p.id, userId: prize.userId, hostUserId: p.createdByUserId, place: prize.place, amountKobo: prize.amountKobo, evidence })
         .onConflictDoNothing().returning();
       if (row) {
         held.push(row);
         await adminAlert({
-          kind: HELD_PRIZE_ALERT_KIND, severity: "warning", subject: heldSubject(review.evidence),
+          kind: HELD_PRIZE_ALERT_KIND, severity: "warning", subject: "A prize is held: the winner is linked to the host",
           dedupeKey: `prize_held:${row.id}`, refType: "party", refId: p.id,
-          details: { heldPrizeId: row.id, partyId: p.id, winnerId: prize.userId, hostId: p.createdByUserId, place: prize.place, amountKobo: prize.amountKobo, ...review.evidence },
+          details: { heldPrizeId: row.id, partyId: p.id, winnerId: prize.userId, hostId: p.createdByUserId, place: prize.place, amountKobo: prize.amountKobo, ...evidence },
         }, tx);
       }
     } else {
@@ -159,14 +125,6 @@ export async function payCashPrizes(tx: Tx, p: Party, prizes: CashPrize[]): Prom
   return held;
 }
 
-function heldSubject(e: HeldPrizeEvidence): string {
-  if (e.flaggedOn.includes("repeat")) return "A prize is held: the same winner keeps winning this host's parties";
-  if (e.links.length) return "A prize is held: a winner linked to the host beat the room";
-  if (e.newcomer) return "A prize is held: a new or barely-played account beat the room";
-  return "A prize is held: a winner far above the room";
-}
-
-/** Lock these people's users rows, in id order (the first step of ADR 0013's lock order). */
 /** What a person has in held prizes right now (0 when none). */
 export async function heldPrizeKobo(conn: Tx | typeof db, userId: string): Promise<number> {
   const [{ total }] = await conn.select({ total: sql<number>`coalesce(sum(${heldPrizes.amountKobo}), 0)` }).from(heldPrizes)
@@ -192,50 +150,23 @@ function refuseOwn(interestedIds: ReadonlySet<string>, adminUserId: string) {
   if (interestedIds.has(adminUserId)) throw httpError(403, OWN_TRANSACTION);
 }
 
-export interface DecisionOutcome { row: HeldPrize; replayed: boolean; awaitingSecondAdmin: boolean }
-type Step = { confirmed: false; outcome: DecisionOutcome } | { confirmed: true; requestedBy: string };
+export interface DecisionOutcome { row: HeldPrize; replayed: boolean }
 
-/**
- * Every decision on a held prize takes two admins (ADR 0015), whatever the amount: the first admin's clear or reject
- * is a request (the prize stays held), the same admin asking again is a replay, and a different admin asking the same
- * confirms it. Asking the other decision replaces the request, and so does any ask when the requester has since
- * become interested (a reject's plan now pays them). The caller has locked the row and refused the admin if
- * they're interested. Logged.
- */
-async function twoAdmins(tx: Tx, row: HeldPrize, adminUserId: string, decision: HeldPrizeDecision, reason: string, interestedIds: ReadonlySet<string>): Promise<Step> {
-  if (row.requestedDecision === decision && row.requestedByUserId && !interestedIds.has(row.requestedByUserId)) {
-    if (row.requestedByUserId === adminUserId) return { confirmed: false, outcome: { row, replayed: true, awaitingSecondAdmin: true } };
-    return { confirmed: true, requestedBy: row.requestedByUserId };
-  }
-  const [asked] = await tx.update(heldPrizes).set({ requestedDecision: decision, requestedByUserId: adminUserId, requestReason: reason, requestedAt: new Date() }).where(eq(heldPrizes.id, row.id)).returning();
-  await recordAdminAction(tx, {
-    adminUserId, action: `party_templates.held_prize_${decision}_requested`, targetType: "held_prize", targetId: row.id, reason,
-    before: { status: row.status, requestedDecision: row.requestedDecision, requestedBy: row.requestedByUserId }, after: { status: row.status, requestedDecision: decision, userId: row.userId, amountKobo: row.amountKobo },
-  });
-  return { confirmed: false, outcome: { row: asked, replayed: false, awaitingSecondAdmin: true } };
-}
-
-/**
- * An admin clears a held prize: once a second admin confirms (twoAdmins), it moves from their hold into their cash.
- * Neither admin may be the host or the winner (the one it pays).
- */
+/** An admin clears a held prize: it moves from their hold into their cash. Never the host or the winner (the one it pays). */
 export async function clearHeldPrize(adminUserId: string, id: string, reason: string): Promise<DecisionOutcome> {
   return moneyTransaction(async (tx) => {
     const [pre] = await tx.select({ userId: heldPrizes.userId }).from(heldPrizes).where(eq(heldPrizes.id, id));
     if (!pre) throw httpError(404, "not_found");
     await lockPeopleRows(tx, [pre.userId]);
     const row = await lockHeld(tx, id);
-    if (row.status === "cleared") return { row, replayed: true, awaitingSecondAdmin: false };
+    if (row.status === "cleared") return { row, replayed: true };
     if (row.status !== "held") throw httpError(409, "prize_already_decided", { status: row.status });
-    const who = interested(row);
-    refuseOwn(who, adminUserId);
-    const step = await twoAdmins(tx, row, adminUserId, "clear", reason, who);
-    if (!step.confirmed) return step.outcome;
+    refuseOwn(interested(row), adminUserId);
     // The prize becomes their cash: through journal(), so what they owe is repaid from it first, as from any credit.
     await ledger.journal(tx, { type: "held_prize_cleared", refType: "party", refId: row.partyId, idempotencyKey: `held_prize_clear:${row.id}`, legs: [{ account: ledger.prizeHoldAccount(row.userId), amountKobo: -row.amountKobo }, { account: cashOf(row.userId), amountKobo: row.amountKobo }] });
     const [done] = await tx.update(heldPrizes).set({ status: "cleared", decidedByUserId: adminUserId, reason, decidedAt: new Date() }).where(eq(heldPrizes.id, id)).returning();
-    await recordAdminAction(tx, { adminUserId, action: "party_templates.held_prize_clear", targetType: "held_prize", targetId: id, reason, before: { status: row.status, requestedBy: step.requestedBy }, after: { status: done.status, requestedBy: step.requestedBy, userId: row.userId, amountKobo: row.amountKobo } });
-    return { row: done, replayed: false, awaitingSecondAdmin: false };
+    await recordAdminAction(tx, { adminUserId, action: "prizes.held_clear", targetType: "held_prize", targetId: id, reason, before: { status: row.status }, after: { status: done.status, userId: row.userId, amountKobo: row.amountKobo } });
+    return { row: done, replayed: false };
   }, { label: "held prize clear" });
 }
 
@@ -267,29 +198,26 @@ const JOURNAL_TYPE: Record<Exclude<HeldPrizeOutcome["kind"], "passed_on">, strin
 };
 
 /**
- * An admin rejects a held prize, with a reason: once a second admin confirms (twoAdmins), taken back from the winner
- * and moved by the rule. Idempotent: a reject after the reject answers it (replayed). Refused once cleared. Logged.
+ * An admin rejects a held prize, with a reason: taken back from the winner and moved by the rule. Idempotent: a
+ * reject after the reject answers it (replayed). Refused once cleared. Logged.
  */
 export async function rejectHeldPrize(adminUserId: string, id: string, reason: string): Promise<DecisionOutcome> {
   return moneyTransaction(async (tx) => {
     const [pre] = await tx.select().from(heldPrizes).where(eq(heldPrizes.id, id));
     if (!pre) throw httpError(404, "not_found");
-    if (pre.status === "rejected") return { row: pre, replayed: true, awaitingSecondAdmin: false };
+    if (pre.status === "rejected") return { row: pre, replayed: true };
     const [party] = await tx.select().from(parties).where(eq(parties.id, pre.partyId));
     const planned = await planReject(tx, pre, party);
     // People first, then the party and the held row (ADR 0013's lock order), then re-plan under the locks.
     await lockPeopleRows(tx, [pre.userId, ...planned.outcome.to.map((t) => t.userId)]);
     const [p] = await tx.select().from(parties).where(eq(parties.id, pre.partyId)).for("update");
     const held = await lockHeld(tx, id);
-    if (held.status === "rejected") return { row: held, replayed: true, awaitingSecondAdmin: false };
+    if (held.status === "rejected") return { row: held, replayed: true };
     if (held.status !== "held") throw httpError(409, "prize_already_decided", { status: held.status });
     const plan = await planReject(tx, held, p);
     if (JSON.stringify(plan.outcome) !== JSON.stringify(planned.outcome)) throw httpError(409, "party_changed_try_again");
     // Nobody the reject would pay decides it (an admin who placed next, or is due a refund), nor the host or winner.
-    const who = interested(held, plan.outcome.to.map((t) => t.userId));
-    refuseOwn(who, adminUserId);
-    const step = await twoAdmins(tx, held, adminUserId, "reject", reason, who);
-    if (!step.confirmed) return step.outcome;
+    refuseOwn(interested(held, plan.outcome.to.map((t) => t.userId)), adminUserId);
 
     // Out of their hold, never their cash: it was never theirs to spend.
     await ledger.journal(tx, { type: "held_prize_rejected", refType: "party", refId: p.id, idempotencyKey: `held_prize_reject:${held.id}`, legs: [{ account: ledger.prizeHoldAccount(held.userId), amountKobo: -held.amountKobo }, { account: pot(p.id), amountKobo: held.amountKobo }] });
@@ -304,7 +232,7 @@ export async function rejectHeldPrize(adminUserId: string, id: string, reason: s
       }
     }
     const [done] = await tx.update(heldPrizes).set({ status: "rejected", decidedByUserId: adminUserId, reason, decidedAt: new Date(), outcome: plan.outcome }).where(eq(heldPrizes.id, id)).returning();
-    await recordAdminAction(tx, { adminUserId, action: "party_templates.held_prize_reject", targetType: "held_prize", targetId: id, reason, before: { status: held.status, userId: held.userId, amountKobo: held.amountKobo, requestedBy: step.requestedBy }, after: { status: done.status, outcome: plan.outcome, requestedBy: step.requestedBy } });
-    return { row: done, replayed: false, awaitingSecondAdmin: false };
+    await recordAdminAction(tx, { adminUserId, action: "prizes.held_reject", targetType: "held_prize", targetId: id, reason, before: { status: held.status, userId: held.userId, amountKobo: held.amountKobo }, after: { status: done.status, outcome: plan.outcome } });
+    return { row: done, replayed: false };
   }, { label: "held prize reject" });
 }

@@ -9,7 +9,7 @@ import { httpError } from "../httpError.js";
 import { heldPrizeView, listHeldPrizes } from "../heldPrizes.js";
 import { templatesVersionView } from "../partyTemplates.js";
 
-/** Party templates and the held-prize queue (ADR 0015). Every write is logged with a reason. */
+/** Party templates and the held-prize queue (ADR 0020). Every write is logged with a reason. */
 export async function adminPartyTemplatesRoutes(app: FastifyInstance) {
   /** The whole config, current version: templates in order (hidden ones too) and the host-written rules. */
   app.get("/admin/party-templates", async (req) => {
@@ -45,32 +45,25 @@ export async function adminPartyTemplatesRoutes(app: FastifyInstance) {
     });
   });
 
-  /** Held template prizes with their evidence; ?status=held for the queue. */
+  /** Held prizes (linked winners) with their evidence; ?status=held for the queue. */
   app.get("/admin/party-templates/held-prizes", async (req) => {
     requireAdmin(req);
     return adminHeldPrizesResponseSchema.parse({ prizes: await listHeldPrizes(adminHeldPrizesQuerySchema.parse(req.query)) });
   });
 
-  /**
-   * Clear: the prize moves from the winner's hold into their cash. Two admins, whatever the amount: the first one's
-   * clear asks (awaitingSecondAdmin) and a different admin's clear confirms. Never the host or the winner. With a
-   * reason, logged.
-   */
+  /** Clear: the prize moves from the winner's hold into their cash. One admin, never the host or the winner; with a reason, logged. */
   app.post("/admin/party-templates/held-prizes/:id/clear", async (req) => {
     const admin = requireAdmin(req);
     const { reason } = heldPrizeDecisionSchema.parse(req.body);
-    const { row, replayed, awaitingSecondAdmin } = await clearHeldPrize(admin.id, uuidParam(req), reason);
-    return heldPrizeDecisionResponseSchema.parse({ prize: await heldPrizeView(row), replayed, awaitingSecondAdmin });
+    const { row, replayed } = await clearHeldPrize(admin.id, uuidParam(req), reason);
+    return heldPrizeDecisionResponseSchema.parse({ prize: await heldPrizeView(row), replayed });
   });
 
-  /**
-   * Reject: the prize is taken back and passed on by the rule (ADR 0015's implementation notes). Two admins, as for
-   * a clear. Never the host or the winner. With a reason, logged.
-   */
+  /** Reject: the prize is taken back and passed on by the rule (heldPrizes.ts). One admin, never anyone it pays; with a reason, logged. */
   app.post("/admin/party-templates/held-prizes/:id/reject", async (req) => {
     const admin = requireAdmin(req);
     const { reason } = heldPrizeDecisionSchema.parse(req.body);
-    const { row, replayed, awaitingSecondAdmin } = await rejectHeldPrize(admin.id, uuidParam(req), reason);
-    return heldPrizeDecisionResponseSchema.parse({ prize: await heldPrizeView(row), replayed, awaitingSecondAdmin });
+    const { row, replayed } = await rejectHeldPrize(admin.id, uuidParam(req), reason);
+    return heldPrizeDecisionResponseSchema.parse({ prize: await heldPrizeView(row), replayed });
   });
 }

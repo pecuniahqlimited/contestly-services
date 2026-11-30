@@ -810,7 +810,10 @@ export const createPartyResponseSchema = partyRowSchema.extend({
 
 /** GET /parties/limits: what the signed-in host may choose now, the rake the pot preview takes, and whether they may offer goods. */
 export const partyLimitsResponseSchema = z.object({
+  /** With the platform fee (feeBps, feeMinKobo, feeMaxKobo): the Stakes scene shows it with platformFeeKobo() before publishing. */
   limits: partyLimitsSchema,
+  /** The most this host may put up as a cash prize: the limits' highest, or their host type's cap if lower (checkPrizeCaps). */
+  hostPrizeCapKobo: z.number().int(),
   rakeBps: z.number().int(),
   hostCutBps: z.number().int(),
   canOfferGoods: z.boolean(),

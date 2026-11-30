@@ -10,7 +10,7 @@ import { cleanName,
   partyPrizes, prospectiveHost, systemLine, crewThreadId, type Acting, type Party, type Tx, type User,
 } from "@contestly/db";
 import { notifyQueue, partyQueue } from "@contestly/queue";
-import { BRAND_NOT_VERIFIED, BRAND_ROLE_FORBIDDEN, SPLITS, checkPrizeCaps, checkStakes, isFreeParty, isGoods, postsToCorner, startsAtFor, type ChatMessage, type CreatePartyInput, type PartyTemplateCopy } from "@contestly/shared";
+import { BRAND_NOT_VERIFIED, BRAND_ROLE_FORBIDDEN, SPLITS, checkPrizeCaps, checkStakes, isFreeParty, isGoods, platformFeeKobo, postsToCorner, startsAtFor, type ChatMessage, type CreatePartyInput, type PartyTemplateCopy } from "@contestly/shared";
 import { httpError } from "./httpError.js";
 import { inviteToParty } from "./invites.js";
 import { assertQuestionsClean, writePartyQuestions } from "./partyQuestions.js";
@@ -69,13 +69,15 @@ export async function createParty(me: User, input: CreatePartyInput, opts: Creat
   const [overCap] = checkPrizeCaps(body, hostRules.capsByHost[curateHostType(host)]);
   if (overCap) throw httpError(422, overCap);
   const template = opts.template ?? null;
+  // The platform fee on a host's cash prize, charged to the host on top of it and held with it (ADR 0020 §6).
+  const feeKobo = platformFeeKobo(body, cfg.limits);
   const lines: ChatMessage[] = [];
   const { party, invited } = await db.transaction(async (tx) => {
     const crew = body.crewId ? await crewForParty(tx, body.crewId, me.id) : null;
-    const [p] = await tx.insert(parties).values({ createdByUserId: me.id, brandId, title: body.title, category: body.category, mode: "curate", questionsStatus: "ready", entryKobo: body.entryKobo, maxPlayers: body.maxPlayers, questionCount: body.questions.length, questionSeconds: body.secondsPerQuestion, funding: body.funding, hostPoolKobo: body.hostPoolKobo, prizeKind: body.prizeKind, split: [...SPLITS[body.split].shares], limits: cfg.limits, visibility: body.visibility, coverColor: body.coverColor, coverEmoji: body.coverEmoji, startsAt, crewId: crew?.id, rematchOf: opts.rematchOf, isSim: me.isSim, template, hostRules }).returning();
-    // The host's cash prize is held now, so it can't be spent elsewhere: paid out by place at settlement, released if cancelled.
-    // Goods move no money: one fulfilment record per winning place at settlement.
-    if (body.funding === "host" && body.prizeKind === "cash") await ledger.hold(tx, { userId: funder, amountKobo: body.hostPoolKobo, type: "party_fund", refType: "party", refId: p.id, idempotencyKey: `party_fund:${p.id}` });
+    const [p] = await tx.insert(parties).values({ createdByUserId: me.id, brandId, title: body.title, category: body.category, mode: "curate", questionsStatus: "ready", entryKobo: body.entryKobo, maxPlayers: body.maxPlayers, questionCount: body.questions.length, questionSeconds: body.secondsPerQuestion, funding: body.funding, hostPoolKobo: body.hostPoolKobo, feeKobo, prizeKind: body.prizeKind, split: [...SPLITS[body.split].shares], limits: cfg.limits, visibility: body.visibility, coverColor: body.coverColor, coverEmoji: body.coverEmoji, startsAt, crewId: crew?.id, rematchOf: opts.rematchOf, isSim: me.isSim, template, hostRules }).returning();
+    // The host's cash prize and its fee are held now, so they can't be spent elsewhere: the prize paid out by place and
+    // the fee taken at settlement, both released if cancelled. Goods move no money: one fulfilment record per winning place.
+    if (body.funding === "host" && body.prizeKind === "cash") await ledger.hold(tx, { userId: funder, amountKobo: body.hostPoolKobo + feeKobo, type: "party_fund", refType: "party", refId: p.id, idempotencyKey: `party_fund:${p.id}` });
     if (isGoods(body.prizeKind)) await tx.insert(partyPrizes).values(body.places.map((g, i) => ({ partyId: p.id, place: i + 1, text: g.text, valueKobo: g.valueKobo ?? null })));
     // The host wrote the set, so they host and never play (ADR 0020 §4): nobody is seated for hosting it.
     await writePartyQuestions(tx, p, body.questions, me.id);

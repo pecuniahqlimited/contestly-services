@@ -30,7 +30,7 @@ type Kind = (typeof USER_ACCOUNT_KINDS)[number];
 /**
  * The platform's side of every movement (ADR 0013), owned by the treasury account. A scope splits one
  * kind where it needs splitting: a party's pot by party id, the payment accounts by provider.
- * - party_pot: entries in, prizes, rake, host cut and refunds out (scope: party id)
+ * - party_pot: entries and a host's prize and fee in; prizes, rake, host cut, the platform fee and refunds out (scope: party id)
  * - bonus_issued: welcome coins out, forfeited coins back
  * - prize_funding: Climb weekly prizes paid by the platform
  * - dev_mint: dev and test top-ups only (never in production)
@@ -269,7 +269,9 @@ async function repayOwed(tx: Tx, userId: string, creditKobo: number, sourceKey: 
  */
 const CONTRA: Record<string, (p: { refType?: string; refId?: string }) => AccountRef> = {
   party_entry: partyPot, party_leave_refund: partyPot, party_refund: partyPot, party_fund: partyPot,
-  party_prize: partyPot, party_rake: partyPot, party_host_cut: partyPot,
+  party_prize: partyPot, party_rake: partyPot, party_host_cut: partyPot, party_fee: partyPot,
+  /** Coins for hosting a party that counts (ADR 0020 §7): bonus, never withdrawable. */
+  hosting_coins: () => ({ system: "bonus_issued" }),
   welcome_bonus: () => ({ system: "bonus_issued" }), account_deleted_forfeit: () => ({ system: "bonus_issued" }),
   climb_prize: () => ({ system: "prize_funding" }),
   /** Dev and test top-ups (/wallet/dev-topup, the seed, tests). Real top-ups are payments journals from topup_in. */

@@ -14,8 +14,6 @@ import { MAX_OPTION_CHARS, MAX_PARTY_QUESTIONS, MAX_QUESTION_CHARS, OPTION_COUNT
 
 const KOBO_PER_NAIRA = 100;
 const toKobo = (naira: number) => naira * KOBO_PER_NAIRA;
-const BPS = 10_000;
-const PERCENT = 100;
 
 export {
   OPTION_COUNT, MAX_QUESTION_CHARS, MAX_OPTION_CHARS, MAX_EXPLANATION_CHARS, MIN_PARTY_QUESTIONS, MAX_PARTY_QUESTIONS, partyQuestionSchema, templateRefSchema,
@@ -75,62 +73,36 @@ export const curateCapsSchema = z.object({
 export type CurateCaps = z.infer<typeof curateCapsSchema>;
 
 /**
- * The rules for any curate party with money at stake (its host has seen every answer; one with host-written
- * questions is always curate): caps on the entry, the host's cash prize and the pot per host type, the most of
- * the set the host may write, and the settlement check's thresholds. Every one is admin config (party template
- * configs, versioned, logged): no defaults here, so a stored set always states every number, and nothing at runtime
- * reads one from code. DEFAULT_HOST_WRITTEN_RULES is only the first version (migration 0050, restated by 0056;
- * db:seed).
+ * The rules for every party with money (ADR 0020: every host has seen every answer): caps on the entry, the host's
+ * cash prize and the pot per host type, and the linked-winner hold (§9): a winner linked to the host whose cash
+ * prize is above `linkedHoldThresholdKobo` has it held for an admin. Every one is admin config (party template
+ * configs, versioned, logged; a party keeps a copy): no defaults here, so a stored set always states every number.
+ * DEFAULT_HOST_WRITTEN_RULES is only the first version (db:seed; migration 0071 moves the stored rules to this shape).
  */
 export const hostWrittenRulesSchema = z.object({
   capsByHost: z.object({ person: curateCapsSchema, brand: curateCapsSchema }),
-  /** Host-written questions as a share of the play order, in basis points (5000 = half). */
-  maxHostShareBps: z.number().int().min(0).max(BPS),
-  /**
-   * A linked winner whose accuracy is at least this many points above the room's, on the host-written questions or
-   * on the whole set (a curate host sees every answer), is held.
-   */
-  outlierMarginPct: z.number().int().min(1).max(PERCENT),
+  /** A linked winner's cash prize above this is held (0: every linked cash prize waits for an admin). */
+  linkedHoldThresholdKobo: z.number().int().min(0),
   /** A block between host and winner made this many days or fewer before the party counts as a link (a block is no alibi). */
   recentBlockDays: z.number().int().min(0).max(90),
-  /**
-   * Repeats: a winner who has already won this many of the same host's curate parties within
-   * `repeatWindowDays` has the next prize held whatever they scored, linked or not.
-   */
-  repeatWinsMax: z.number().int().min(1).max(50),
-  /**
-   * A new account: younger than this. invited_new: one that came in through the host's invite or referral counts as
-   * linked. And any new account is a newcomer (below), invited or not.
-   */
+  /** invited_new: an account younger than this that came in through the host's invite counts as linked. */
   newAccountDays: z.number().int().min(0).max(365),
-  /**
-   * Newcomers: a winner whose account is new (`newAccountDays`) or who had finished fewer than this many parties
-   * before this one gets the score checks as if linked (a fresh account made for one party has no ties to find).
-   */
-  minFinishedParties: z.number().int().min(0).max(100),
-  /** Any winner, linked or not, at least this many points above the room on either comparison is held. At least outlierMarginPct. */
-  unlinkedMarginPct: z.number().int().min(1).max(PERCENT),
   /**
    * The IP link: both accounts used the IP between this many hours before the party and its end, and no more than
    * `maxAccountsPerIp` accounts did in that window (more is a carrier's shared address, not a household).
    */
   ipWindowHoursBefore: z.number().int().min(0).max(24 * 30),
   maxAccountsPerIp: z.number().int().min(2).max(1000),
-  repeatWindowDays: z.number().int().min(1).max(365),
 });
 export type HostWrittenRules = z.infer<typeof hostWrittenRulesSchema>;
 const PERSON_CAPS: CurateCaps = { maxEntryKobo: toKobo(1_000), maxHostPrizeKobo: toKobo(50_000), maxPotKobo: toKobo(50_000) };
 export const DEFAULT_HOST_WRITTEN_RULES: HostWrittenRules = {
-  // Brands start at a person's caps; row 8 raises them in config once brands are verified.
+  // Brands start at a person's caps; the stored config raises them (row 8, migration 0058).
   capsByHost: { person: PERSON_CAPS, brand: PERSON_CAPS },
-  maxHostShareBps: 5_000,
-  outlierMarginPct: 30,
+  // The starting threshold is ₦0 (row 2b): every linked cash prize waits for an admin.
+  linkedHoldThresholdKobo: 0,
   recentBlockDays: 7,
-  repeatWinsMax: 2,
-  repeatWindowDays: 30,
   newAccountDays: 14,
-  minFinishedParties: 5,
-  unlinkedMarginPct: 50,
   ipWindowHoursBefore: 24,
   maxAccountsPerIp: 5,
 };
@@ -218,51 +190,25 @@ export function templateProblems(t: PartyTemplate, unsafe: (text: string) => boo
   return out;
 }
 
-// ---- held prizes (anti-collusion) --------------------------------------------------------------
+// ---- held prizes (linked winners, ADR 0020 §9) -----------------------------------------------------
 
 /**
  * How a winner is linked to the host, from the raw relationships (never yourPeople(), which drops blocked pairs):
  * crew mates, contacts either way, played together within yourPeopleDays, a block between them made shortly
- * before the party, a new account that came in through the host's invite or referral, or the same install id or IP.
+ * before the party, a new account that came in through the host's invite, or the same install id or IP.
  */
 export const PRIZE_LINK_KINDS = ["crew", "contact", "played_with", "recent_block", "invited_new", "install", "ip"] as const;
 export type PrizeLinkKind = (typeof PRIZE_LINK_KINDS)[number];
 export const HELD_PRIZE_STATUSES = ["held", "cleared", "rejected"] as const;
 export type HeldPrizeStatus = (typeof HELD_PRIZE_STATUSES)[number];
-/** What an admin asks for on a held prize; either takes a second admin to confirm. */
 export const HELD_PRIZE_DECISIONS = ["clear", "reject"] as const;
 export type HeldPrizeDecision = (typeof HELD_PRIZE_DECISIONS)[number];
 
-/**
- * Why a prize is held: the winner beat the room on the host-written questions, or on the whole set (by
- * `outlierMarginPct` when linked or a newcomer, by `unlinkedMarginPct` otherwise), or has won the same host's
- * parties too often lately (repeat; no link needed).
- */
-export const HOLD_REASONS = ["host_written", "all", "repeat"] as const;
-
-/** The evidence an admin reviews: how they're linked, and their accuracy against the room's, on the host's questions and on the whole set. */
+/** The evidence an admin reviews: how the winner is linked to the host, and the threshold the prize was over. Older rows carried more. */
 export const heldPrizeEvidenceSchema = z.object({
   links: z.array(z.enum(PRIZE_LINK_KINDS)),
-  hostQuestionsPlayed: z.number().int(),
-  winnerAccuracyPct: z.number(),
-  roomAccuracyPct: z.number(),
-  marginPct: z.number(),
-  questionsPlayed: z.number().int(),
-  winnerAllAccuracyPct: z.number(),
-  roomAllAccuracyPct: z.number(),
-  allMarginPct: z.number(),
-  thresholdPct: z.number().int(),
-  /** A new account or one with few finished parties: checked at thresholdPct though unlinked. Older rows: false. */
-  newcomer: z.boolean().default(false),
-  /** Finished parties before this one (null on older rows). */
-  finishedParties: z.number().int().nullable().default(null),
-  /** The margin that holds anyone, linked or not (null on older rows). */
-  unlinkedThresholdPct: z.number().int().nullable().default(null),
-  /** The same host's curate parties they'd already won in the repeat window, and the most allowed. */
-  priorWins: z.number().int(),
-  repeatWinsMax: z.number().int(),
-  flaggedOn: z.array(z.enum(HOLD_REASONS)),
-});
+  thresholdKobo: z.number().int().nullable().default(null),
+}).passthrough();
 export type HeldPrizeEvidence = z.infer<typeof heldPrizeEvidenceSchema>;
 
 /** What a reject did with the money: passed to the next placed player, back to the host, or refunded to the other seats. */
@@ -281,8 +227,6 @@ export const adminHeldPrizeSchema = z.object({
   amountKobo: z.number().int(),
   status: z.enum(HELD_PRIZE_STATUSES),
   evidence: heldPrizeEvidenceSchema,
-  /** The first admin's request to clear or reject, waiting for a different admin to confirm the same decision. */
-  request: z.object({ decision: z.enum(HELD_PRIZE_DECISIONS), by: personSchema, reason: z.string(), at: z.string() }).nullable(),
   decidedBy: personSchema.nullable(),
   reason: z.string().nullable(),
   decidedAt: z.string().nullable(),
@@ -294,11 +238,10 @@ export const adminHeldPrizesQuerySchema = z.object({ status: z.enum(HELD_PRIZE_S
 export const adminHeldPrizesResponseSchema = z.object({ prizes: z.array(adminHeldPrizeSchema) });
 export const heldPrizeDecisionSchema = z.object({ reason: z.string().trim().min(3).max(500) });
 /**
- * POST …/clear or …/reject → the prize as it now stands; `replayed` when it had already been decided that way (or
- * the same admin asked the same again). `awaitingSecondAdmin`: every decision takes two admins, so the first one's
- * POST is a request that a different admin confirms with the same POST; a POST of the other decision replaces it.
+ * POST …/clear or …/reject → the prize as it now stands; `replayed` when it had already been decided that way. One
+ * admin decides (ADR 0020 §9), never the host, the winner or anyone the decision pays; with a reason, logged.
  */
-export const heldPrizeDecisionResponseSchema = z.object({ prize: adminHeldPrizeSchema, replayed: z.boolean(), awaitingSecondAdmin: z.boolean() });
+export const heldPrizeDecisionResponseSchema = z.object({ prize: adminHeldPrizeSchema, replayed: z.boolean() });
 
 // ---- the starting set ------------------------------------------------------------------------------
 // Production starts with no templates (ADR 0020, row 2b): the team writes them in the console. The dev seed adds
