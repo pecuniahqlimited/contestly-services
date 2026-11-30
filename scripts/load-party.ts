@@ -6,13 +6,13 @@
  *   npm run load:party -- --parties 10 --players 100              1,000 players from this machine
  *   npm run load:party -- --parties 100 --players 100 --shards 5 --shard 0 --starts-at <iso> --run ab12
  *
- * Each party is free (entry 0, no prize), sealed, pick-one only, hosted by one of its players. Every player joins
+ * Each party is free (entry 0, no prize) with host-written pick-one questions, hosted by an account of its own (a host
+ * never plays, ADR 0020) who isn't one of the players. Every player joins
  * through POST /parties/:id/join, connects to the party room, answers each question at a random moment (some
  * change their mind once), and sometimes chats on the standings screen. Writes a JSON report (raw samples, so
  * shards merge exactly: scripts/load-report.mjs) and prints the shard's summary.
  *
- * Needs AUTH_MODE=dev on the stack (players are x-dev-user accounts, marked as sim data). Use AI_PROFILE=mock
- * there too: a real provider can't make a hundred sets at once.
+ * Needs AUTH_MODE=dev on the stack (players are x-dev-user accounts, marked as sim data).
  */
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -62,11 +62,19 @@ if (SHARD >= SHARDS) throw new Error("--shard must be below --shards");
 /** Party i belongs to shard i % SHARDS; handles are global, so shards never collide. Max 20 chars: lt<run>.<p>.<n>. */
 const myParties = Array.from({ length: PARTIES }, (_, i) => i).filter((i) => i % SHARDS === SHARD);
 const handleOf = (party: number, player: number) => `lt${RUN}.${party}.${player}`;
+/** The party's host: watches, never plays. */
+const hostOf = (party: number) => `lt${RUN}.${party}.h`;
+
+/** The party's questions, written by its host: pick one, the right option moving about. */
+const questions = (n: number) => Array.from({ length: n }, (_, i) => ({
+  question: `Load test question ${i + 1}: which option is marked right?`,
+  options: ["Option A", "Option B", "Option C", "Option D"],
+  correctIndex: i % 4,
+}));
 
 // ---- measurements ---------------------------------------------------------------------------------------------
 const samples = {
   createMs: [] as number[],
-  generateMs: [] as number[],
   joinMs: [] as number[],
   connectMs: [] as number[],
   /** Arrival minus the server's openedAt: network plus how long the room took to send it to everyone. */
@@ -78,7 +86,7 @@ const samples = {
   chatAckMs: [] as number[],
 };
 const counts: Record<string, number> = {
-  players: 0, partiesCreated: 0, partiesReady: 0, joined: 0, connected: 0, answersSent: 0,
+  players: 0, partiesCreated: 0, joined: 0, connected: 0, answersSent: 0,
   partiesSplit: 0, questionsReceived: 0, revealsReceived: 0, standingsReceived: 0, finalsReceived: 0, chatsSent: 0, chatsAcked: 0, unexpectedDisconnects: 0,
 };
 const errors: Record<string, number> = {};
@@ -137,17 +145,15 @@ async function preflight() {
 async function createParties(): Promise<Party[]> {
   const made: Party[] = [];
   await eachLimit(myParties, 10, async (index) => {
-    const host = handleOf(index, 0);
+    const host = hostOf(index);
     const res = await timed(samples.createMs, () => call(host, "POST", "/parties", {
       title: `Load test ${RUN} #${index}`,
-      brief: "Nigerian general knowledge: cities, food, music and football",
-      difficulty: "mixed",
-      formats: ["pick_one"],
+      category: "General knowledge",
+      questions: questions(QUESTIONS),
       entryKobo: 0,
       funding: "pooled",
       maxPlayers: PLAYERS,
       split: "winner",
-      questionCount: QUESTIONS,
       secondsPerQuestion: SECONDS,
       visibility: "private",
       startsAt: STARTS_AT.toISOString(),
@@ -159,31 +165,8 @@ async function createParties(): Promise<Party[]> {
   return made.sort((a, b) => a.index - b.index);
 }
 
-/** Polls each party until its sealed set is ready (or failed), to time generation; gives up 30 s before the start. */
-async function waitForQuestions(list: Party[]) {
-  const created = Date.now();
-  const pending = new Set(list.map((p) => p.id));
-  while (pending.size && Date.now() < STARTS_AT.getTime() - 30_000) {
-    await eachLimit([...pending], 10, async (id) => {
-      const p = list.find((x) => x.id === id)!;
-      const res = await call(p.host, "GET", `/parties/${id}`).catch(() => null);
-      const status = res?.body?.questions?.status;
-      if (status === "ready") {
-        samples.generateMs.push(Date.now() - created);
-        bump("partiesReady");
-        pending.delete(id);
-      } else if (status === "failed") {
-        fail("questions", res?.body?.questions?.error ?? "failed");
-        pending.delete(id);
-      }
-    });
-    if (pending.size) await sleep(POLL_MS);
-  }
-  if (pending.size) fail("questions", `not ready 30 s before the start (${pending.size} parties)`);
-}
-
 async function seatPlayers(players: Player[]) {
-  await eachLimit(players.filter((p) => p.handle !== p.party.host), JOIN_CONCURRENCY, async (pl) => {
+  await eachLimit(players, JOIN_CONCURRENCY, async (pl) => {
     const res = await timed(samples.joinMs, () => call(pl.handle, "POST", `/parties/${pl.party.id}/join`))
       .catch((e) => ({ status: 0, body: { error: (e as Error).message } }));
     if (res.status === 201 || res.status === 200) bump("joined");
@@ -280,12 +263,11 @@ async function main() {
 
   mark("creating parties");
   const list = await createParties();
-  mark(`${list.length} parties created; waiting for their questions`);
-  await waitForQuestions(list);
+  mark(`${list.length} parties created, their questions with them`);
 
   const players: Player[] = list.flatMap((party) => Array.from({ length: PLAYERS }, (_, n) => ({ handle: handleOf(party.index, n), party })));
   counts.players = players.length;
-  mark(`seating ${players.length - list.length} players (${JOIN_CONCURRENCY} at a time)`);
+  mark(`seating ${players.length} players (${JOIN_CONCURRENCY} at a time)`);
   await seatPlayers(players);
   mark(`connecting ${players.length} players to their rooms (${CONNECT_CONCURRENCY} at a time)`);
   await connectPlayers(players);

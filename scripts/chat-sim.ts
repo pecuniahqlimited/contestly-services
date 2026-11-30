@@ -4,7 +4,7 @@
  * 1. Messages: a stranger's DM is a request (a few text lines, then it waits; no voice), the recipient sees it
  *    in Requests and live in their inbox, accepts, and it opens. A repeated client message id posts once.
  * 2. Voice: an upload URL, the bytes straight to object storage, the line with its duration, playback by the
- *    other side, and the transcript in the moderation queue (worker, mock transcriber).
+ *    other side. Nothing transcribes it (ADR 0020): it reaches the moderation queue only when someone reports it.
  * 3. Unread and read, history pages, @mentions resolved and profanity masked.
  * 4. Party chat: open in the lobby, refused during a question, open on standings; from Chats › Parties it's
  *    refused while live and open after; Chats › Parties shows the thread with unread lines.
@@ -18,7 +18,7 @@ import { eq } from "drizzle-orm";
 import { db, moderationItems } from "@contestly/db";
 import { partyQueue } from "@contestly/queue";
 import { DEFAULT_CHAT_CONFIG, INBOX_ROOM, MSG, PARTY_ROOM } from "@contestly/shared";
-import { putBack, RT, api, call, failureCount, inMinutes, makeContacts, ok, sleep, waitFor, waitForProgress } from "./sim-lib.js";
+import { putBack, RT, api, call, failureCount, makeContacts, ok, partyBody, sleep, waitFor, waitForProgress } from "./sim-lib.js";
 
 const tag = randomBytes(2).toString("hex");
 const [A, B, C] = ["ada", "bayo", "chi"].map((n) => `cs${tag}_${n}`);
@@ -36,7 +36,7 @@ function composer(room: Room) {
   const waiting = new Map<string, (r: Ack | Refused) => void>();
   room.onMessage(MSG.chatAck, (a: Ack) => waiting.get(a.clientMsgId)?.(a));
   room.onMessage(MSG.error, (e: Refused) => e.clientMsgId && waiting.get(e.clientMsgId)?.(e));
-  return (body: Record<string, unknown>, clientMsgId = randomUUID()) =>
+  return (body: Record<string, unknown>, clientMsgId: string = randomUUID()) =>
     new Promise<Ack | Refused>((resolve) => {
       waiting.set(clientMsgId, resolve);
       room.send(MSG.chat, { clientMsgId, ...body });
@@ -110,8 +110,12 @@ ok(heard.length === audio.length && heard.every((b, i) => b === audio[i]), "the 
 ok((await call(B, "GET", `/voice-notes/${up.voiceNoteId}`)).status === 404, "and nobody outside the thread can");
 const reused = await sendAC({ voiceNoteId: up.voiceNoteId });
 ok(!acked(reused) && reused.error === "voice_note_invalid", "a voice note is sent once");
-const transcript = await waitFor(async () => (await db.select().from(moderationItems).where(eq(moderationItems.refId, up.voiceNoteId)))[0], { tries: 40, everyMs: 250 });
-ok(!!transcript?.transcript && transcript.status === "open", "the worker transcribes it into the moderation queue (open, ADR 0014)");
+await sleep(1000);
+ok((await db.select().from(moderationItems).where(eq(moderationItems.refId, up.voiceNoteId))).length === 0, "nothing transcribes it or queues it on its own (ADR 0020)");
+const reported = await call(C, "POST", "/reports", { target: { type: "voice_note", id: up.voiceNoteId }, reason: "harassment" });
+ok(reported.status === 201, `the listener reports it (${reported.status} ${JSON.stringify(reported.body.error ?? "")})`);
+const [item] = await db.select().from(moderationItems).where(eq(moderationItems.refId, up.voiceNoteId));
+ok(item?.kind === "voice_note" && item.status === "open" && item.reportCount === 1 && item.userId === ids.get(A), "the report puts the voice note in the moderation queue, with its sender");
 
 // ---- 3. unread, history, mentions -----------------------------------------------------------
 
@@ -132,12 +136,9 @@ ok(page1.messages.length === 2 && page2.messages.length === 2 && page2.messages[
 // ---- 4. party chat ---------------------------------------------------------------------------
 
 console.log("\n4. Party chat");
-const party = await api(A, "POST", "/parties", {
-  title: `Chat sim ${tag}`, brief: "Nigerian general knowledge — cities, food, music", entryKobo: 0, maxPlayers: 3, funding: "pooled", split: "winner",
-  startsAt: inMinutes(30), questionCount: 3, secondsPerQuestion: 5, visibility: "private",
-});
+// A hosts (watching from the room, never playing); B and C play.
+const party = await api(A, "POST", "/parties", partyBody(`Chat sim ${tag}`, { maxPlayers: 3 }));
 for (const h of [B, C]) await api(h, "POST", `/parties/${party.id}/join`);
-await waitFor(async () => (await api(A, "GET", `/parties/${party.id}`)).questions.status === "ready" || null, { tries: 120, everyMs: 500 });
 const detail = await api(B, "GET", `/parties/${party.id}`);
 ok(!!detail.threadId && detail.chat.some((m: any) => m.kind === "system" && m.text.endsWith("joined")), "party detail carries its thread and the system lines");
 
@@ -153,7 +154,7 @@ for (const h of [A, B, C]) {
   rooms[h] = room;
   const send = (sends[h] = composer(room));
   room.onMessage(MSG.chatMessage, (m) => seen[h].push(m));
-  for (const t of [MSG.phase, MSG.reveal, MSG.presence, MSG.questionsStatus, MSG.questionVoided]) room.onMessage(t, () => {});
+  for (const t of [MSG.phase, MSG.reveal, MSG.presence, MSG.questionVoided]) room.onMessage(t, () => {});
   room.onMessage(MSG.question, async (q: any) => {
     if (h === B && q.idx === 0) results.duringQuestion = await send({ text: "is it Lagos?" });
     if (h === B && q.idx === 0) results.inboxWhileLive = await inboxes[B].send({ threadId: detail.threadId, text: "sneaking in from Chats" });
@@ -191,6 +192,5 @@ ok(limited.length > 0 && limited.every((r) => (r.retryAfter ?? 0) > 0), `a burst
 
 for (const i of Object.values(inboxes)) await i.room.leave().catch(() => {});
 console.log(failureCount() ? `\n${failureCount()} check(s) failed` : "\nall chat checks passed");
-// Admin config this sim changed (the AI routing, if it wasn't on the sims' profile) goes back as it was.
 await putBack();
 process.exit(failureCount() ? 1 : 0);

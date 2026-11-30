@@ -3,8 +3,8 @@
  *
  * 1. Ada plays a Climb run (stage 1 cleared) and dares Kemi and Tolu to beat it, with a message: the card in each
  *    DM, pending, Ada's score hidden from them. Kemi plays the same run (the same first round), misses stage 1, and
- *    the card shows both scores; Ada's card shows Kemi finished; the head-to-head counts it. Kemi's Climb day, best
- *    and streak don't move. Tolu declines: "Not this time", and Ada's challenge is finished.
+ *    the card shows both scores; Ada's card shows Kemi finished, and Ada hears Kemi played it (challenge_finished,
+ *    batched per challenge, never the score); the head-to-head counts it. Kemi's Climb day, best and streak don't move. Tolu declines: "Not this time", and Ada's challenge is finished.
  * 2. An invite left past its expiry can't be played, reads expired, and the worker's job records it.
  * 3. An expiry outside the admin's range is refused; the range is readable for the app's picker.
  *
@@ -57,6 +57,10 @@ const kemiAfter = await card(KEMI, challengeId);
 ok(kemiAfter.state === "finished" && kemiAfter.challengerResult?.stagesCleared === 1 && kemiAfter.invitees.find((i: any) => i.person.id === id(KEMI))?.result?.points === kemiRun.points,
   "once played, Kemi sees both scores");
 ok((await card(ADA, challengeId)).invitees.find((i: any) => i.person.id === id(KEMI))?.answer === "finished", "Ada's card shows Kemi finished, with the score");
+const heard = await waitFor(async () => (await nudged(ADA, "challenge_finished", challengeId))[0], { tries: 20 });
+ok(!!heard && heard.title.endsWith("played your challenge") && (heard.data as any)?.challengeId === challengeId && !/\d/.test(`${heard.title} ${heard.body ?? ""}`),
+  `Ada hears Kemi played it (challenge_finished: "${heard?.title}"), never the score`);
+ok((await nudged(KEMI, "challenge_finished", challengeId)).length === 0, "Kemi doesn't");
 ok((await api(ADA, "GET", `/users/${KEMI}`)).headToHead?.me === 1, "the head-to-head counts it");
 const homeAfter = await api(KEMI, "GET", "/climb");
 ok(JSON.stringify(homeAfter.today) === JSON.stringify(homeBefore.today) && homeAfter.records.streakDays === homeBefore.records.streakDays,
@@ -66,6 +70,7 @@ const declined = await api(TOLU, "POST", `/challenges/${challengeId}/decline`);
 ok(declined.card.state === "declined", "Tolu declines");
 ok((await previews(ADA)).some((m: any) => m.kind === "challenge_card" && m.text === "Not this time"), "Ada reads Not this time");
 ok((await card(ADA, challengeId)).state === "finished", "everyone has answered: Ada's challenge is finished");
+ok((await nudged(ADA, "challenge_finished", challengeId)).length === 1, "a decline isn't a finish: still one challenge_finished for Ada");
 
 // ---- 2. an expiry --------------------------------------------------------------------------
 

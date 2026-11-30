@@ -3,7 +3,7 @@
  * an anonymous session → who's playing → About you (the admin's questions) → email code from Mailpit →
  * the same row, now an account, with the lanes and archetype its picks gave; editing About you from Me;
  * an admin saves a new version, an existing user's answers stay as they were and a new sign-up answers
- * the new one; no coins anywhere; the primary email provider fails and the backup delivers; a guest is refused on a staked party;
+ * the new one; no coins anywhere; the primary email provider fails and the backup delivers; a guest is refused on a prize party;
  * an approved Climb award is paid on sign-up; Google and Apple through the one-time-code exchange (stub
  * provider), a reused, expired or wrong-session code refused; an existing account is signed into, not
  * merged; with no anonymous session at all (Firebase busy), the email code still signs up or in; phone
@@ -17,7 +17,7 @@ import { eq, desc } from "drizzle-orm";
 import { climbAwards, db, emailSends, sql, users } from "@contestly/db";
 import { makeRedis } from "@contestly/queue";
 import { SIGN_UP_REQUIRED, aboutVersionSchema, kobo, phoneHash, type AboutConfig, type AboutVersion } from "@contestly/shared";
-import { API, api, simHeaders, failureCount, ok, putBack, putBackLater, sleep } from "./sim-lib.js";
+import { API, api, simHeaders, failureCount, hostCashPrize, ok, partyBody, putBack, putBackLater, sleep } from "./sim-lib.js";
 
 const EMULATOR = process.env.FIREBASE_AUTH_EMULATOR_HOST;
 const PROJECT = process.env.FIREBASE_PROJECT_ID ?? "demo-contestly";
@@ -249,22 +249,23 @@ try {
   ok(log.deliveredBy === "brevo" && log.attempts[0].provider === "zeptomail" && !log.attempts[0].ok, `the send log says who failed and who delivered (${JSON.stringify(log.attempts)})`);
   await redis.del(`dev:email:fail:zeptomail`);
 
-  console.log("\n==== guests: free parties yes, staked parties and money no ====");
-  const base = { brief: "Nigerian geography, easy", startsAt: new Date(Date.now() + 30 * 60_000).toISOString(), questionCount: 3, secondsPerQuestion: 5 };
-  const staked = await api("tunde", "POST", "/parties", { ...base, title: `Onboarding sim staked ${tag}`, funding: "pooled", entryKobo: kobo(100), maxPlayers: 6, split: "winner" });
-  const free = await api("tunde", "POST", "/parties", { ...base, title: `Onboarding sim free ${tag}`, funding: "pooled", entryKobo: 0, maxPlayers: 6, split: "winner" });
+  console.log("\n==== guests: free parties yes, prize parties and money no ====");
+  await api("tunde", "POST", "/wallet/dev-topup", { nairaAmount: 1000 });
+  // A prize party (ADR 0020: no entry fees; the host puts up a cash prize): a guest can't play for it.
+  const staked = await api("tunde", "POST", "/parties", partyBody(`Onboarding sim prize ${tag}`, { ...hostCashPrize(kobo(500)), visibility: "public" }));
+  const free = await api("tunde", "POST", "/parties", partyBody(`Onboarding sim free ${tag}`, { visibility: "public" }));
   const guest = await anonymous();
   const stakedJoin = await http(guest, "POST", `/parties/${staked.id}/join`);
-  ok(stakedJoin.status === 403 && stakedJoin.body.error === SIGN_UP_REQUIRED, `a guest is refused on a staked party (${stakedJoin.status} ${stakedJoin.body.error})`);
+  ok(stakedJoin.status === 403 && stakedJoin.body.error === SIGN_UP_REQUIRED, `a guest is refused on a prize party (${stakedJoin.status} ${stakedJoin.body.error})`);
   ok((await http(guest, "POST", `/parties/${free.id}/join`)).status === 201, "a guest joins a free party (entry 0, bragging rights)");
   ok((await http(guest, "POST", "/me/guest", { displayName: "Funmi" })).body.displayName === "Funmi", "a guest plays under a name");
-  const hosting = await http(guest, "POST", "/parties", { ...base, title: "guest host", funding: "pooled", entryKobo: kobo(100), maxPlayers: 4, split: "winner" });
+  const hosting = await http(guest, "POST", "/parties", partyBody("guest host"));
   ok(hosting.status === 403 && hosting.body.error === SIGN_UP_REQUIRED, "a guest can't host");
   ok((await http(guest, "GET", "/wallet")).body.error === SIGN_UP_REQUIRED, "a guest has no wallet");
   ok((await fetch(`${API}/users/${(await me(guest)).handle}`)).status === 404, "a guest has no public profile");
   await http(guest, "PUT", "/onboarding/invite", { partyId: staked.id });
   const resume = (await http(guest, "GET", "/onboarding")).body;
-  ok(resume.next === "lobby" && resume.invite.partyId === staked.id && resume.invite.staked && resume.invite.canAfford === false, "a staked invite is remembered: onboarding ends in its lobby, and it knows the coins don't cover it yet");
+  ok(resume.next === "lobby" && resume.invite.partyId === staked.id && resume.invite.staked && resume.invite.entryKobo === 0 && resume.invite.canAfford === true, "a prize party's invite is remembered: onboarding ends in its lobby (sign-up required, nothing to pay)");
 
   console.log("\n==== a held Climb award is paid the moment its winner signs up ====");
   const fola = await anonymous();
