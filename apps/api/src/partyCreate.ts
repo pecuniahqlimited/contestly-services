@@ -22,7 +22,7 @@ const partyJobs = partyQueue();
 export interface CreateOptions {
   /** This party is the rematch of that one. */
   rematchOf?: string;
-  /** More people to invite (the connection rule applies), beyond the builder's own short list: a rematch's players. */
+  /** A rematch's players, beyond the builder's own short list: they just played the inviter's party, so no other tie is needed (blocks still apply). */
   alsoInvite?: string[];
   /** The party's copy of the template the body was prefilled from (withTemplate in partyTemplates.ts). */
   template?: PartyTemplateCopy | null;
@@ -91,7 +91,7 @@ export async function createParty(me: User, input: CreatePartyInput, opts: Creat
       lines.push(await partyCardLine(tx, await crewThreadId(tx, crew.id), p.id, me.id, `${me.displayName} started a crew party: ${p.title}`));
     }
     // Same guards as inviting later; a refused invite refuses the whole party, so nothing is half made.
-    const invited = await inviteToParty(tx, p, me, [...body.inviteUserIds, ...crewmates, ...(opts.alsoInvite ?? [])]);
+    const invited = await inviteToParty(tx, p, me, [...body.inviteUserIds, ...crewmates, ...(opts.alsoInvite ?? [])], { playedForInviter: opts.alsoInvite });
     return { party: p, invited };
   });
   // A public party goes up on the host's corner and pings its followers; a private one does neither (postsToCorner).
