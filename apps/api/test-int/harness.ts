@@ -6,8 +6,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { NoCredentials, Unauthorized, type Session } from "@contestly/auth";
-import { approveBrand, brands, createBrand, db, systemActorId, users, type User } from "@contestly/db";
-import { ACT_AS_HEADER, imageKey } from "@contestly/shared";
+import { approveBrand, brands, climbRuns, createBrand, currentLadder, db, systemActorId, users, type User } from "@contestly/db";
+import { ACT_AS_HEADER, imageKey, lagosDay } from "@contestly/shared";
 import { buildApp, type AppOptions } from "../src/app.js";
 
 export const tag = randomBytes(3).toString("hex");
@@ -37,6 +37,13 @@ export async function makeUser(name: string, extra: Partial<typeof users.$inferI
 }
 
 export const as = (u: { id: string }) => ({ "x-test-user": u.id });
+
+/** A Climb run of theirs that ended today, to challenge someone with (POST /challenges). */
+export async function finishedRunToday(u: { id: string }): Promise<string> {
+  const { version } = await currentLadder();
+  const [run] = await db.insert(climbRuns).values({ userId: u.id, ladderVersion: version, day: lagosDay(), status: "missed", endedAt: new Date() }).returning();
+  return run.id;
+}
 
 /**
  * A client address no other test will draw: rate-limit buckets live in the shared Valkey and test files run

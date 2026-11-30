@@ -22,13 +22,13 @@ class ChatRoom extends SafeRoom {
   protected readonly hidden = new HiddenAuthors(async (id) => new Set(HIDES[id] ?? []));
   /** A card's flag from each recipient's side, standing in for the challenge rows (the integration tests cover those). */
   protected readonly asSeenBy = async (l: ChatMessage, viewerId: string | undefined) =>
-    l.kind === "party_card" ? { ...l, challenge: { state: viewerId === "kemi" ? "declined" as const : "pending" as const, cardUrl: `/challenges/${l.partyId}` } } : l;
+    l.kind === "challenge_card" && l.challenge ? { ...l, challenge: { ...l.challenge, state: viewerId === "kemi" ? "declined" as const : "pending" as const } } : l;
   protected get label() { return "chat"; }
   onAuth(_c: ServerClient, options: { userId: string }) { return { id: options.userId }; }
   onCreate() {
     this.handle("say", (client, text: string) => this.deliverLine(this.clients, line(this.userIdOf(client)!, text)));
     this.handle("system", (_c, text: string) => this.deliverLine(this.clients, { ...line("x", text), author: null }));
-    this.handle("card", (_c, partyId: string) => this.deliverLine(this.clients, { ...line("x", "a challenge"), kind: "party_card", partyId, author: null }));
+    this.handle("card", (_c, id: string) => this.deliverLine(this.clients, { ...line("x", "a challenge"), kind: "challenge_card", challenge: { id, state: "open", cardUrl: `/challenges/${id}` }, author: null }));
   }
 }
 
@@ -53,7 +53,7 @@ beforeAll(async () => {
   for (const [id, r] of Object.entries(rooms)) {
     heard[id] = [];
     cards[id] = [];
-    r.onMessage(MSG.chatMessage, (m: ChatMessage) => (m.kind === "party_card" ? cards[id].push(m.challenge) : heard[id].push(m.text!)));
+    r.onMessage(MSG.chatMessage, (m: ChatMessage) => (m.kind === "challenge_card" ? cards[id].push(m.challenge) : heard[id].push(m.text!)));
     r.onMessage(MSG.error, () => {});
   }
 });
@@ -91,10 +91,10 @@ describe("a shared party's chat", () => {
   });
 
   it("a challenge's card reaches each recipient with its state from their side", async () => {
-    const partyId = crypto.randomUUID();
-    rooms.ada.send("card", partyId);
+    const challengeId = crypto.randomUUID();
+    rooms.ada.send("card", challengeId);
     await settle();
-    expect(cards.kemi).toEqual([{ state: "declined", cardUrl: `/challenges/${partyId}` }]);
-    for (const id of ["ada", "zee", "tunde"]) expect(cards[id]).toEqual([{ state: "pending", cardUrl: `/challenges/${partyId}` }]);
+    expect(cards.kemi).toEqual([{ id: challengeId, state: "declined", cardUrl: `/challenges/${challengeId}` }]);
+    for (const id of ["ada", "zee", "tunde"]) expect(cards[id]).toEqual([{ id: challengeId, state: "pending", cardUrl: `/challenges/${challengeId}` }]);
   });
 });

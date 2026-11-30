@@ -286,16 +286,29 @@ export async function mailedCode(to: string): Promise<string> {
 }
 
 /**
- * Send a challenge (ADR 0019) the way the app does: the preset for these people, then POST /parties with it and
- * `challenge`. `party` and `challenge` change the preset's party body and its expiry, window and message.
+ * Play a Climb run through the API to its end: the first `right` rounds answered right (TEST-ONLY: the answers are read
+ * from Postgres), every round after wrong. `state` is a run's state as POST /climb/runs or /challenges/:id/play gives it.
+ * The run as it ended.
  */
-export async function sendChallenge(from: string, inviteeIds: string[], opts: { party?: Record<string, unknown>; challenge?: Record<string, unknown> } = {}) {
-  const preset = await call(from, "GET", `/challenges/preset?userIds=${inviteeIds.join(",")}`);
-  if (preset.status !== 200) return preset;
-  return call(from, "POST", "/parties", {
-    ...preset.body.party, questionCount: 3, secondsPerQuestion: 5, ...opts.party,
-    challenge: { invitees: inviteeIds, ...preset.body.challenge, ...opts.challenge },
-  });
+export async function playClimbRun(handle: string, state: any, right = 0) {
+  let answered = 0;
+  while (state.run.status === "active") {
+    state = await nextClimbRound(handle, state);
+    if (!state.round) break;
+    const answer = answered++ < right ? await rightClimbAnswer(state.round.id) : wrongClimbAnswer;
+    const out = await api(handle, "POST", `/climb/runs/${state.run.id}/answer`, { roundId: state.round.id, answer });
+    state = out.run.status === "active" ? await api(handle, "GET", `/climb/runs/${state.run.id}`) : { run: out.run };
+  }
+  return state.run;
+}
+
+/**
+ * Send a Climb challenge (ADR 0020 decision 13) the way the app does: play a run (stage 1 cleared when `clearFirst`),
+ * then POST /challenges from it. `extra` adds the expiry or message. The raw response.
+ */
+export async function sendChallenge(from: string, inviteeIds: string[], opts: { clearFirst?: boolean; extra?: Record<string, unknown> } = {}) {
+  const run = await playClimbRun(from, await api(from, "POST", "/climb/runs"), opts.clearFirst ? 2 : 0);
+  return call(from, "POST", "/challenges", { runId: run.id, invitees: inviteeIds, ...opts.extra });
 }
 
 /** The PNG signature and a few bytes: what a logo upload's attach check reads. */
