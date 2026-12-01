@@ -357,10 +357,10 @@ export class PartyRoom extends SafeRoom {
 
   /** A question into the moderation queue, as it was played, with the host as its subject (ADR 0020 §8). */
   private async toModeration(questionId: string, cause: "inappropriate" | "voided", conn: Parameters<typeof queueQuestionForReview>[0] = db) {
-    const [q] = await conn.select({ payload: partyQuestions.payload, explanation: partyQuestions.explanation }).from(partyQuestions).where(eq(partyQuestions.id, questionId));
+    const [q] = await conn.select({ format: partyQuestions.format, payload: partyQuestions.payload, explanation: partyQuestions.explanation }).from(partyQuestions).where(eq(partyQuestions.id, questionId));
     await queueQuestionForReview(conn, {
       questionId, partyId: this.partyId, hostUserId: this.party.createdByUserId, cause,
-      snapshot: { partyId: this.partyId, title: this.party.title, ...(q ? { payload: q.payload, explanation: q.explanation } : {}) },
+      snapshot: { partyId: this.partyId, title: this.party.title, ...(q ? { format: q.format, payload: q.payload, explanation: q.explanation } : {}) },
     });
   }
 
