@@ -125,6 +125,8 @@ console.log("\n==== leaving a staked party, then the host cancels it ====");
   ok(ada.seen.closed === 4410, "with the host-cancelled close code");
   for (const h of ["ada.o", "zee"]) ok((await partyNetKobo(await userId(h), p.id)) === 0, `${h} nets to zero in this party`);
   ok((await api("tunde", "POST", `/parties/${p.id}/cancel`)).replayed === true, "cancelling again is a no-op");
+  const after = await api("ada.o", "GET", `/parties/${p.id}`);
+  ok(after.cancellation?.reason === "host_cancelled" && !JSON.stringify(after).includes("sim: change of plans"), `the party says why it was cancelled, never the host's note (${JSON.stringify(after.cancellation)})`);
 }
 
 console.log("\n==== free: entry 0, no prize, bragging rights ====");
@@ -160,6 +162,8 @@ ok((await db.select().from(heldPrizes).where(eq(heldPrizes.partyId, h.id))).leng
 const beforeCancel = await cashOf(CASH_HOST);
 const c = await api(CASH_HOST, "POST", "/parties", hostCash);
 ok((await cashOf(CASH_HOST)) === beforeCancel - kobo(10_000) - fee, "a second one holds the prize and the fee again");
+// Due now, so the early start job isn't skipped as one for a start that has moved (EARLY_JOB_SLACK_MS).
+await db.update(parties).set({ startsAt: new Date() }).where(eq(parties.id, c.id));
 await partyJobs.add("start", { kind: "start", partyId: c.id }, { jobId: `stakes-sim-start-${c.id}` });
 const cancelled = await waitFor(async () => (await db.select({ status: parties.status }).from(parties).where(eq(parties.id, c.id)))[0]?.status === "cancelled", { tries: 40 });
 ok(!!cancelled, "a host cash party with nobody in is cancelled at start");
@@ -201,6 +205,24 @@ ok(awarded.length === 3 && awarded.every((f) => f.status === "awarded"), "one fu
 ok(awarded[0].winnerUserId === (await userId("ada.o")) && awarded[0].prizeText === "A PlayStation 5" && awarded[0].prizeValueKobo === kobo(900_000), "1st gets the PlayStation, its value copied in");
 ok(awarded[2].winnerUserId === (await userId("tunde")) && awarded[2].prizeText === "A branded hoodie", "3rd gets the hoodie");
 ok((await partyNetKobo(await userId("jollofrepublic"), g.id)) === 0, "goods move no money");
+
+console.log("\n==== start now: the host starts early once enough are in ====");
+{
+  const sn = await api("tunde", "POST", "/parties", free);
+  await api("ada.o", "POST", `/parties/${sn.id}/join`);
+  const alone = await call("tunde", "POST", `/parties/${sn.id}/start-now`);
+  ok(alone.status === 409 && alone.body.error === "not_enough_players", `one player in: refused with the counts (${JSON.stringify(alone.body)})`);
+  const lobby = (await api("tunde", "GET", `/parties/${sn.id}`)).hostLobby;
+  ok(lobby?.startNow.allowed === false && lobby.startNow.refusal === "not_enough_players", `the host's lobby says why Start now is off (${JSON.stringify(lobby?.startNow)})`);
+  ok((await api("ada.o", "GET", `/parties/${sn.id}`)).hostLobby === null, "players never see the host's lobby tools");
+  await api("kemz", "POST", `/parties/${sn.id}/join`);
+  const started = await api("tunde", "POST", `/parties/${sn.id}/start-now`);
+  const lead = new Date(started.startsAt).getTime() - Date.now();
+  ok(!started.replayed && lead > 0 && lead <= 61_000, `two in: it starts in the countdown (${Math.round(lead / 1000)}s)`);
+  ok((await call("ada.o", "POST", `/parties/${sn.id}/start-now`)).status === 403, "a player can't start it");
+  ok((await api("tunde", "POST", `/parties/${sn.id}/start-now`)).replayed === true, "a second tap is the same start");
+  await api("tunde", "POST", `/parties/${sn.id}/cancel`, {}); // inside the lock the host can still cancel: leave nothing running
+}
 
 } catch (e) {
   ok(false, `sim:stakes stopped: ${(e as Error).stack ?? e}`);

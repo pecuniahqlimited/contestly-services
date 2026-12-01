@@ -97,6 +97,21 @@ try {
   const hostT5 = await decided(HOST, "party_starting", 10);
   ok(hostT5?.status === "skipped" && hostT5.skipReason === "not_needed", "but not the host, who's already in the room");
 
+  const fill = await decided(HOST, "party_fill_prompt", 30);
+  ok(fill?.status === "sent" && fill.title === `3 of 8 players are in for ${party.title}`, `the host gets the fill prompt: who's in, with seats empty (${fill?.status} ${fill?.skipReason ?? ""})`);
+
+  console.log("\n4b. A moved start, then the host cancels");
+  const later = await api(HOST, "POST", "/parties", partyBody(`Nudge sim later ${tag}`, { maxPlayers: 8, startsAt: inMinutes(90), visibility: "private" }));
+  for (const h of [NIGHT, DAYTIME]) await api(h, "POST", `/parties/${later.id}/join`);
+  await api(HOST, "PATCH", `/parties/${later.id}`, { startsAt: inMinutes(180) });
+  const moved = await decided(DAYTIME, "party_rescheduled");
+  ok(moved?.status === "sent" && moved.title === `${later.title} has a new start time` && /^It now starts /.test(moved.body), `a seated player hears the new start (${moved?.body})`);
+  const movedNight = await decided(NIGHT, "party_rescheduled");
+  ok(movedNight?.status === "skipped" && movedNight.skipReason === "quiet_hours", "held by quiet hours for the player in their small hours (the new start is hours away)");
+  await api(HOST, "POST", `/parties/${later.id}/cancel`, {});
+  const gone = await decided(DAYTIME, "party_cancelled");
+  ok(gone?.status === "sent" && gone.title === `The host cancelled ${later.title}` && !/refund|wallet/i.test(gone.body), "a seated player hears the host cancelled, with no money words");
+
   console.log("\n5. Live");
   await partyJobs.add("start", { kind: "start", partyId: party.id }); // start now, as dev:bots does, rather than wait
   const live = await decided(DAYTIME, "party_live", 90);
