@@ -11,7 +11,6 @@ import { randomUUID } from "node:crypto";
 import { Client, type Room } from "colyseus.js";
 import { and, eq } from "drizzle-orm";
 import { db, nudges, users } from "@contestly/db";
-import { partyQueue, closeQueues } from "@contestly/queue";
 import { INBOX_ROOM, INSTALL_ID_HEADER, MSG, PARTY_ROOM, localClock, parseThreadLink, type NudgeMessage } from "@contestly/shared";
 import { putBack, API, RT, api, failureCount, inMinutes, makeContacts, ok, partyBody, simHeaders, waitFor } from "./sim-lib.js";
 
@@ -48,7 +47,6 @@ const decided = (handle: string, kind: string, tries = 60) => waitFor(async () =
 }, { tries, everyMs: 1000 });
 
 const rooms: Room[] = [];
-const partyJobs = partyQueue();
 try {
   console.log(`\nsim:nudges ${tag} (quiet zone ${QUIET_ZONE}, daytime zone ${DAY_ZONE})`);
   for (const h of [HOST, NIGHT, DAYTIME, FRIEND, FAN]) await api(h, "GET", "/me");
@@ -97,7 +95,7 @@ try {
   const hostT5 = await decided(HOST, "party_starting", 10);
   ok(hostT5?.status === "skipped" && hostT5.skipReason === "not_needed", "but not the host, who's already in the room");
 
-  const fill = await decided(HOST, "party_fill_prompt", 30);
+  const fill = await decided(HOST, "party_fill_prompt", 90); // the minute sweep records it once the start is within 5 min
   ok(fill?.status === "sent" && fill.title === `3 of 8 players are in for ${party.title}`, `the host gets the fill prompt: who's in, with seats empty (${fill?.status} ${fill?.skipReason ?? ""})`);
 
   console.log("\n4b. A moved start, then the host cancels");
@@ -113,8 +111,10 @@ try {
   ok(gone?.status === "sent" && gone.title === `The host cancelled ${later.title}` && !/refund|wallet/i.test(gone.body), "a seated player hears the host cancelled, with no money words");
 
   console.log("\n5. Live");
-  await partyJobs.add("start", { kind: "start", partyId: party.id }); // start now, as dev:bots does, rather than wait
-  const live = await decided(DAYTIME, "party_live", 90);
+  // The host starts it now (POST /parties/:id/start-now) rather than wait: live after the countdown.
+  const started = await api(HOST, "POST", `/parties/${party.id}/start-now`);
+  ok(!started.replayed, `the host starts it now (${started.startsAt})`);
+  const live = await decided(DAYTIME, "party_live", 180);
   ok(live?.status === "sent" && live.title === `${party.title} is live`, "a seated player who isn't in the room hears it's live");
   const hostLive = await decided(HOST, "party_live", 10);
   ok(!hostLive || hostLive.skipReason === "not_needed", "the host, in the room, doesn't");
@@ -122,7 +122,6 @@ try {
   ok(false, `sim:nudges stopped: ${(e as Error).message}`);
 } finally {
   for (const r of rooms) await r.leave().catch(() => {});
-  await closeQueues(partyJobs);
 }
 
 const failures = failureCount();
