@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { corners, db, emitCornerParty, follows, nudges, type User } from "@contestly/db";
-import { as, makeUser, tag, testApp } from "./harness.js";
+import { as, hostQuestions, makeUser, tag, testApp } from "./harness.js";
 
 let app: Awaited<ReturnType<typeof testApp>>["app"];
 let owner: User, alerted: User, quiet: User, noCorner: User;
@@ -14,7 +14,7 @@ let cornerId: string;
 
 const create = (u: User, visibility: "public" | "private") => app.inject({
   method: "POST", url: "/parties", headers: as(u),
-  payload: { title: `${visibility} night ${tag}`, brief: "general knowledge", maxPlayers: 4, entryKobo: 0, funding: "pooled", split: "winner", visibility },
+  payload: { title: `${visibility} night ${tag}`, category: "General knowledge", questions: hostQuestions(), maxPlayers: 4, entryKobo: 0, funding: "pooled", split: "winner", visibility },
 });
 const pinged = async (partyId: string) => db.select({ userId: nudges.userId }).from(nudges).where(and(eq(nudges.kind, "corner_party"), eq(nudges.dedupeKey, `corner_party:${partyId}`)));
 

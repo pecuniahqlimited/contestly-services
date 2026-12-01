@@ -24,7 +24,7 @@ import { adminAlerts, corners, db, partyQuestions, users } from "@contestly/db";
 import { partyQueue } from "@contestly/queue";
 import { INSTALL_ID_HEADER, MSG, PARTY_ROOM } from "@contestly/shared";
 import type { QuestionFormat } from "@contestly/game";
-import { API, RT, simHeaders, correctAnswer, failureCount, inMinutes, ok, putBack, putBackLater, sleep, waitFor, waitForProgress } from "./sim-lib.js";
+import { API, RT, simHeaders, correctAnswer, failureCount, ok, partyBody, putBack, putBackLater, sleep, waitFor, waitForProgress } from "./sim-lib.js";
 
 const tag = randomBytes(2).toString("hex");
 const h = (name: string) => `cs${tag}_${name}`;
@@ -46,25 +46,21 @@ async function api<T = any>(handle: string | null, method: string, path: string,
 }
 const idOf = async (handle: string) => (await db.select({ id: users.id }).from(users).where(eq(users.handle, handle)))[0].id;
 
-/** Make a free private party for `host`, seat `players`, wait for its questions. */
+/** Make a free private party for `host` with its own questions, and seat `players`. */
 async function openParty(host: string, players: string[], title: string) {
-  const party = await api(host, "POST", "/parties", {
-    title, brief: "Nigerian general knowledge: cities, food, music", entryKobo: 0, maxPlayers: 6, funding: "pooled", split: "winner",
-    startsAt: inMinutes(30), questionCount: 3, secondsPerQuestion: 5, visibility: "private",
-  });
+  const party = await api(host, "POST", "/parties", partyBody(title));
   for (const p of players) await api(p, "POST", `/parties/${party.id}/join`);
-  await waitFor(async () => (await api(host, "GET", `/parties/${party.id}`)).questions.status === "ready" || null, { tries: 120, everyMs: 500 });
   return party.id as string;
 }
 
-/** Play it to the end with everyone answering every question right (so they're real players). */
+/** Play it to the end with everyone answering every question right (so they're real players); the host only watches. */
 async function play(partyId: string, players: string[]) {
   const rooms: Room[] = [];
   let resolveDone!: () => void;
   const done = new Promise<void>((r) => (resolveDone = r));
   for (const handle of players) {
     const room = await new Client(RT).joinOrCreate(PARTY_ROOM, { partyId, devUser: handle });
-    for (const t of [MSG.phase, MSG.reveal, MSG.standings, MSG.presence, MSG.chatMessage, MSG.questionsStatus, MSG.questionVoided, MSG.error]) room.onMessage(t, () => {});
+    for (const t of [MSG.phase, MSG.reveal, MSG.standings, MSG.presence, MSG.chatMessage, MSG.questionVoided, MSG.error]) room.onMessage(t, () => {});
     room.onMessage(MSG.question, async (view: { questionId: string }) => {
       const [q] = await db.select().from(partyQuestions).where(eq(partyQuestions.id, view.questionId));
       room.send(MSG.answer, correctAnswer(q.format as QuestionFormat, q.payload));

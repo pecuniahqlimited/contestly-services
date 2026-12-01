@@ -26,21 +26,20 @@ runner holds about 2,000 players comfortably; use 5 machines for 10,000.
 | | means |
 |---|---|
 | Create a party, join a party | API latency under the crowd. A join locks the party row, so 100 joins to one party queue. |
-| Party created → questions ready | The questions service making sets for every party at once. |
 | Connect to the party room | Realtime accepting the crowd. |
 | Question opened → reaches a player | How late each player sees a question, against the server's `openedAt`. |
 | Fan-out | For one question in one party, the first player's arrival to the last's: the room's send time. |
 | Question closes → reveal | How late the reveal arrives after the clock ends. |
 | Chat line → acknowledged | Party chat under load (written to Postgres, published over Valkey). |
-| Counts | Parties created and ready, players seated and connected, questions received, finals seen, disconnects, errors by kind. |
+| Counts | Parties created, players seated and connected, questions received, finals seen, disconnects, errors by kind. |
 
 A step passes when every count is at 100%, there are no unexpected disconnects, and the question lag stays low
 (p95 under about 500 ms; players feel a second). The point where that stops being true is the result.
 
 ## Before a run (the server)
 
-The test signs players in with dev identities (`x-dev-user`) and needs mock question generation: Firebase can't
-mint thousands of anonymous accounts in minutes, and a real model can't write a hundred sets at once. **While
+The test signs players in with dev identities (`x-dev-user`): Firebase can't mint thousands of anonymous accounts
+in minutes. Each party is published with its host's questions (ADR 0020), so there is no set to wait for. **While
 `AUTH_MODE=dev` is on, anyone who can reach the API can act as anyone, so only do this on a server with no real
 users, and put it back right after.**
 
@@ -49,8 +48,7 @@ cd /opt/self-hosted/backend/contestly-services/contestly-services
 cp .env .env.before-load-test
 # NODE_ENV must be development: dev sign-in is refused in production.
 sed -i 's/^AUTH_MODE=.*/AUTH_MODE=dev/' .env
-grep -q '^AI_PROFILE=' .env && sed -i 's/^AI_PROFILE=.*/AI_PROFILE=mock/' .env || echo 'AI_PROFILE=mock' >> .env
-grep -E '^(NODE_ENV|AUTH_MODE|AI_PROFILE|DB_POOL_MAX)=' .env
+grep -E '^(NODE_ENV|AUTH_MODE|DB_POOL_MAX)=' .env
 docker compose -f docker-compose.prod.yml up -d --force-recreate
 ```
 
@@ -105,5 +103,4 @@ parties and chat lines stay in the database, marked as sim data, so real people 
   cluster's limit is the first suspect: the smallest DO Postgres allows about 22 in total.
 - **Question lag or fan-out climbing**: realtime's CPU (one Node process; every party's room shares one core).
 - **Container restarts, or memory at its limit in the CSV**: `mem_limit` in `docker-compose.prod.yml`.
-- **Questions not ready in time**: the questions service, or a real AI profile left on.
-- **Parties cancelled**: fewer than two players seated by the start, or no question set.
+- **Parties cancelled**: fewer than two players seated by the start.

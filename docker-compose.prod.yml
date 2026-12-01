@@ -27,11 +27,6 @@ services:
     build: { context: ., args: { APP: worker } }
     image: contestly-worker
 
-  questions:
-    <<: *service
-    build: { context: ., args: { APP: questions } }
-    image: contestly-questions
-
   # The only container with public ports. Gets TLS certificates for API_HOST and RT_HOST on first request.
   caddy:
     image: caddy:2-alpine

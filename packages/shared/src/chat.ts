@@ -7,11 +7,12 @@
 import { z } from "zod";
 import { personSchema } from "./person.js";
 import { PROFANITY } from "./safety.js";
-import { partyChallengeFlagSchema } from "./challenges.js";
+import { challengeCardFlagSchema } from "./challenges.js";
 
 export const CHAT_THREAD_KINDS = ["party", "dm", "crew"] as const;
 export type ChatThreadKind = (typeof CHAT_THREAD_KINDS)[number];
-export const CHAT_MESSAGE_KINDS = ["text", "sticker", "voice", "system", "party_card"] as const;
+/** party_card: a party to open (a crew party, a rematch); challenge_card: a Climb challenge in a DM (ADR 0020 decision 13). */
+export const CHAT_MESSAGE_KINDS = ["text", "sticker", "voice", "system", "party_card", "challenge_card"] as const;
 export type ChatMessageKind = (typeof CHAT_MESSAGE_KINDS)[number];
 /** A member's standing in a thread. Only a DM recipient is ever `request` (not yet accepted) or `declined`. */
 export const CHAT_MEMBER_STATES = ["active", "request", "declined"] as const;
@@ -93,13 +94,13 @@ export const chatMessageSchema = z.object({
   /** The real users this line @-mentions, resolved when sent; only these are tappable. */
   mentions: z.array(z.string()),
   voice: chatVoiceSchema.nullable(),
-  /** A party card (a challenge, a crew party): the party to open. */
+  /** A party card (a crew party, a rematch): the party to open. */
   partyId: z.string().uuid().nullable(),
   /**
-   * A challenge's card (ADR 0019): its state from the viewer's side and its card's path, so a DM card needn't
-   * probe GET /challenges/:id. Null on every other line, a crew party's card included.
+   * A challenge card (kind challenge_card): which challenge, its state from the viewer's side and its card's path, so
+   * a DM card needn't probe GET /challenges/:id. Null on every other line.
    */
-  challenge: partyChallengeFlagSchema.nullable(),
+  challenge: challengeCardFlagSchema.nullable(),
   /** The sender's id for this line; a retried send gets the same line back. Null on system lines. */
   clientMsgId: z.string().uuid().nullable(),
   createdAt: z.string().datetime(),
@@ -239,6 +240,8 @@ export function partyChatFromOutside(party: { status: string; endedAt: Date | nu
 /** Profanity in chat is masked, not refused (one list, shared with the question filter). Whole words only. */
 const PROFANITY_RE = new RegExp(`\\b(${PROFANITY.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`, "gi");
 export const maskProfanity = (text: string) => text.replace(PROFANITY_RE, (w) => w[0] + "*".repeat(w.length - 1));
+/** Whether the text holds a word chat would mask: a host's question that does is refused (ADR 0020 §8). */
+export const hasProfanity = (text: string) => new RegExp(PROFANITY_RE.source, "i").test(text);
 
 /** The two people in a DM, as one key: a pair has one thread whoever writes first. */
 export const dmKey = (a: string, b: string) => [a, b].sort().join(":");

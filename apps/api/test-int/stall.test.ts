@@ -23,7 +23,7 @@ const QUESTION_SECONDS = 10;
 const events: { partyId: string; status: string }[] = [];
 const lines: ChatMessage[] = [];
 const base = { emit: async (ev: { partyId: string; status: string }) => events.push(ev), publishLine: async (l: ChatMessage) => lines.push(l) };
-const settleDeps = { ...base, queueRecordPlay: async () => undefined, queueRecordProgress: async () => undefined };
+const settleDeps = { ...base, queueRecordProgress: async () => undefined };
 /** The worker's real settle path; the room's settle job runs exactly this. */
 const deps = { ...base, settle: (partyId: string) => settle(settleDeps, partyId) };
 const at = (base: Date, seconds: number) => new Date(base.getTime() + seconds * 1000);
@@ -32,7 +32,7 @@ const at = (base: Date, seconds: number) => new Date(base.getTime() + seconds * 
 async function liveParty(liveAt: Date, players: User[]) {
   const [p] = await db.insert(parties).values({
     createdByUserId: players[0].id, title: `Stall ${randomUUID().slice(0, 6)}`, category: "General knowledge", entryKobo: ENTRY, maxPlayers: 10,
-    funding: "pooled", split: [100], status: "live", startsAt: liveAt, liveAt, questionsStatus: "ready", questionSeconds: QUESTION_SECONDS,
+    funding: "pooled", split: [100], status: "live", startsAt: liveAt, liveAt, questionSeconds: QUESTION_SECONDS,
   }).returning();
   for (const [i, u] of players.entries()) {
     await db.transaction(async (tx) => {
@@ -160,14 +160,6 @@ describe("stalled live parties", () => {
     // It stalls again much later: a fresh re-kick, not a cancel.
     expect(mine(await sweepStalled(deps, at(kickAt, 3 + thresholdS + 1)), p.id)[0]?.outcome).toBe("rekicked");
     expect((await row(p.id)).status).toBe("live");
-  });
-
-  it("while its set is still being sealed, it waits for the generation timeout, not the round threshold", async () => {
-    const players = await Promise.all(["stH", "stI"].map((n) => makeUser(n)));
-    const liveAt = new Date(Date.now() - 60_000);
-    const p = await liveParty(liveAt, players);
-    await db.update(parties).set({ questionsStatus: "generating" }).where(eq(parties.id, p.id));
-    expect(mine(await sweepStalled(deps, at(liveAt, stallThresholdSeconds(QUESTION_SECONDS, DEFAULT_PARTY_CONFIG) + 5)), p.id)).toEqual([]);
   });
 });
 

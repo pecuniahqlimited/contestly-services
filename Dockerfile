@@ -7,7 +7,6 @@ COPY packages ./packages
 COPY apps/api/package.json ./apps/api/
 COPY apps/realtime/package.json ./apps/realtime/
 COPY apps/worker/package.json ./apps/worker/
-COPY apps/questions/package.json ./apps/questions/
 # Every workspace: the root prepare script builds every package, auth's firebase-admin included, whatever APP is.
 RUN npm ci --include=dev
 COPY apps/${APP} ./apps/${APP}

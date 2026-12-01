@@ -29,11 +29,21 @@ export async function connectedTo(q: Tx | typeof db, userId: string, ids: string
   return new Set(rows.map((r) => r.id));
 }
 
+/** Of `ids`, the live, signed-up people `userId` hasn't blocked or been blocked by. */
+async function notBlocked(q: Tx | typeof db, userId: string, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const rows = await q.select({ id: users.id }).from(users).where(and(inArray(users.id, ids), eq(users.isGuest, false), liveUser, notBlockedWith(userId, users.id)));
+  return new Set(rows.map((r) => r.id));
+}
+
 /**
  * Invites `ids` to `party` from `inviter`, inside the caller's transaction (which holds the party row lock).
  * Skips the inviter, people already in and people already invited. Returns who was newly invited.
+ * `playedForInviter`: people who just finished a party the inviter hosted (a rematch's players). The host never
+ * plays (ADR 0020), so played_with doesn't tie them; that party is the tie, so they skip the connection check
+ * (never the block check).
  */
-export async function inviteToParty(tx: Tx, party: Party, inviter: User, ids: string[]): Promise<string[]> {
+export async function inviteToParty(tx: Tx, party: Party, inviter: User, ids: string[], opts: { playedForInviter?: string[] } = {}): Promise<string[]> {
   if (party.status !== "open") throw httpError(409, "party_not_open");
   const wanted = [...new Set(ids)].filter((id) => id !== inviter.id);
   if (!wanted.length) return [];
@@ -41,8 +51,10 @@ export async function inviteToParty(tx: Tx, party: Party, inviter: User, ids: st
     const [seat] = await tx.select({ id: partyPlayers.userId }).from(partyPlayers).where(and(eq(partyPlayers.partyId, party.id), eq(partyPlayers.userId, inviter.id)));
     if (!seat) throw httpError(403, "not_in_party");
   }
-  const connected = await connectedTo(tx, inviter.id, wanted);
-  if (wanted.some((id) => !connected.has(id))) throw httpError(403, "cannot_invite");
+  const hostedThem = new Set(opts.playedForInviter ?? []);
+  const connected = await connectedTo(tx, inviter.id, wanted.filter((id) => !hostedThem.has(id)));
+  const reachable = hostedThem.size ? await notBlocked(tx, inviter.id, [...hostedThem].filter((id) => wanted.includes(id))) : new Set<string>();
+  if (wanted.some((id) => !connected.has(id) && !reachable.has(id))) throw httpError(403, "cannot_invite");
   const [seated, invited, [{ n }]] = await Promise.all([
     tx.select({ id: partyPlayers.userId }).from(partyPlayers).where(and(eq(partyPlayers.partyId, party.id), inArray(partyPlayers.userId, wanted))),
     tx.select({ id: partyInvites.inviteeId }).from(partyInvites).where(and(eq(partyInvites.partyId, party.id), inArray(partyInvites.inviteeId, wanted))),

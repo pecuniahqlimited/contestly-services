@@ -27,3 +27,11 @@ export function shuffle<T>(rng: Rng, items: readonly T[]): T[] {
   }
   return out;
 }
+
+/**
+ * The seed for one round of a challenge (ADR 0020 decision 13): its own number per stage and round (0-based), so a
+ * round is the same whatever path a run took to reach it (a stage can clear before its last round).
+ */
+export function roundSeed(seed: number, stageIdx: number, roundIdx: number): number {
+  return (seed ^ Math.imul(stageIdx + 1, 0x9e3779b1) ^ Math.imul(roundIdx + 1, 0x85ebca6b)) >>> 0;
+}

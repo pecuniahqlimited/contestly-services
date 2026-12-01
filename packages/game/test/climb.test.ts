@@ -5,7 +5,7 @@ import {
 } from "@contestly/shared";
 import {
   afterRound, challengePoints, closesAt, competitionRanks, expired, generateRound, gradeRound, inGrid, nextOpensAt, onTime,
-  NoWordsFit, pickRoundType, roundReveal, roundView, roundWords, seeded, stageOutcome, weekPlaces, weeklyAwards, wordGameOf, wordSupplyIssues, wordWarnings,
+  NoWordsFit, pickRoundType, roundReveal, roundSeed, roundView, roundWords, seeded, stageOutcome, weekPlaces, weeklyAwards, wordGameOf, wordSupplyIssues, wordWarnings,
 } from "../src/index.js";
 import { WORDS } from "./fixtures/words.js";
 
@@ -61,6 +61,20 @@ describe("every game type", () => {
       });
     });
   }
+});
+
+describe("challenge round seeds", () => {
+  it("give every stage and round its own seed, the same each time", () => {
+    const seeds = new Set<number>();
+    for (let s = 0; s < 10; s++) for (let r = 0; r < 5; r++) seeds.add(roundSeed(12345, s, r));
+    expect(seeds.size).toBe(50);
+    expect(roundSeed(12345, 3, 2)).toBe(roundSeed(12345, 3, 2));
+    expect(roundSeed(12345, 3, 2)).not.toBe(roundSeed(12346, 3, 2));
+  });
+  it("are unsigned 32-bit", () => {
+    for (const seed of [0, 1, 2 ** 31 - 1]) expect(roundSeed(seed, 4, 2)).toBeGreaterThanOrEqual(0);
+    expect(roundSeed(2 ** 31 - 1, 9, 9)).toBeLessThan(2 ** 32);
+  });
 });
 
 describe("views never carry the answer", () => {

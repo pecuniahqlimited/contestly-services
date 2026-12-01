@@ -3,7 +3,7 @@
  * invites by handle and by email (claimed at sign-up), hand-over and the always-an-owner rule, verification (the
  * checklist, the business email code, review, approval and its corner, changes needed and its nudge), unverified
  * brands hosting free parties only, the brand wallet (funding prizes, owner-only withdrawal), goods fulfilment and
- * its nudges, the brand messaging rule, and the team's lockout from the brand's curate parties.
+ * its nudges, the brand messaging rule, and the team's lockout from the brand's parties (ADR 0020).
  */
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -18,7 +18,7 @@ import { resetProviders } from "@contestly/payments";
 import { valkey } from "../src/redis.js";
 import { storage } from "../src/objectStore.js";
 import { hmac } from "../src/signin/secrets.js";
-import { as, asBrand, clientAddress, makeBrand, makeUser, tag, testApp } from "./harness.js";
+import { as, asBrand, clientAddress, hostQuestions, makeBrand, makeUser, tag, testApp } from "./harness.js";
 import { settle } from "../../worker/src/partySettle.js";
 
 type App = Awaited<ReturnType<typeof testApp>>["app"];
@@ -41,7 +41,7 @@ afterAll(async () => {
 });
 
 const call = (opts: InjectOptions) => app.inject(opts);
-const freeParty = (over: Record<string, unknown> = {}) => ({ title: "Brand quiz night", brief: "Afrobeats in the 2010s, the hits and the artists", funding: "pooled", entryKobo: 0, maxPlayers: 6, split: "winner", ...over });
+const freeParty = (over: Record<string, unknown> = {}) => ({ title: "Brand quiz night", category: "Afrobeats", questions: hostQuestions(), funding: "pooled", entryKobo: 0, maxPlayers: 6, split: "winner", ...over });
 const goodsParty = (over: Record<string, unknown> = {}) => freeParty({ funding: "host", prizeKind: "product", places: [{ text: "A branded hoodie" }], maxPlayers: 4, ...over });
 const reload = async (u: { id: string }) => (await db.select().from(users).where(eq(users.id, u.id)))[0];
 const nudgesOf = (userId: string, kind: NudgeKind) => db.select().from(nudges).where(and(eq(nudges.userId, userId), eq(nudges.kind, kind)));
@@ -434,9 +434,7 @@ describe("unverified brands", () => {
     const t = await team();
     expect((await call({ method: "GET", url: "/parties/limits", headers: asBrand(t.host, t.brand) })).json()).toMatchObject({ freeOnly: true, canOfferGoods: false });
     await call({ method: "POST", url: "/wallet/dev-topup", headers: asBrand(t.owner, t.brand), payload: { nairaAmount: 10_000 } });
-    for (const body of [freeParty({ entryKobo: kobo(200) }), freeParty({ funding: "host", hostPoolKobo: kobo(1000), maxPlayers: 4 })]) {
-      expect((await call({ method: "POST", url: "/parties", headers: asBrand(t.host, t.brand), payload: body })).json().error).toBe("brand_not_verified");
-    }
+    expect((await call({ method: "POST", url: "/parties", headers: asBrand(t.host, t.brand), payload: freeParty({ funding: "host", hostPoolKobo: kobo(1000), maxPlayers: 4 }) })).json().error).toBe("brand_not_verified");
     expect((await call({ method: "POST", url: "/parties", headers: asBrand(t.host, t.brand), payload: goodsParty() })).json().error).toBe("prize_needs_verified_brand");
     const made = await call({ method: "POST", url: "/parties", headers: asBrand(t.host, t.brand), payload: freeParty() });
     expect(made.statusCode).toBe(201);
@@ -586,27 +584,23 @@ describe("messages from a brand", () => {
 });
 
 describe("the team and the brand's parties", () => {
-  it("its hosts can't play its curate parties; a viewer, not on the host team, can; a seated team member in its sealed party is a player", async () => {
+  it("its owner, admins and hosts can't play its parties; a viewer, not on the host team, can't read the set and can play", async () => {
     const t = await team({ verified: true });
-    const curate = (await call({ method: "POST", url: "/parties", headers: asBrand(t.owner, t.brand), payload: freeParty({ mode: "curate", questionCount: 4 }) })).json();
+    const party = (await call({ method: "POST", url: "/parties", headers: asBrand(t.owner, t.brand), payload: freeParty() })).json();
     for (const u of [t.owner, t.admin, t.host]) {
-      const r = await call({ method: "POST", url: `/parties/${curate.id}/join`, headers: as(u) });
+      const r = await call({ method: "POST", url: `/parties/${party.id}/join`, headers: as(u) });
       expect([r.statusCode, r.json().error], u.handle).toEqual([403, "seen_the_questions_cannot_play"]);
     }
-    expect((await call({ method: "GET", url: `/parties/${curate.id}/drafts`, headers: as(t.viewer) })).statusCode).toBe(403);
-    expect((await call({ method: "GET", url: `/parties/${curate.id}/drafts`, headers: as(t.admin) })).statusCode).toBe(200);
-    expect((await call({ method: "POST", url: `/parties/${curate.id}/join`, headers: as(t.viewer) })).statusCode).toBeLessThan(300);
-    // A viewer who opened the drafts some other way would be barred too (the existing lockout); the admin who did is.
-    const sealed = (await call({ method: "POST", url: "/parties", headers: asBrand(t.owner, t.brand), payload: freeParty({ startsAt: new Date(Date.now() + 60 * 60_000).toISOString() }) })).json();
-    expect((await call({ method: "POST", url: `/parties/${sealed.id}/join`, headers: as(t.host) })).statusCode).toBeLessThan(300);
-    expect((await call({ method: "POST", url: `/parties/${sealed.id}/leave`, headers: as(t.host) })).statusCode).toBe(200);
+    expect((await call({ method: "GET", url: `/parties/${party.id}/questions`, headers: as(t.viewer) })).statusCode).toBe(403);
+    expect((await call({ method: "GET", url: `/parties/${party.id}/questions`, headers: as(t.admin) })).statusCode).toBe(200);
+    expect((await call({ method: "POST", url: `/parties/${party.id}/join`, headers: as(t.viewer) })).statusCode).toBeLessThan(300);
     const mine = (await call({ method: "GET", url: "/me/parties", headers: as(t.admin) })).json();
-    expect(JSON.stringify(mine)).toContain(curate.id);
+    expect(JSON.stringify(mine)).toContain(party.id);
   });
 });
 
 describe("the brand's team and its prizes", () => {
-  const settleDeps = { emit: async () => undefined, publishLine: async () => undefined, queueRecordPlay: async () => undefined, queueRecordProgress: async () => undefined };
+  const settleDeps = { emit: async () => undefined, publishLine: async () => undefined, queueRecordProgress: async () => undefined };
   const join = (u: User, partyId: string) => call({ method: "POST", url: `/parties/${partyId}/join`, headers: as(u) });
   /** Ranks written straight to the seats (best first), live, then the worker's own settle. */
   async function settleWith(partyId: string, order: User[]) {
@@ -619,19 +613,21 @@ describe("the brand's team and its prizes", () => {
     const t = await team({ verified: true });
     await call({ method: "POST", url: "/wallet/dev-topup", headers: asBrand(t.owner, t.brand), payload: { nairaAmount: 5_000 } });
     const make = async (body: Record<string, unknown>) => (await call({ method: "POST", url: "/parties", headers: asBrand(t.admin, t.brand), payload: body })).json().id as string;
-    const prized = [await make(freeParty({ entryKobo: kobo(200) })), await make(freeParty({ funding: "host", hostPoolKobo: kobo(1_000), maxPlayers: 4 })), await make(goodsParty())];
+    const prized = [await make(freeParty({ funding: "host", hostPoolKobo: kobo(1_000), maxPlayers: 4 })), await make(goodsParty())];
     for (const u of [t.owner, t.admin, t.host, t.viewer]) {
       await call({ method: "POST", url: "/wallet/dev-topup", headers: as(u), payload: { nairaAmount: 1_000 } });
       for (const id of prized) {
         const r = await join(u, id);
-        expect([r.statusCode, r.json().error], `${u.handle} ${id}`).toEqual([403, "brand_team_member"]);
+        // Its owner, admins and hosts are its host team and never play any of its parties; a viewer is barred from the prized ones.
+        expect([r.statusCode, r.json().error], `${u.handle} ${id}`).toEqual([403, u === t.viewer ? "brand_team_member" : "seen_the_questions_cannot_play"]);
       }
       expect(await db.select().from(partyPlayers).where(eq(partyPlayers.userId, u.id))).toEqual([]);
     }
     expect((await join(t.viewer, await make(freeParty()))).statusCode).toBe(201);
     // Another brand's prize party is no business of this team's.
     const other = await team({ verified: true });
-    const theirs = (await call({ method: "POST", url: "/parties", headers: asBrand(other.admin, other.brand), payload: freeParty({ entryKobo: kobo(200) }) })).json().id;
+    await call({ method: "POST", url: "/wallet/dev-topup", headers: asBrand(other.owner, other.brand), payload: { nairaAmount: 5_000 } });
+    const theirs = (await call({ method: "POST", url: "/parties", headers: asBrand(other.admin, other.brand), payload: freeParty({ funding: "host", hostPoolKobo: kobo(1_000), maxPlayers: 4 }) })).json().id;
     expect((await join(t.viewer, theirs)).statusCode).toBe(201);
   });
 

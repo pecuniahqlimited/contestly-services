@@ -27,8 +27,8 @@ const refundsTo = (userId: string, partyId: string) => db.select({ kind: ledgerA
 /** A sealed party: the host sits in it, pays their own entry and is in its chat, as POST /parties does. */
 async function party(host: User, opts: { entryKobo?: number; startsAt?: Date; status?: "open" | "live" | "finished" } = {}) {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: "Cancel test", brief: "general knowledge", category: "General knowledge", entryKobo: opts.entryKobo ?? 0,
-    maxPlayers: 10, funding: "pooled", split: [100], status: opts.status ?? "open", startsAt: opts.startsAt ?? inMinutes(60), questionsStatus: "ready",
+    createdByUserId: host.id, title: "Cancel test", category: "General knowledge", entryKobo: opts.entryKobo ?? 0,
+    maxPlayers: 10, funding: "pooled", split: [100], status: opts.status ?? "open", startsAt: opts.startsAt ?? inMinutes(60),
   }).returning();
   if (p.entryKobo) await fund(host, "cash", p.entryKobo, `host:${p.id}`);
   await db.transaction(async (tx) => {

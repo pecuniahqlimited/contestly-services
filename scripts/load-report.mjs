@@ -10,7 +10,6 @@ import { fileURLToPath } from "node:url";
 
 const SAMPLE_LABELS = {
   createMs: "Create a party (API)",
-  generateMs: "Party created → questions ready",
   joinMs: "Join a party (API)",
   connectMs: "Connect to the party room",
   questionLagMs: "Question opened → reaches a player",
@@ -58,8 +57,7 @@ export function formatSummary(s) {
     "| | count | of | |",
     "|---|---:|---:|---:|",
     `| Parties created | ${c.partiesCreated ?? 0} | ${st.parties} | ${pct(c.partiesCreated, st.parties)} |`,
-    `| Parties with questions ready in time | ${c.partiesReady ?? 0} | ${c.partiesCreated ?? 0} | ${pct(c.partiesReady, c.partiesCreated)} |`,
-    `| Players seated (host + joins) | ${(c.joined ?? 0) + (c.partiesCreated ?? 0)} | ${players} | ${pct((c.joined ?? 0) + (c.partiesCreated ?? 0), players)} |`,
+    `| Players seated | ${c.joined ?? 0} | ${players} | ${pct(c.joined, players)} |`,
     `| Players connected to their room | ${c.connected ?? 0} | ${players} | ${pct(c.connected, players)} |`,
     `| Parties split across several rooms (must be 0) | ${c.partiesSplit ?? 0} | ${c.partiesCreated ?? 0} | ${pct(c.partiesSplit, c.partiesCreated)} |`,
     `| Questions received | ${c.questionsReceived ?? 0} | ${expectedQuestions} | ${pct(c.questionsReceived, expectedQuestions)} |`,

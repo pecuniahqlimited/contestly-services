@@ -35,21 +35,6 @@ export const adminPartiesQuerySchema = z.object({
 /** "Recently finished" when no status is given: this many days. */
 export const ADMIN_RECENT_PARTY_DAYS = 7;
 
-export const ADMIN_QUESTION_VIEWS = ["pending_review", "retired", "flagged"] as const;
-export const adminQuestionsQuerySchema = z.object({
-  /** pending_review: voided in a room, out of retrieval until reviewed; retired; flagged: any flag at all. */
-  view: z.enum(ADMIN_QUESTION_VIEWS).default("pending_review"),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-});
-
-/** An edit is re-checked (verify, safety, dedupe) before it replaces the bank question. `claim` is the fact it tests, for the verifier. */
-export const adminEditQuestionSchema = z.object({
-  payload: z.record(z.unknown()),
-  explanation: z.string().max(500).optional(),
-  claim: z.string().trim().min(3).max(500),
-  reason: reasonSchema,
-});
-
 export const adminActionsQuerySchema = z.object({ targetType: z.string().optional(), targetId: z.string().optional(), limit: z.coerce.number().int().min(1).max(200).default(50) });
 
 // ---------------------------------------------------------------- responses
@@ -105,12 +90,13 @@ export const adminLedgerPageSchema = z.object({
 export type AdminLedgerPage = z.infer<typeof adminLedgerPageSchema>;
 
 export const adminPartyRowSchema = z.object({
-  id: uuid, title: z.string(), status: z.string(), mode: z.string(), visibility: z.string(), startsAt: iso, endedAt: isoOrNull,
+  id: uuid, title: z.string(), status: z.string(), visibility: z.string(), startsAt: iso, endedAt: isoOrNull,
   /** Shown as host (a brand from row 8); createdBy is who clicked create. */
   host: personSchema, createdBy: personSchema,
   playerCount: z.number().int(), maxPlayers: z.number().int(),
   entryKobo: z.number().int(), funding: z.string(), prizeKind: z.string(), hostPoolKobo: z.number().int(),
-  questionsStatus: z.string(),
+  /** The platform fee the host paid on top of the cash prize (ADR 0020 §6). */
+  feeKobo: z.number().int(),
 });
 export type AdminPartyRow = z.infer<typeof adminPartyRowSchema>;
 export const adminPartiesResponseSchema = z.object({ parties: z.array(adminPartyRowSchema) });
@@ -125,10 +111,10 @@ export const adminActionsResponseSchema = z.object({ actions: z.array(adminActio
 export const adminPartyDetailSchema = z.object({
   party: adminPartyRowSchema.extend({ split: z.array(z.number().int()), limits: z.unknown(), questionCount: z.number().int(), questionSeconds: z.number().int(), category: z.string() }),
   players: z.array(z.object({ person: personSchema, isGuest: z.boolean(), banned: z.boolean(), joinedAt: iso, score: z.number().int().nullable(), rank: z.number().int().nullable(), prizeKobo: z.number().int().nullable() })),
-  /** The set's state only: counts and statuses, never question content. */
-  questions: z.object({ status: z.string(), error: z.string().nullable(), total: z.number().int(), played: z.number().int(), voided: z.number().int(), flags: z.number().int() }),
+  /** The set's counts only, never question content (a voided or inappropriate one is in Flagged questions). */
+  questions: z.object({ total: z.number().int(), played: z.number().int(), voided: z.number().int(), flags: z.number().int() }),
   settlement: z.object({
-    /** Money this party moved, by ledger entry type (entries, refunds, prizes, rake, host fund). */
+    /** Money this party moved, by ledger entry type (the host's fund and fee, prizes, refunds; entries and rake while switched on). */
     byType: z.array(z.object({ type: z.string(), totalKobo: z.number().int(), entries: z.number().int() })),
     fulfilments: z.array(z.object({ place: z.number().int(), winner: personSchema, prizeText: z.string(), status: z.string() })),
   }),
@@ -139,47 +125,36 @@ export type AdminPartyDetail = z.infer<typeof adminPartyDetailSchema>;
 /** POST /admin/parties/:id/cancel: queued for the worker (refunds go through its cancel path), or already done. */
 export const adminCancelResponseSchema = z.object({ status: z.enum(["cancelling", "cancelled"]), replayed: z.boolean() });
 
-const flagTallySchema = z.record(z.number().int());
-export const adminQuestionRowSchema = z.object({
-  id: uuid, format: z.string(), status: z.string(), categoryTag: z.string(), origin: z.string(),
-  flagCount: z.number().int(), flags: flagTallySchema, voids: z.number().int(),
-  retiredReason: z.string().nullable(), retiredAt: isoOrNull,
-  timesPlayed: z.number().int(), timesAnswered: z.number().int(), correctPct: z.number().nullable(),
-  /** Null while a party that hasn't started holds this question: nobody sees a sealed set (or another host's drafts) before start. */
-  payload: z.record(z.unknown()).nullable(),
-  inUnstartedParty: z.boolean(),
-  createdAt: iso,
+/**
+ * Flagged questions (ADR 0020 §8): party questions players flagged during play, newest flag first. flagged: any flag;
+ * voided: taken out of scoring by flags. Content and the host's right answer included: admins only, and only ever
+ * after the question was played. Acting on the host (warn, suspend, ban) is the moderation queue's party_question item.
+ */
+export const ADMIN_FLAGGED_VIEWS = ["flagged", "voided"] as const;
+export const adminFlaggedQuestionsQuerySchema = z.object({
+  view: z.enum(ADMIN_FLAGGED_VIEWS).default("flagged"),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
 });
-export type AdminQuestionRow = z.infer<typeof adminQuestionRowSchema>;
-export const adminQuestionsResponseSchema = z.object({ questions: z.array(adminQuestionRowSchema) });
-
-export const adminQuestionDetailSchema = z.object({
-  question: adminQuestionRowSchema.extend({ explanation: z.string().nullable(), difficulty: z.number(), difficultySource: z.string(), sourceChunkId: z.string().nullable() }),
-  /** Every void in a room: the party, when, and the tally against the threshold. */
-  voidEvents: z.array(z.object({ partyId: uuid, partyTitle: z.string(), at: iso, detail: z.unknown() })),
-  /** The generation record (brief, spec, sources, scores) and who approved it: the automated gate (sealed) or a curate host. */
-  generation: z.array(z.object({
-    partyId: uuid, brief: z.string(), spec: z.unknown(), draft: z.unknown(),
-    sourceChunk: z.object({ id: uuid, text: z.string() }).nullable(),
-    verify: z.unknown(), dedupe: z.unknown(), difficulty: z.unknown(), safety: z.unknown(), outcome: z.string(),
-    /** The provider and model that wrote the draft and the one that checked it (null for records from before ADR 0016, the mocks included). */
-    generatedBy: z.object({ provider: z.string(), model: z.string() }).nullable(),
-    verifiedBy: z.object({ provider: z.string(), model: z.string(), cached: z.boolean().optional() }).nullable(),
-    /** What verification found: the verdict and the sources behind it (URLs, with titles where the provider gave them). */
-    verdict: z.string().nullable(),
-    sources: z.array(z.object({ url: z.string(), title: z.string().optional() })),
-    /** Checked from a model's knowledge with no sources (the free dev profile, ADR 0016): never a production verdict. */
-    checkedWithoutSources: z.boolean(),
-    approvedBy: z.union([z.object({ kind: z.literal("gate") }), z.object({ kind: z.literal("host"), person: personSchema })]),
-    createdAt: iso,
-  })),
-  reviews: z.array(z.object({ id: uuid, status: z.string(), reason: z.string(), admin: personSchema, edit: z.unknown(), verify: z.unknown(), safety: z.unknown(), dedupe: z.unknown(), createdAt: iso, judgedAt: isoOrNull })),
-  actions: z.array(adminActionSchema),
+export const adminFlaggedQuestionSchema = z.object({
+  id: uuid,
+  party: z.object({ id: uuid, title: z.string(), status: z.string() }),
+  host: personSchema,
+  idx: z.number().int(),
+  status: z.string(),
+  question: z.string(),
+  options: z.array(z.string()),
+  correctIndex: z.number().int(),
+  explanation: z.string().nullable(),
+  /** Flags by reason (wrong_answer, inappropriate, …). */
+  flags: z.record(z.number().int()),
+  /** The void's tally against its threshold, when flags voided it. */
+  voided: z.object({ at: iso, detail: z.unknown() }).nullable(),
+  lastFlaggedAt: iso,
+  /** Its moderation queue item, when it was voided or flagged inappropriate. */
+  moderationItemId: uuid.nullable(),
 });
-export type AdminQuestionDetail = z.infer<typeof adminQuestionDetailSchema>;
-
-/** POST /admin/questions/:id/edit: the review it opened; the questions service judges it. */
-export const adminQuestionReviewResponseSchema = z.object({ reviewId: uuid, status: z.literal("pending") });
+export type AdminFlaggedQuestion = z.infer<typeof adminFlaggedQuestionSchema>;
+export const adminFlaggedQuestionsResponseSchema = z.object({ questions: z.array(adminFlaggedQuestionSchema) });
 
 /** Valkey channel for admin events the rooms act on (a ban removes that user from any room). */
 /** The base name; publish and subscribe with @contestly/queue's ADMIN_EVENTS_CHANNEL, which carries PUBSUB_PREFIX. */

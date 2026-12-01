@@ -1,5 +1,7 @@
 # ADR 0007: One thread model for party chat, messages and crews; writes through the rooms
 
+Superseded in part by ADR 0020 (28 Nov 2026): voice-note transcription (the `Transcriber` and the transcript into the moderation queue) goes; a voice note is moderated only when someone reports it. The rest stands.
+
 Status: accepted (Oct 2026). Row 6a, chat.
 
 ## Context

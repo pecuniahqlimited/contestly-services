@@ -6,8 +6,8 @@
  * 2. Report: a line reported by enough people is held, leaves every screen (MSG.chatHidden) and history; the
  *    queue shows it with its snapshot and context; an admin removes it and warns its author, who sees the
  *    notice; reporters hear "action taken".
- * 3. Ban: the banned screen's category, the worker cancels and refunds their hosted open party and refunds their
- *    seat in another; the wallet takes no entry. A suspension that runs out is lifted by the worker's sweep.
+ * 3. Ban: the banned screen's category, the worker cancels their hosted open party (the prize they put up comes back)
+ *    and frees their seat in another. A suspension that runs out is lifted by the worker's sweep.
  * 4. Names: a slur in a handle or a party title is refused; a milder word in a name is masked.
  *
  * TEST-ONLY. Run with the stack up (npm run infra:up && npm run dev): npm run sim:safety
@@ -17,7 +17,7 @@ import { Client, type Room } from "colyseus.js";
 import { eq } from "drizzle-orm";
 import { db, users } from "@contestly/db";
 import { DEFAULT_SAFETY_CONFIG, MSG, PARTY_ROOM, kobo } from "@contestly/shared";
-import { putBack, RT, api, call, failureCount, inMinutes, makeContacts, ok, sendChallenge, sleep, waitFor, walletTotal } from "./sim-lib.js";
+import { putBack, RT, api, call, failureCount, hostCashPrize, makeContacts, ok, partyBody, sendChallenge, sleep, waitFor, walletTotal } from "./sim-lib.js";
 
 const tag = randomBytes(2).toString("hex");
 const handle = (n: string) => `ss${tag}_${n}`;
@@ -28,9 +28,7 @@ for (const h of [HOST, A, B, C, D, E, F, ADMIN]) {
   ids.set(h, (await api(h, "GET", "/me")).id);
 }
 const id = (h: string) => ids.get(h)!;
-const freeParty = (host: string, title: string, extra: Record<string, unknown> = {}) => api(host, "POST", "/parties", {
-  title, brief: "Nigerian general knowledge", entryKobo: 0, maxPlayers: 8, funding: "pooled", split: "winner", startsAt: inMinutes(30), questionCount: 3, secondsPerQuestion: 5, ...extra,
-});
+const freeParty = (host: string, title: string, extra: Record<string, unknown> = {}) => api(host, "POST", "/parties", partyBody(title, { maxPlayers: 8, visibility: "public", ...extra }));
 
 // ---- 1. block and mute ---------------------------------------------------------------------
 
@@ -54,7 +52,7 @@ for (const h of [HOST, A, B, C, D]) {
   const room = await new Client(RT).joinOrCreate(PARTY_ROOM, { partyId: shared.id, devUser: h });
   room.onMessage(MSG.chatMessage, (m: { text: string | null; id: string }) => heard[h].push(m.text ?? ""));
   room.onMessage(MSG.chatHidden, (m: { messageId: string }) => hidden[h].push(m.messageId));
-  for (const t of [MSG.chatAck, MSG.phase, MSG.presence, MSG.seats, MSG.questionsStatus, MSG.error, MSG.question, MSG.reveal, MSG.standings]) room.onMessage(t, () => {});
+  for (const t of [MSG.chatAck, MSG.phase, MSG.presence, MSG.seats, MSG.error, MSG.question, MSG.reveal, MSG.standings]) room.onMessage(t, () => {});
   rooms[h] = room;
 }
 const say = (h: string, text: string) => rooms[h].send(MSG.chat, { clientMsgId: randomUUID(), text });
@@ -107,23 +105,22 @@ for (const r of Object.values(rooms)) await r.leave().catch(() => {});
 // ---- 3. ban and suspension -----------------------------------------------------------------
 
 await api(E, "POST", "/wallet/dev-topup", { nairaAmount: 1000 });
-await api(F, "POST", "/wallet/dev-topup", { nairaAmount: 1000 });
-const staked = await freeParty(E, `Emeka's staked ${tag}`, { entryKobo: kobo(100), maxPlayers: 4 });
+const eBefore = await walletTotal(E);
+const staked = await freeParty(E, `Emeka's prize ${tag}`, { ...hostCashPrize(kobo(500)), maxPlayers: 4 });
+ok((await walletTotal(E)) < eBefore, "emeka's prize for his party is held from his wallet");
 await api(F, "POST", `/parties/${staked.id}/join`);
-const elsewhere = await freeParty(HOST, `Host's staked ${tag}`, { entryKobo: kobo(100), maxPlayers: 4 });
+const elsewhere = await freeParty(HOST, `Host's party ${tag}`, { maxPlayers: 4 });
 await api(E, "POST", `/parties/${elsewhere.id}/join`);
-const [fBefore, eBefore] = [await walletTotal(F), await walletTotal(E)];
 
 await api(ADMIN, "POST", `/admin/users/${id(E)}/ban`, { reason: "sim: scamming", category: "spam_scam" });
 const screen = await call(E, "GET", "/me");
 ok(screen.status === 403 && screen.body.error === "account_banned" && screen.body.details.category === "spam_scam" && screen.body.details.until === null, "the banned screen gets the category, no end date");
 const cancelled = await waitFor(async () => ((await api(HOST, "GET", `/parties/${staked.id}`)).status === "cancelled" ? true : null), { tries: 40, everyMs: 500 });
 ok(!!cancelled, "the worker cancels their hosted open party");
-ok((await walletTotal(F)) === fBefore + kobo(100), "and its player's entry comes back");
 const left = await waitFor(async () => ((await api(HOST, "GET", `/parties/${elsewhere.id}`)).players.some((p: { id: string }) => p.id === id(E)) ? null : true), { tries: 40, everyMs: 500 });
 ok(!!left, "their seat in someone else's open party is freed");
 await api(ADMIN, "POST", `/admin/users/${id(E)}/unban`, { reason: "sim: done" });
-ok((await walletTotal(E)) === eBefore + kobo(200), "both their entries came back (their own party's and the seat); nothing was confiscated");
+ok((await walletTotal(E)) === eBefore, "the prize they put up came back; nothing was confiscated");
 
 await api(ADMIN, "POST", `/admin/users/${id(D)}/suspend`, { reason: "sim: cool off", hours: 1, category: "harassment" });
 const suspended = await call(D, "GET", "/me");
@@ -137,11 +134,10 @@ ok(!!lifted, "and the worker's sweep lifts it");
 // ---- 4. names ------------------------------------------------------------------------------
 
 ok((await call(F, "POST", "/me", { displayName: "Funke", handle: `nyamiri_${tag}` })).body.error === "name_not_allowed", "a slur in a handle is refused");
-ok((await call(F, "POST", "/parties", { title: "Shege quiz", brief: "anything", entryKobo: 0, maxPlayers: 4, funding: "pooled", split: "winner" })).body.error === "name_not_allowed", "and in a party title");
+ok((await call(F, "POST", "/parties", partyBody("Shege quiz"))).body.error === "name_not_allowed", "and in a party title");
 ok((await api(F, "POST", "/me", { displayName: "Mumu Funke", handle: F })).displayName === "M*** Funke", "a milder word in a name is masked");
 
 const failed = failureCount();
 console.log(failed ? `\n${failed} check(s) failed` : "\nsafety sim passed");
-// Admin config this sim changed (the AI routing, if it wasn't on the sims' profile) goes back as it was.
 await putBack();
 process.exit(failed ? 1 : 0);

@@ -1,16 +1,16 @@
 /**
- * Challenges (ADR 0019): a party made through POST /parties with `challenge`, to people the DM rule lets you
- * message. The preset is the builder's defaults; the card's state is what each person sees in their DM; the ranges
- * are admin config. Nothing here leads with money.
+ * Challenges (ADR 0019 as amended by ADR 0020 decision 13): a Climb head-to-head. The challenger dares people to
+ * beat a run they played today; each invitee plays that same run (the same rounds, words included) once, any time
+ * before the invite expires. Free only. Challenge runs never count towards Climb points, the daily best, the streak
+ * or any board; they count for head-to-head and the feed. Nothing here leads with money.
  */
 import { z } from "zod";
-import { CATEGORIES } from "./categories.js";
 import { personSchema } from "./person.js";
 import { reasonSchema } from "./admin.js";
 
 // ---- config ----------------------------------------------------------------------------
 
-/** An admin-set range for something the challenger picks, with the default the preset offers. */
+/** An admin-set range for something the challenger picks, with the default the app offers. */
 const pickRangeSchema = (outerMin: number, outerMax: number) => z.object({
   min: z.number().int().min(outerMin).max(outerMax),
   max: z.number().int().min(outerMin).max(outerMax),
@@ -18,182 +18,162 @@ const pickRangeSchema = (outerMin: number, outerMax: number) => z.object({
 }).refine((r) => r.min <= r.default && r.default <= r.max, { message: "min ≤ default ≤ max" });
 export type PickRange = { min: number; max: number; default: number };
 
-/** app_config "challenges": how long an invite waits for an answer, and how long the lobby waits once someone accepts. */
+/** app_config "challenges": how long an invitee has to play the run. */
 export const challengeConfigSchema = z.object({
-  /** Minutes an invite stays open before it expires (1–48 hours by default). */
+  /** Minutes an invite stays open (1–48 hours by default). */
   inviteExpiryMinutes: pickRangeSchema(10, 7 * 24 * 60),
-  /** Minutes the lobby waits after the first accept (5–60 by default). */
-  joinWindowMinutes: pickRangeSchema(1, 120),
 });
 export type ChallengeConfig = z.infer<typeof challengeConfigSchema>;
 export const DEFAULT_CHALLENGE_CONFIG: ChallengeConfig = {
   inviteExpiryMinutes: { min: 60, max: 48 * 60, default: 24 * 60 },
-  joinWindowMinutes: { min: 5, max: 60, default: 10 },
 };
 /** PUT /admin/challenges/config { config, reason }: logged with the reason. */
 export const adminChallengeConfigUpdateSchema = z.object({ config: challengeConfigSchema, reason: reasonSchema });
 
-/** A challenge needs this many players in the room to go ahead. */
-export const CHALLENGE_MIN_PLAYERS = 2;
 /** The most people one challenge asks. */
 export const CHALLENGE_MAX_INVITEES = 19;
 export const CHALLENGE_MESSAGE_MAX_CHARS = 140;
-/** The preset's quick length. */
-export const CHALLENGE_PRESET_QUESTIONS = 5;
 
 // ---- errors ----------------------------------------------------------------------------
 
 /** 403: this person can't be challenged (the DM rule refuses, blocked, a brand, a guest, banned). details: { userId }. */
 export const CANNOT_CHALLENGE = "cannot_challenge";
-/** 422: the expiry or join window is outside the admin's range. details: { field, min, max }. */
+/** 422: the expiry is outside the admin's range. details: { field, min, max }. */
 export const CHALLENGE_OUT_OF_RANGE = "challenge_out_of_range";
-/** 422: what a challenge can't be. details: { reason }. */
-export const CHALLENGE_NOT_ALLOWED = "challenge_not_allowed";
-export const CHALLENGE_REFUSALS = ["as_brand", "curate", "stakes", "crew", "invite_list"] as const;
-/** 409: the invite expired, or the join window closed, before this answer. */
+/**
+ * 422: this run can't be a challenge. details: { reason }: not_ended (still being played), not_today (played on an
+ * earlier Lagos day), challenge_run (itself a challenge run).
+ */
+export const CHALLENGE_RUN_NOT_ALLOWED = "challenge_run_not_allowed";
+export const CHALLENGE_RUN_REFUSALS = ["not_ended", "not_today", "challenge_run"] as const;
+/** 409: the invite expired before this answer. */
 export const CHALLENGE_EXPIRED = "challenge_expired";
-/** 409: already answered the other way. details: { answer }. */
+/** 409: already played or declined. details: { answer }. */
 export const CHALLENGE_ANSWERED = "challenge_answered";
-/** 409: a challenge is joined by accepting it (POST /challenges/:partyId/accept), not through /join or extra invites. */
-export const CHALLENGE_ACCEPT_REQUIRED = "challenge_accept_required";
 /** 429: the daily send limit (social config challengesPerDay). */
 export const TOO_MANY_CHALLENGES = "too_many_challenges";
 
-/** The party chat's line when a challenge ends without being played, and the card's line on a decline. */
-export const CHALLENGE_EXPIRED_MESSAGE = "Challenge expired.";
+/** The card's line on a decline. */
 export const CHALLENGE_DECLINED_LINE = "Not this time";
 
 // ---- creating ---------------------------------------------------------------------------
 
-/** A challenge's party chat opens with who challenged whom ("Ada challenged Kemi, Tolu and Zee"), not the private party's share line. */
-export function challengeOpeningLine(challengerName: string, inviteeNames: readonly string[]): string {
-  const names = inviteeNames.length > 1 ? `${inviteeNames.slice(0, -1).join(", ")} and ${inviteeNames.at(-1)}` : (inviteeNames[0] ?? "");
-  return `${challengerName} challenged ${names}`;
-}
-
-/** POST /parties `challenge`: who, how long the invite waits, how long the lobby waits once someone accepts. */
-export const challengeFieldsSchema = z.object({
+/** POST /challenges: dare these people to beat one of your runs from today. The expiry defaults to the admin's default. */
+export const createChallengeSchema = z.object({
+  runId: z.string().uuid(),
   invitees: z.array(z.string().uuid()).min(1).max(CHALLENGE_MAX_INVITEES).refine((ids) => new Set(ids).size === ids.length, { message: "each invitee once" }),
-  inviteExpiresInMinutes: z.number().int(),
-  joinWindowMinutes: z.number().int(),
+  inviteExpiresInMinutes: z.number().int().optional(),
   message: z.string().trim().min(1).max(CHALLENGE_MESSAGE_MAX_CHARS).optional(),
 });
-export type ChallengeFields = z.infer<typeof challengeFieldsSchema>;
+export type CreateChallengeInput = z.infer<typeof createChallengeSchema>;
 
-/** The field outside its range, or null: the server's check, and the builder's explanation. */
-export function challengeRangeProblem(f: Pick<ChallengeFields, "inviteExpiresInMinutes" | "joinWindowMinutes">, cfg: ChallengeConfig) {
-  for (const [field, value, range] of [["inviteExpiresInMinutes", f.inviteExpiresInMinutes, cfg.inviteExpiryMinutes], ["joinWindowMinutes", f.joinWindowMinutes, cfg.joinWindowMinutes]] as const) {
-    if (value < range.min || value > range.max) return { field, min: range.min, max: range.max };
-  }
-  return null;
+/** The expiry outside its range, or null: the server's check, and the app's explanation. */
+export function challengeRangeProblem(minutes: number, cfg: ChallengeConfig) {
+  const range = cfg.inviteExpiryMinutes;
+  return minutes < range.min || minutes > range.max ? { field: "inviteExpiresInMinutes" as const, min: range.min, max: range.max } : null;
 }
-
-// ---- the preset ------------------------------------------------------------------------
-
-export const challengePresetQuerySchema = z.object({
-  userIds: z.string().transform((s) => s.split(",").map((x) => x.trim()).filter(Boolean)).pipe(z.array(z.string().uuid()).min(1).max(CHALLENGE_MAX_INVITEES)),
-});
-export const CHALLENGE_TOPIC_REASONS = ["shared_lane", "last_party", "their_recent"] as const;
-export type ChallengeTopicReason = (typeof CHALLENGE_TOPIC_REASONS)[number];
-/** A topic to start from: the brief the builder fills in, and why it's suggested ("You both like it"). */
-export const challengeTopicSchema = z.object({
-  reason: z.enum(CHALLENGE_TOPIC_REASONS),
-  label: z.string(),
-  brief: z.string(),
-  category: z.enum(CATEGORIES).nullable(),
-});
-export type ChallengeTopic = z.infer<typeof challengeTopicSchema>;
-/** GET /challenges/preset?userIds=a,b: the builder's defaults for a challenge. Creates nothing. */
-export const challengePresetSchema = z.object({
-  invitees: z.array(z.object({ person: personSchema, canChallenge: z.boolean() })),
-  topics: z.array(challengeTopicSchema),
-  /** A createPartySchema body to start from (title, brief, 5 questions, free, private, sealed), minus `challenge`. No category: inferred from the brief. */
-  party: z.object({
-    title: z.string(), brief: z.string(), category: z.enum(CATEGORIES).optional(), questionCount: z.number().int(), entryKobo: z.literal(0),
-    funding: z.literal("pooled"), visibility: z.literal("private"), mode: z.literal("sealed"), maxPlayers: z.number().int(), split: z.string(),
-  }),
-  challenge: z.object({ inviteExpiresInMinutes: z.number().int(), joinWindowMinutes: z.number().int() }),
-  ranges: challengeConfigSchema,
-});
-export type ChallengePreset = z.infer<typeof challengePresetSchema>;
 
 // ---- the card --------------------------------------------------------------------------
 
 /**
- * An invitee's answer. no_answer: never answered before the invite expired (or the window closed); no_show: accepted,
- * but not in the lobby when the window closed; left: accepted, then left before the start.
+ * The states, for an invitee's answer and for the card: pending (not played yet, before the expiry), accepted (their
+ * challenge run is going), declined, finished (their run ended), expired (the invite ran out unplayed; the worker
+ * records it at the expiry, and a read past the expiry says so even before it has).
  */
-export const CHALLENGE_ANSWERS = ["pending", "accepted", "declined", "no_answer", "no_show", "left"] as const;
-export type ChallengeAnswer = (typeof CHALLENGE_ANSWERS)[number];
-/** How a challenge ended without being played, kept on it: nobody (enough) came, or everyone said no. */
-export const CHALLENGE_ENDINGS = ["expired", "declined"] as const;
-export type ChallengeEnding = (typeof CHALLENGE_ENDINGS)[number];
+export const CHALLENGE_STATES = ["pending", "accepted", "declined", "finished", "expired"] as const;
+export type ChallengeState = (typeof CHALLENGE_STATES)[number];
+export const CHALLENGE_ANSWERS = CHALLENGE_STATES;
+export type ChallengeAnswer = ChallengeState;
+
+/** An invitee's answer, from what's stored: declined, the run they started (and whether it's still going), the expiry. */
+export function challengeAnswer(i: { declined: boolean; expired: boolean; run: { active: boolean } | null }, expiresAt: Date, now: Date): ChallengeAnswer {
+  if (i.declined) return "declined";
+  if (i.run) return i.run.active ? "accepted" : "finished";
+  return i.expired || now >= expiresAt ? "expired" : "pending";
+}
 
 /**
- * The card, from the viewer's side: pending (time left to answer), accepted (the join countdown and who's in),
- * live, finished, expired (it ended unplayed: nobody accepted in time, or too few came), declined (everyone said no,
- * or the viewer did), cancelled (the challenger called it off), and the viewer's own ends: no_answer (they never
- * answered in time), no_show (they accepted but weren't in the lobby when the window closed), left (they accepted,
- * then left before the start).
+ * The challenge's own state, as the challenger sees it: pending while anyone may still play or is playing; then
+ * finished if anyone finished, declined if everyone declined, else expired.
  */
-export const CHALLENGE_STATES = ["pending", "accepted", "live", "finished", "expired", "declined", "cancelled", "no_answer", "no_show", "left"] as const;
-export type ChallengeState = (typeof CHALLENGE_STATES)[number];
-
-export interface ChallengeStateInput {
-  partyStatus: "open" | "live" | "finished" | "cancelled";
-  ending: ChallengeEnding | null;
-  windowOpen: boolean;
-  inviteExpiresAt: Date;
-  /** The viewer's own answer when they're an invitee. */
-  myAnswer: ChallengeAnswer | null;
-  now: Date;
-}
-/** The one place the card's state is decided. */
-export function challengeState(c: ChallengeStateInput): ChallengeState {
-  // The viewer's own answer ended it for them, whatever the party did next.
-  if (c.myAnswer === "declined" || c.myAnswer === "left" || c.myAnswer === "no_answer" || c.myAnswer === "no_show") return c.myAnswer;
-  if (c.partyStatus === "live") return "live";
-  if (c.partyStatus === "finished") return "finished";
-  if (c.partyStatus === "cancelled") return c.ending ?? "cancelled";
-  const ranOut = c.now >= c.inviteExpiresAt;
-  // Their invite ran out before the job that records it ran.
-  if (c.myAnswer === "pending" && ranOut) return "no_answer";
-  if (c.windowOpen) return "accepted";
-  return ranOut ? "expired" : "pending";
+export function challengeState(answers: readonly ChallengeAnswer[]): ChallengeState {
+  if (answers.some((a) => a === "pending" || a === "accepted")) return "pending";
+  if (answers.some((a) => a === "finished")) return "finished";
+  return answers.length && answers.every((a) => a === "declined") ? "declined" : "expired";
 }
 
+/** A run's result as the card shows it: how far it got, its points, and how long it took (start to end). */
+export const challengeResultSchema = z.object({ stagesCleared: z.number().int(), points: z.number().int(), timeMs: z.number().int() });
+export type ChallengeResult = z.infer<typeof challengeResultSchema>;
+
+/** Who did better: the challenger's run against an invitee's. More points, then less total time; equal in both is a tie. */
+export function challengeOutcome(challenger: Pick<ChallengeResult, "points" | "timeMs">, invitee: Pick<ChallengeResult, "points" | "timeMs">): "challenger" | "invitee" | "tie" {
+  if (invitee.points !== challenger.points) return invitee.points > challenger.points ? "invitee" : "challenger";
+  if (invitee.timeMs !== challenger.timeMs) return invitee.timeMs < challenger.timeMs ? "invitee" : "challenger";
+  return "tie";
+}
+
+/**
+ * GET /challenges/:id, for the challenger and the people asked (404 for anyone else). A viewer who hasn't played sees
+ * who has finished, never scores (null): the challenger always sees them; an invitee once their own run has ended.
+ */
 export const challengeCardSchema = z.object({
-  partyId: z.string().uuid(),
-  title: z.string(),
+  id: z.string().uuid(),
   message: z.string().nullable(),
   challenger: personSchema,
-  /** The equal entry each player pays (0: bragging rights). */
-  entryKobo: z.number().int(),
+  /** How many stages the run has (the ladder it was played on). */
+  stageCount: z.number().int(),
+  /** The challenger's run; null until the viewer has played. */
+  challengerResult: challengeResultSchema.nullable(),
   state: z.enum(CHALLENGE_STATES),
   /** The server's clock, so time left is counted from the same now. */
   now: z.string().datetime(),
-  inviteExpiresAt: z.string().datetime(),
-  joinWindowMinutes: z.number().int(),
-  /** Once someone accepted: when the lobby stops waiting. */
-  joinClosesAt: z.string().datetime().nullable(),
-  invitees: z.array(z.object({ person: personSchema, answer: z.enum(CHALLENGE_ANSWERS), answeredAt: z.string().datetime().nullable() })),
-  /** Who's connected to the lobby right now (never claimed: the room's own presence). */
-  inLobby: z.array(z.string().uuid()),
-  you: z.object({ role: z.enum(["challenger", "invitee"]), answer: z.enum(CHALLENGE_ANSWERS).nullable(), canAnswer: z.boolean() }),
+  expiresAt: z.string().datetime(),
+  invitees: z.array(z.object({
+    person: personSchema,
+    answer: z.enum(CHALLENGE_ANSWERS),
+    /** Their run once finished; null before, and until the viewer has played. */
+    result: challengeResultSchema.nullable(),
+  })),
+  you: z.object({
+    role: z.enum(["challenger", "invitee"]),
+    /** The invitee's own answer; null for the challenger. */
+    answer: z.enum(CHALLENGE_ANSWERS).nullable(),
+    /** Pending and in time: POST /challenges/:id/play starts the run, /decline says no. */
+    canPlay: z.boolean(),
+    /** The viewer's challenge run (playing or played): follow it at GET /climb/runs/:id. */
+    runId: z.string().uuid().nullable(),
+  }),
 });
 export type ChallengeCard = z.infer<typeof challengeCardSchema>;
 
 /** A challenge's card, the API path (relative to the API's base): GET it for the whole card. */
-export const challengeCardPath = (partyId: string) => `/challenges/${partyId}`;
+export const challengeCardPath = (id: string) => `/challenges/${id}`;
 
 /**
- * A party's challenge flag (GET /parties/:id, which the lobby and the result read too): the card's state from the
- * viewer's side and where the whole card is, or null for an ordinary party. The card itself answers only the
- * challenger and the people asked; anyone else gets the challenge's own state here and a 404 there.
+ * A challenge card line's flag (the `challenge` on a chat line of kind challenge_card): which challenge, its state
+ * from the viewer's side (an invitee's own answer, else the challenge's state), and where the whole card is. Null on
+ * every other line.
  */
-export const partyChallengeFlagSchema = z.object({ state: z.enum(CHALLENGE_STATES), cardUrl: z.string() });
-export type PartyChallengeFlag = z.infer<typeof partyChallengeFlagSchema>;
+export const challengeCardFlagSchema = z.object({ id: z.string().uuid(), state: z.enum(CHALLENGE_STATES), cardUrl: z.string() });
+export type ChallengeCardFlag = z.infer<typeof challengeCardFlagSchema>;
 
-/** POST /challenges/:partyId/accept | decline. Accept: seated (the entry charged, if any); a repeat is replayed. */
-export const challengeReplySchema = z.object({ answer: z.enum(["accepted", "declined"]), replayed: z.boolean(), card: challengeCardSchema });
-export type ChallengeReply = z.infer<typeof challengeReplySchema>;
+/** POST /challenges/:id/decline: "Not this time" on the card; a repeat is replayed. */
+export const challengeDeclineSchema = z.object({ replayed: z.boolean(), card: challengeCardSchema });
+
+// ---- the console ------------------------------------------------------------------------
+
+/** GET /admin/challenges: the newest first, paged by `before` (a challenge id). */
+export const adminChallengesQuerySchema = z.object({ before: z.string().uuid().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
+export const adminChallengeRowSchema = z.object({
+  id: z.string().uuid(),
+  challenger: personSchema,
+  challengerResult: challengeResultSchema,
+  state: z.enum(CHALLENGE_STATES),
+  createdAt: z.string().datetime(),
+  expiresAt: z.string().datetime(),
+  invitees: z.array(z.object({ person: personSchema, answer: z.enum(CHALLENGE_ANSWERS), result: challengeResultSchema.nullable() })),
+});
+export type AdminChallengeRow = z.infer<typeof adminChallengeRowSchema>;
+export const adminChallengesPageSchema = z.object({ challenges: z.array(adminChallengeRowSchema), before: z.string().uuid().nullable() });
+export type AdminChallengesPage = z.infer<typeof adminChallengesPageSchema>;

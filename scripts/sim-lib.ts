@@ -1,13 +1,15 @@
 /**
- * TEST-ONLY helpers shared by the party sims: an API client with the dev identity header, an
- * assertion tally, and answer builders that read the server payload straight from Postgres.
+ * TEST-ONLY helpers shared by the sims: an API client with the dev identity header, an assertion tally, host-written
+ * questions and party bodies, admin config changed and put back, and answer builders that read the server payload
+ * straight from Postgres.
  * Nothing like this exists in the product.
  */
 import { and, eq, sql } from "drizzle-orm";
 import { climbRounds, contactMatches, db, ledgerAccounts, ledgerEntries, parties, users } from "@contestly/db";
 import type { QuestionFormat } from "@contestly/game";
 import { DEV_SIM_HEADER } from "@contestly/auth";
-import { ACT_AS_HEADER, AI_PROFILES, SOURCE_FILE_FIELD, type AdminAiRouting, type AiProfile, type ClimbGameType } from "@contestly/shared";
+import { ACT_AS_HEADER, type ClimbGameType, type PartyLimits, type PartyQuestion } from "@contestly/shared";
+import { partyQueue } from "@contestly/queue";
 
 export const API = process.env.API_URL ?? `http://localhost:${process.env.API_PORT ?? 4000}`;
 export const RT = process.env.RT_URL ?? `ws://localhost:${process.env.REALTIME_PORT ?? 4001}`;
@@ -49,55 +51,73 @@ export async function putBack() {
   }
 }
 
-/**
- * The AI profile the sims run on (ADR 0016), set through the stack's own API like the console does (the routing:
- * the default and every prize tier), never through the env, and put back afterwards. Mock unless SIM_AI_PROFILE
- * names another (free runs the real free-tier models, and the sims then also check what only a model catches);
- * paid only with SIM_ALLOW_PAID=1. A stack whose ceiling (AI_ALLOWED_PROFILES) refuses it stops the sim.
- */
-async function routeAiForSims(): Promise<AiProfile> {
-  const want = (process.env.SIM_AI_PROFILE?.trim() || "mock") as AiProfile;
-  if (!AI_PROFILES.includes(want)) {
-    console.error(`SIM_AI_PROFILE=${want} is not a profile (have: ${AI_PROFILES.join(", ")})`);
-    process.exit(2);
-  }
-  // The sims never spend money by accident.
-  if (want === "paid" && process.env.SIM_ALLOW_PAID !== "1") {
-    console.error("SIM_AI_PROFILE=paid would spend money. Set SIM_ALLOW_PAID=1 to mean it.");
-    process.exit(2);
-  }
-  const admin = (process.env.DEV_ADMIN_HANDLES ?? "tunde").split(",")[0].trim();
-  const headers = { "x-dev-user": admin, "content-type": "application/json" };
-  const res = await fetch(`${API}/admin/ai/routing`, { headers }).catch(() => null);
-  if (!res?.ok) {
-    console.error(`Couldn't read the stack's AI routing (GET /admin/ai/routing as ${admin}: ${res?.status ?? "no answer"}). Is the API running?`);
-    process.exit(2);
-  }
-  const current = (await res.json()) as AdminAiRouting;
-  const config = { ...current.config, defaultProfile: want, tiers: current.config.tiers.map((t) => ({ ...t, profile: want })) };
-  if (JSON.stringify(config) === JSON.stringify(current.config)) return want;
-  const put = (body: unknown) => fetch(`${API}/admin/ai/routing`, { method: "PUT", headers, body: JSON.stringify(body) });
-  const set = await put({ config, reason: `the sims run on the ${want} profile` });
-  if (!set.ok) {
-    console.error(`The stack refused routing the sims to ${want} (${set.status}: ${await set.text()}).`);
-    process.exit(2);
-  }
-  putBackLater("the AI routing", async () => {
-    const back = await put({ config: current.config, reason: "the sims put the AI routing back as they found it" });
-    if (!back.ok) throw new Error(`PUT /admin/ai/routing: ${back.status}`);
-  });
-  return want;
-}
-export const AI_PROFILE = await routeAiForSims();
-export const MOCK_GENERATOR = AI_PROFILE === "mock";
-/** waitFor tries (every 500 ms) for a question set to be made: real providers take minutes, the mocks a moment. */
-export const GENERATION_TRIES = MOCK_GENERATOR ? 120 : 720;
-/** A real model safety check (any profile but mock): the sims then also check what only a model would catch. */
-export const MODEL_SAFETY = AI_PROFILE !== "mock";
-
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** A party's startsAt, this many minutes from now. */
 export const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+
+// ---- host-written questions and parties (ADR 0020) ------------------------------------------
+
+/** The lane the sims' parties take (POST /parties needs one, picked by hand). */
+export const SIM_CATEGORY = "General knowledge";
+const SIM_FACTS: [string, string[], number][] = [
+  ["Which city is Nigeria's capital?", ["Lagos", "Abuja", "Kano", "Ibadan"], 1],
+  ["Which river joins the Niger at Lokoja?", ["Benue", "Ogun", "Cross", "Kaduna"], 0],
+  ["Jollof rice is mostly cooked with which grain?", ["Millet", "Maize", "Rice", "Sorghum"], 2],
+  ["Which colour is NOT on Nigeria's flag?", ["Green", "White", "Red", "None of these"], 2],
+  ["Which year did Nigeria become independent?", ["1957", "1963", "1966", "1960"], 3],
+  ["Which state is Lagos Island in?", ["Lagos", "Ogun", "Oyo", "Edo"], 0],
+  ["Which of these is a Nigerian currency unit?", ["Cedi", "Naira", "Rand", "Shilling"], 1],
+  ["The Super Eagles play which sport?", ["Basketball", "Cricket", "Football", "Rugby"], 2],
+  ["Which city is known as the Centre of Excellence?", ["Kano", "Enugu", "Jos", "Lagos"], 3],
+  ["Which ocean is off Nigeria's coast?", ["Atlantic", "Indian", "Pacific", "Arctic"], 0],
+];
+/**
+ * `n` valid host-written questions (four distinct options, one marked right), in a known order, the right option moving
+ * about so a wrong pick and a right one differ. `topic` makes the wording the run's own; past the ten built in, numbered ones.
+ */
+export function simQuestions(n = 3, topic?: string): PartyQuestion[] {
+  return Array.from({ length: n }, (_, i) => {
+    const [question, options, correctIndex] = SIM_FACTS[i % SIM_FACTS.length];
+    const round = Math.floor(i / SIM_FACTS.length);
+    const text = `${topic ? `${topic}: ` : ""}${question}${round ? ` (round ${round + 1})` : ""}`;
+    return { question: text.slice(0, 200), options: [...options], correctIndex };
+  });
+}
+
+/**
+ * A POST /parties body: a free, private party of three host-written questions at 5 s each, starting in 30 minutes. `over`
+ * replaces any field (the stakes, the seats, the questions…).
+ */
+export const partyBody = <T extends Record<string, unknown>>(title: string, over: T = {} as T) => ({
+  title, category: SIM_CATEGORY, questions: simQuestions(3), secondsPerQuestion: 5, maxPlayers: 6,
+  funding: "pooled", entryKobo: 0, split: "winner", visibility: "private", startsAt: inMinutes(30), ...over,
+});
+/** The stakes of a host-funded cash prize (ADR 0020): free to enter, the host's prize (plus the fee) held at creation. */
+export const hostCashPrize = (hostPoolKobo: number) => ({ funding: "host", prizeKind: "cash", entryKobo: 0, hostPoolKobo });
+
+/** The first dev admin (DEV_ADMIN_HANDLES), who changes and puts back admin config for the sims. */
+export const SIM_ADMIN = (process.env.DEV_ADMIN_HANDLES ?? "tunde").split(",")[0].trim();
+
+/**
+ * Change the party limits for this run (GET/PUT /admin/party-limits), put back as found when the sim ends: entries
+ * on (`{ entriesEnabled: true }`, ADR 0020 keeps them off), or a platform fee (`{ feeBps, feeMinKobo, feeMaxKobo }`).
+ */
+export async function setPartyLimits(change: Partial<PartyLimits>, what: string): Promise<PartyLimits> {
+  const { limits: found } = await api<{ limits: PartyLimits }>(SIM_ADMIN, "GET", "/admin/party-limits");
+  putBackLater(`the party limits (${what})`, async () => {
+    const { limits: now } = await api<{ limits: PartyLimits }>(SIM_ADMIN, "GET", "/admin/party-limits");
+    const back = Object.fromEntries(Object.keys(change).map((k) => [k, found[k as keyof PartyLimits]]));
+    await api(SIM_ADMIN, "PUT", "/admin/party-limits", { limits: { ...now, ...back } });
+  });
+  return (await api<{ limits: PartyLimits }>(SIM_ADMIN, "PUT", "/admin/party-limits", { limits: { ...found, ...change } })).limits;
+}
+
+/** Start a party now instead of at its time: promote the worker's delayed start job (the code path it runs anyway). */
+export async function promoteStart(partyId: string) {
+  const job = await partyQueue().getJob(`start-${partyId}`);
+  if (!job) throw new Error(`start job for ${partyId} not found — is the API running?`);
+  await job.promote();
+}
 
 /** Poll until `probe` returns a truthy value, or give up and return null. */
 export async function waitFor<T>(probe: () => Promise<T | null | undefined | false>, { tries = 60, everyMs = 500 } = {}): Promise<T | null> {
@@ -155,14 +175,6 @@ export async function call<T = any>(handle: Caller, method: string, path: string
   });
   const json = res.status === 204 ? ({} as T) : ((await res.json().catch(() => ({}))) as T);
   return { status: res.status, body: json };
-}
-
-/** Sends a party's source file as multipart, as the app does. Returns { status, body }. */
-export async function sendFile<T = any>(handle: string, partyId: string, file: { filename: string; contentType: string; bytes: Uint8Array<ArrayBuffer> }): Promise<{ status: number; body: T }> {
-  const form = new FormData();
-  form.append(SOURCE_FILE_FIELD, new Blob([file.bytes], { type: file.contentType }), file.filename);
-  const res = await fetch(`${API}/parties/${partyId}/files`, { method: "PUT", headers: { "x-dev-user": handle, ...simHeaders() }, body: form });
-  return { status: res.status, body: (await res.json().catch(() => ({}))) as T };
 }
 
 /** Like call(), but throws on any non-2xx (except 402, which the sims assert on). */
@@ -286,16 +298,29 @@ export async function mailedCode(to: string): Promise<string> {
 }
 
 /**
- * Send a challenge (ADR 0019) the way the app does: the preset for these people, then POST /parties with it and
- * `challenge`. `party` and `challenge` change the preset's party body and its expiry, window and message.
+ * Play a Climb run through the API to its end: the first `right` rounds answered right (TEST-ONLY: the answers are read
+ * from Postgres), every round after wrong. `state` is a run's state as POST /climb/runs or /challenges/:id/play gives it.
+ * The run as it ended.
  */
-export async function sendChallenge(from: string, inviteeIds: string[], opts: { party?: Record<string, unknown>; challenge?: Record<string, unknown> } = {}) {
-  const preset = await call(from, "GET", `/challenges/preset?userIds=${inviteeIds.join(",")}`);
-  if (preset.status !== 200) return preset;
-  return call(from, "POST", "/parties", {
-    ...preset.body.party, questionCount: 3, secondsPerQuestion: 5, ...opts.party,
-    challenge: { invitees: inviteeIds, ...preset.body.challenge, ...opts.challenge },
-  });
+export async function playClimbRun(handle: string, state: any, right = 0) {
+  let answered = 0;
+  while (state.run.status === "active") {
+    state = await nextClimbRound(handle, state);
+    if (!state.round) break;
+    const answer = answered++ < right ? await rightClimbAnswer(state.round.id) : wrongClimbAnswer;
+    const out = await api(handle, "POST", `/climb/runs/${state.run.id}/answer`, { roundId: state.round.id, answer });
+    state = out.run.status === "active" ? await api(handle, "GET", `/climb/runs/${state.run.id}`) : { run: out.run };
+  }
+  return state.run;
+}
+
+/**
+ * Send a Climb challenge (ADR 0020 decision 13) the way the app does: play a run (stage 1 cleared when `clearFirst`),
+ * then POST /challenges from it. `extra` adds the expiry or message. The raw response.
+ */
+export async function sendChallenge(from: string, inviteeIds: string[], opts: { clearFirst?: boolean; extra?: Record<string, unknown> } = {}) {
+  const run = await playClimbRun(from, await api(from, "POST", "/climb/runs"), opts.clearFirst ? 2 : 0);
+  return call(from, "POST", "/challenges", { runId: run.id, invitees: inviteeIds, ...opts.extra });
 }
 
 /** The PNG signature and a few bytes: what a logo upload's attach check reads. */
@@ -304,7 +329,7 @@ export const SIM_PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a
 /** A logo uploaded as the app does it: an upload URL acting as the brand, the bytes PUT straight to storage. Returns the key. */
 export async function uploadLogo(as: ActingAs, bytes: Uint8Array = SIM_PNG): Promise<string> {
   const { key, upload } = await api<{ key: string; upload: { url: string; headers: Record<string, string> } }>(as, "POST", "/images/uploads", { purpose: "brand_logo", contentType: "image/png", bytes: bytes.length });
-  const put = await fetch(upload.url, { method: "PUT", headers: upload.headers, body: bytes });
+  const put = await fetch(upload.url, { method: "PUT", headers: upload.headers, body: bytes as Uint8Array<ArrayBuffer> });
   if (!put.ok) throw new Error(`logo upload → ${put.status}`);
   return key;
 }

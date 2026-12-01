@@ -1,125 +1,94 @@
 /**
- * Challenges sim (ADR 0019), fresh people against the running stack:
+ * Challenges sim (ADR 0019 as amended by ADR 0020 decision 13), fresh people against the running stack:
  *
- * 1. Ada challenges Kemi and Tolu from the preset, with a message: the card in each DM, pending. Kemi accepts (Ada
- *    hears), both go into the lobby, and it waits for Tolu; Tolu declines ("Not this time") and it starts at once,
- *    is played to the end, and the head-to-head counts it. Kemi's rematch is a new challenge to Ada, same settings.
- * 2. Coins, nobody answers: the challenger's entry is taken on send and comes back when the invite expires.
- * 3. Coins, a join window that runs out: Kemi pays on accept, the halfway reminder reaches whoever isn't in the
- *    lobby, then nobody comes and both entries come back.
- * 4. Outside the admin's ranges: refused.
+ * 1. Ada plays a Climb run (stage 1 cleared) and dares Kemi and Tolu to beat it, with a message: the card in each
+ *    DM, pending, Ada's score hidden from them. Kemi plays the same run (the same first round), misses stage 1, and
+ *    the card shows both scores; Ada's card shows Kemi finished, and Ada hears Kemi played it (challenge_finished,
+ *    batched per challenge, never the score); the head-to-head counts it. Kemi's Climb day, best and streak don't move. Tolu declines: "Not this time", and Ada's challenge is finished.
+ * 2. An invite left past its expiry can't be played, reads expired, and the worker's job records it.
+ * 3. An expiry outside the admin's range is refused; the range is readable for the app's picker.
  *
- * TEST-ONLY: an invite's expiry and a window's end are reached by moving their times in Postgres and promoting the
- * worker's delayed jobs; the nudges are read from Postgres. Run with the stack up: npm run sim:challenges
+ * TEST-ONLY: right answers and the first round's payload are read from Postgres, and an expiry is reached by moving
+ * its time there. Run with the stack up: npm run sim:challenges
  */
 import { randomBytes } from "node:crypto";
-import { Client, type Room } from "colyseus.js";
-import { and, eq } from "drizzle-orm";
-import { db, nudges, partyChallenges } from "@contestly/db";
-import { partyQueue } from "@contestly/queue";
-import { MSG, PARTY_ROOM, type NudgeKind } from "@contestly/shared";
-import { putBack, RT, api, call, failureCount, ok, sendChallenge, sleep, waitFor, waitForProgress, walletTotal } from "./sim-lib.js";
+import { and, asc, eq } from "drizzle-orm";
+import { climbRounds, db, nudges, runChallengeInvitees, runChallenges } from "@contestly/db";
+import { climbQueue } from "@contestly/queue";
+import type { NudgeKind } from "@contestly/shared";
+import { putBack, api, call, failureCount, ok, playClimbRun, sendChallenge, waitFor } from "./sim-lib.js";
 
 const tag = randomBytes(2).toString("hex");
 const [ADA, KEMI, TOLU] = ["ada", "kemi", "tolu"].map((n) => `cs${tag}_${n}`);
 const ids = new Map<string, string>();
-for (const [h, lanes] of [[ADA, ["Afrobeats", "Football"]], [KEMI, ["Afrobeats"]], [TOLU, ["Nollywood"]]] as const) {
-  await api(h, "POST", "/me", { displayName: h.split("_")[1], handle: h, interests: lanes });
+for (const h of [ADA, KEMI, TOLU]) {
+  await api(h, "POST", "/me", { displayName: h.split("_")[1], handle: h });
   ids.set(h, (await api(h, "GET", "/me")).id);
 }
 const id = (h: string) => ids.get(h)!;
-const jobs = partyQueue();
-const promote = async (jobId: string) => (await jobs.getJob(jobId))?.promote();
-const card = (h: string, partyId: string) => api(h, "GET", `/challenges/${partyId}`);
-const nudged = async (h: string, kind: NudgeKind, partyId: string) =>
-  (await db.select().from(nudges).where(and(eq(nudges.userId, id(h)), eq(nudges.kind, kind), eq(nudges.refId, partyId)))).length;
+const card = (h: string, challengeId: string) => api(h, "GET", `/challenges/${challengeId}`);
+const nudged = async (h: string, kind: NudgeKind, challengeId: string) =>
+  db.select().from(nudges).where(and(eq(nudges.userId, id(h)), eq(nudges.kind, kind), eq(nudges.refId, challengeId)));
 /** Every DM preview the person has, conversations and requests (a stranger's challenge arrives as a request). */
 const previews = async (h: string) => [...await api(h, "GET", "/chats"), ...await api(h, "GET", "/chats/requests")].map((t: any) => t.lastMessage).filter(Boolean);
-const statusOf = async (h: string, partyId: string) => (await api(h, "GET", `/parties/${partyId}`)).status;
-const ENTRY_NAIRA = 100;
-
-/** Into the lobby, listening for the end of the game. */
-async function enterLobby(h: string, partyId: string, onEnd: () => void): Promise<Room> {
-  const room = await new Client(RT).joinOrCreate(PARTY_ROOM, { partyId, devUser: h });
-  for (const t of [MSG.phase, MSG.question, MSG.reveal, MSG.standings, MSG.presence, MSG.chatMessage, MSG.questionsStatus, MSG.questionVoided, MSG.seats, MSG.error]) room.onMessage(t, () => {});
-  room.onMessage(MSG.finalStandings, onEnd);
-  return room;
-}
+const firstRound = async (runId: string) => (await db.select().from(climbRounds).where(eq(climbRounds.runId, runId)).orderBy(asc(climbRounds.seq)).limit(1))[0];
 
 // ---- 1. a challenge played through ---------------------------------------------------------
 
-console.log("\n1. A challenge, played through");
-ok((await api(ADA, "GET", `/challenges/preset?userIds=${id(KEMI)}`)).topics[0]?.label === "Afrobeats", "the preset for Kemi suggests the lane they share");
-const preset = await api(ADA, "GET", `/challenges/preset?userIds=${id(KEMI)},${id(TOLU)}`);
-ok(preset.invitees.every((i: any) => i.canChallenge), "for Kemi and Tolu: both can be challenged");
-ok(preset.party.questionCount === 5 && preset.party.entryKobo === 0 && preset.party.mode === "sealed" && preset.challenge.joinWindowMinutes === 10, "quick, free, sealed, the default window");
-const sent = await sendChallenge(ADA, [id(KEMI), id(TOLU)], { challenge: { message: `Think you know Afrobeats? ${tag}` } });
-ok(sent.status === 201, "Ada sends it");
-const partyId: string = sent.body.id;
+console.log("\n1. Ada dares Kemi and Tolu to beat her run");
+const sent = await sendChallenge(ADA, [id(KEMI), id(TOLU)], { clearFirst: true, extra: { message: `Beat this, ${tag}` } });
+ok(sent.status === 201 && sent.body.state === "pending" && sent.body.challengerResult?.stagesCleared === 1, "Ada's challenge, from a run that cleared stage 1");
+const challengeId = sent.body.id as string;
 for (const h of [KEMI, TOLU]) {
-  ok((await previews(h)).some((m: any) => m.kind === "party_card" && m.text?.includes(tag)), `the card with the message is in ${h.split("_")[1]}'s DMs (a request: they're strangers)`);
-  ok((await card(h, partyId)).state === "pending", "pending, with time left");
+  ok((await previews(h)).some((m: any) => m.kind === "challenge_card" && m.text === `Beat this, ${tag}`), `the card is in ${h.split("_")[1]}'s DMs, with the message`);
 }
-ok((await call(KEMI, "POST", `/parties/${partyId}/join`)).body.error === "challenge_accept_required", "it's joined by accepting, not /join");
-const accepted = await api(KEMI, "POST", `/challenges/${partyId}/accept`);
-ok(accepted.card.state === "accepted" && !!accepted.card.joinClosesAt, "Kemi accepts: the lobby opens and its countdown starts");
-ok(!!(await waitFor(async () => (await nudged(ADA, "challenge_accepted", partyId)) > 0)), "Ada hears Kemi accepted");
-await waitFor(async () => (await api(ADA, "GET", `/parties/${partyId}`)).questions.status === "ready" || null, { tries: 120 });
-let finished = 0;
-const rooms = [await enterLobby(ADA, partyId, () => finished++), await enterLobby(KEMI, partyId, () => finished++)];
-ok(!!(await waitFor(async () => (await card(ADA, partyId)).inLobby.length === 2)), "the card shows who's in the lobby");
-await sleep(1500);
-ok((await statusOf(ADA, partyId)) === "open", "both in, but Tolu hasn't answered: it waits");
-const declined = await api(TOLU, "POST", `/challenges/${partyId}/decline`);
-ok(declined.card.state === "declined", "Tolu declines: \"Not this time\"");
-ok((await previews(ADA)).some((m: any) => m.kind === "party_card" && m.text === "Not this time" && m.author?.handle === TOLU), "Ada sees \"Not this time\" from Tolu in the DM");
-ok(!!(await waitFor(async () => (await statusOf(ADA, partyId)) !== "open")), "everyone left is in: it starts at once");
-ok(!!(await waitFor(async () => finished === 2, { tries: 240 })), "played to the end");
-for (const r of rooms) await r.leave().catch(() => {});
-ok(!!(await waitForProgress(partyId)), "settled");
-ok((await api(KEMI, "GET", `/users/${ADA}`)).headToHead?.played === 1, "the head-to-head counts it");
-ok((await card(KEMI, partyId)).state === "finished", "the card says it's done");
-const rematch = await api(KEMI, "POST", `/parties/${partyId}/rematch`);
-const again = await card(ADA, rematch.partyId);
-ok(rematch.created && again.challenger.id === id(KEMI) && again.state === "pending" && again.message?.includes(tag) && again.invitees.map((i: any) => i.person.id).join() === id(ADA), "Kemi's rematch is a new challenge to Ada, same message");
-await api(KEMI, "POST", `/parties/${rematch.partyId}/cancel`, {});
+const kemiBefore = await card(KEMI, challengeId);
+ok(kemiBefore.state === "pending" && kemiBefore.challengerResult === null && kemiBefore.you.canPlay, "Kemi's card: pending, Ada's score hidden");
+ok((await nudged(KEMI, "challenge_received", challengeId)).length === 1, "Kemi gets the challenge push");
+const homeBefore = await api(KEMI, "GET", "/climb");
 
-// ---- 2. coins, nobody answers --------------------------------------------------------------
+const kemiStart = await api(KEMI, "POST", `/challenges/${challengeId}/play`);
+const [source] = await db.select().from(runChallenges).where(eq(runChallenges.id, challengeId));
+const [adaFirst, kemiFirst] = [await firstRound(source.sourceRunId), await firstRound(kemiStart.run.id)];
+ok(adaFirst.gameType === kemiFirst.gameType && JSON.stringify(adaFirst.payload) === JSON.stringify(kemiFirst.payload), "Kemi plays the same first round Ada did");
+ok((await call(KEMI, "POST", `/challenges/${challengeId}/play`)).body.error === "challenge_answered", "and only once");
+const kemiRun = await playClimbRun(KEMI, kemiStart, 0);
+const kemiAfter = await card(KEMI, challengeId);
+ok(kemiAfter.state === "finished" && kemiAfter.challengerResult?.stagesCleared === 1 && kemiAfter.invitees.find((i: any) => i.person.id === id(KEMI))?.result?.points === kemiRun.points,
+  "once played, Kemi sees both scores");
+ok((await card(ADA, challengeId)).invitees.find((i: any) => i.person.id === id(KEMI))?.answer === "finished", "Ada's card shows Kemi finished, with the score");
+const heard = await waitFor(async () => (await nudged(ADA, "challenge_finished", challengeId))[0], { tries: 20 });
+ok(!!heard && heard.title.endsWith("played your challenge") && (heard.data as any)?.challengeId === challengeId && !/\d/.test(`${heard.title} ${heard.body ?? ""}`),
+  `Ada hears Kemi played it (challenge_finished: "${heard?.title}"), never the score`);
+ok((await nudged(KEMI, "challenge_finished", challengeId)).length === 0, "Kemi doesn't");
+ok((await api(ADA, "GET", `/users/${KEMI}`)).headToHead?.me === 1, "the head-to-head counts it");
+const homeAfter = await api(KEMI, "GET", "/climb");
+ok(JSON.stringify(homeAfter.today) === JSON.stringify(homeBefore.today) && homeAfter.records.streakDays === homeBefore.records.streakDays,
+  "Kemi's Climb day, best and streak don't move for a challenge run");
 
-console.log("\n2. Coins: nobody answers");
-await api(ADA, "POST", "/wallet/dev-topup", { nairaAmount: 1_000 });
-const before = await walletTotal(ADA);
-const staked = (await sendChallenge(ADA, [id(TOLU)], { party: { entryKobo: ENTRY_NAIRA * 100 } })).body.id as string;
-ok((await walletTotal(ADA)) === before - ENTRY_NAIRA * 100, "the challenger's entry is taken on send");
-await db.update(partyChallenges).set({ inviteExpiresAt: new Date(Date.now() - 1000) }).where(eq(partyChallenges.partyId, staked));
-await promote(`challenge-expire-${staked}`);
-ok(!!(await waitFor(async () => (await statusOf(ADA, staked)) === "cancelled")), "the invite expires: cancelled");
-ok((await walletTotal(ADA)) === before, "and the entry is back");
-ok((await card(ADA, staked)).state === "expired" && (await api(ADA, "GET", `/parties/${staked}`)).chat.some((m: any) => m.text === "Challenge expired."), "the card and the chat say \"Challenge expired.\"");
-ok((await card(TOLU, staked)).state === "no_answer", "Tolu's card: they didn't answer in time");
+const declined = await api(TOLU, "POST", `/challenges/${challengeId}/decline`);
+ok(declined.card.state === "declined", "Tolu declines");
+ok((await previews(ADA)).some((m: any) => m.kind === "challenge_card" && m.text === "Not this time"), "Ada reads Not this time");
+ok((await card(ADA, challengeId)).state === "finished", "everyone has answered: Ada's challenge is finished");
+ok((await nudged(ADA, "challenge_finished", challengeId)).length === 1, "a decline isn't a finish: still one challenge_finished for Ada");
 
-// ---- 3. coins, a join window that runs out --------------------------------------------------
+// ---- 2. an expiry --------------------------------------------------------------------------
 
-console.log("\n3. Coins: the join window runs out");
-await api(KEMI, "POST", "/wallet/dev-topup", { nairaAmount: 1_000 });
-const [adaBefore, kemiBefore] = [await walletTotal(ADA), await walletTotal(KEMI)];
-const windowed = (await sendChallenge(ADA, [id(KEMI)], { party: { entryKobo: ENTRY_NAIRA * 100 } })).body.id as string;
-await api(KEMI, "POST", `/challenges/${windowed}/accept`);
-ok((await walletTotal(KEMI)) === kemiBefore - ENTRY_NAIRA * 100, "Kemi pays the same entry on accept");
-await promote(`challenge-remind-${windowed}`);
-ok(!!(await waitFor(async () => (await nudged(KEMI, "challenge_join_reminder", windowed)) > 0 && (await nudged(ADA, "challenge_join_reminder", windowed)) > 0)), "halfway: both hear the lobby is closing");
-await promote(`challenge-start-${windowed}`);
-ok(!!(await waitFor(async () => (await statusOf(ADA, windowed)) === "cancelled")), "nobody came: cancelled at the window's end");
-ok((await walletTotal(ADA)) === adaBefore && (await walletTotal(KEMI)) === kemiBefore, "both entries are back");
-ok((await card(KEMI, windowed)).state === "no_show" && (await card(ADA, windowed)).state === "expired", "Kemi's card says no-show; Ada's, that it expired");
+console.log("\n2. An invite left too long");
+const late = await sendChallenge(ADA, [id(TOLU)]);
+await db.update(runChallenges).set({ expiresAt: new Date(Date.now() - 1000) }).where(eq(runChallenges.id, late.body.id));
+ok((await call(TOLU, "POST", `/challenges/${late.body.id}/play`)).body.error === "challenge_expired", "past its expiry it can't be played");
+ok((await card(TOLU, late.body.id)).state === "expired", "and reads expired");
+await (await climbQueue().getJob(`challenge-expire-${late.body.id}`))?.promote();
+ok(!!(await waitFor(async () => (await db.select().from(runChallengeInvitees).where(eq(runChallengeInvitees.challengeId, late.body.id)))[0]?.expiredAt)), "the worker records it at the expiry");
 
-// ---- 4. the ranges ---------------------------------------------------------------------------
+// ---- 3. the admin's range ------------------------------------------------------------------
 
-console.log("\n4. The admin's ranges");
-const tooLong = await sendChallenge(ADA, [id(KEMI)], { challenge: { joinWindowMinutes: preset.ranges.joinWindowMinutes.max + 1 } });
-ok(tooLong.status === 422 && tooLong.body.error === "challenge_out_of_range", "a window past the admin's range is refused");
+console.log("\n3. The expiry range");
+const range = await api(ADA, "GET", "/challenges/config");
+const tooLong = await sendChallenge(ADA, [id(KEMI)], { extra: { inviteExpiresInMinutes: range.inviteExpiryMinutes.max + 1 } });
+ok(tooLong.status === 422 && tooLong.body.error === "challenge_out_of_range", "an expiry past the admin's range is refused");
 
 console.log(failureCount() ? `\n${failureCount()} check(s) failed` : "\nall challenges checks passed");
-// Admin config this sim changed (the AI routing, if it wasn't on the sims' profile) goes back as it was.
 await putBack();
 process.exit(failureCount() ? 1 : 0);

@@ -1,5 +1,7 @@
 # ADR 0003: Curate drafts live in party_questions; seeing them is what bars you from playing
 
+Superseded in part by ADR 0020 (28 Nov 2026): generation, verification, retrieval and sealed mode go; every party is what this ADR calls curate mode (the host, the host's team and anyone who saw the set can't play it). Kept as a record.
+
 Status: accepted (step 2b, Oct 2026)
 
 ## Context

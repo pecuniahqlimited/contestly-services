@@ -4,8 +4,8 @@
  * 1. A bragging-rights party played to the end: party points for everyone, finishes in the feed, profiles
  *    with real stats, head-to-head and the DM rule opened by playing together.
  * 2. The friends board (Climb + party points) from your people (ADR 0012).
- * 3. Rematch: one party for everyone who taps it. Challenge: from the preset, the card in their DM, accepted
- *    (sim:challenges plays one through).
+ * 3. Rematch: the host's, with new questions, one party however often it's tapped, everyone who played invited. Challenge: a Climb run dared, the card in their DM, played
+ *    (sim:challenges goes further).
  * 4. A crew: create, invite, accept, crew chat live in the inbox, the crew board, a crew party that invites
  *    the crew, a Climb run that sets a crew record, roles, and the creator leaving.
  * 5. Week close: last week's crew champion wears the crown.
@@ -19,12 +19,12 @@ import { and, eq } from "drizzle-orm";
 import { climbWeekResults, crews, db, partyDays } from "@contestly/db";
 import { climbQueue, partyQueue } from "@contestly/queue";
 import { INBOX_ROOM, MSG, PARTY_ROOM, addDays, lagosDay, weekOf } from "@contestly/shared";
-import { putBack, RT, api, call, failureCount, inMinutes, nextClimbRound, ok, rightClimbAnswer, sendChallenge, sleep, waitFor, waitForProgress, wrongClimbAnswer } from "./sim-lib.js";
+import { putBack, RT, api, call, failureCount, nextClimbRound, ok, partyBody, rightClimbAnswer, playClimbRun, sendChallenge, simQuestions, sleep, waitFor, waitForProgress, wrongClimbAnswer } from "./sim-lib.js";
 
 const tag = randomBytes(2).toString("hex");
-const [A, B, C] = ["ada", "bayo", "chi"].map((n) => `ss${tag}_${n}`);
+const [A, B, C, HOST] = ["ada", "bayo", "chi", "host"].map((n) => `ss${tag}_${n}`);
 const ids = new Map<string, string>();
-for (const [h, lanes] of [[A, ["Afrobeats", "Football"]], [B, ["Football"]], [C, ["Nollywood"]]] as const) {
+for (const [h, lanes] of [[A, ["Afrobeats", "Football"]], [B, ["Football"]], [C, ["Nollywood"]], [HOST, ["Football"]]] as const) {
   await api(h, "POST", "/me", { displayName: h.split("_")[1], handle: h, interests: lanes });
   ids.set(h, (await api(h, "GET", "/me")).id);
 }
@@ -37,7 +37,7 @@ async function playParty(partyId: string, players: string[]) {
   const done = new Promise<void>((r) => (resolveDone = r));
   for (const h of players) {
     const room = await new Client(RT).joinOrCreate(PARTY_ROOM, { partyId, devUser: h });
-    for (const t of [MSG.phase, MSG.question, MSG.reveal, MSG.standings, MSG.presence, MSG.chatMessage, MSG.questionsStatus, MSG.questionVoided, MSG.error]) room.onMessage(t, () => {});
+    for (const t of [MSG.phase, MSG.question, MSG.reveal, MSG.standings, MSG.presence, MSG.chatMessage, MSG.questionVoided, MSG.error]) room.onMessage(t, () => {});
     room.onMessage(MSG.finalStandings, () => resolveDone());
     rooms.push(room);
   }
@@ -47,19 +47,15 @@ async function playParty(partyId: string, players: string[]) {
   return waitForProgress(partyId);
 }
 
-const freeParty = (title: string, extra: Record<string, unknown> = {}) => ({
-  title, brief: "Nigerian general knowledge: cities, food, music", entryKobo: 0, maxPlayers: 5, funding: "pooled", split: "winner",
-  startsAt: inMinutes(30), questionCount: 3, secondsPerQuestion: 5, visibility: "private", ...extra,
-});
-const waitForSet = (h: string, partyId: string) => waitFor(async () => (await api(h, "GET", `/parties/${partyId}`)).questions.status === "ready" || null, { tries: 120, everyMs: 500 });
+const freeParty = (title: string, extra: Record<string, unknown> = {}) => partyBody(title, { maxPlayers: 5, ...extra });
 
 // ---- 1. a bragging-rights party ------------------------------------------------------------
 
 console.log("\n1. A bragging-rights party");
 ok((await api(B, "GET", `/users/${A}`)).canMessage === "request", "strangers start as a message request");
-const party = await api(A, "POST", "/parties", freeParty(`Social sim ${tag}`));
-for (const h of [B, C]) await api(h, "POST", `/parties/${party.id}/join`);
-await waitForSet(A, party.id);
+// Someone else hosts (a host never plays their own party, ADR 0020); A, B and C play.
+const party = await api(HOST, "POST", "/parties", freeParty(`Social sim ${tag}`));
+for (const h of [A, B, C]) await api(h, "POST", `/parties/${party.id}/join`);
 ok(!!(await playParty(party.id, [A, B, C])), "the party is played to the end and settled");
 const today = lagosDay();
 const points = await db.select().from(partyDays).where(eq(partyDays.day, today));
@@ -88,25 +84,28 @@ ok((await api(B, "GET", "/leaderboards/friends?period=all")).period === "all", "
 // ---- 3. rematch and challenge --------------------------------------------------------------
 
 console.log("\n3. Rematch and challenge");
-const rematch = await api(B, "POST", `/parties/${party.id}/rematch`);
-const again = await api(C, "POST", `/parties/${party.id}/rematch`);
-ok(rematch.created && !again.created && again.partyId === rematch.partyId, "everyone who taps Rematch lands in the same party");
+const byPlayer = await call(B, "POST", `/parties/${party.id}/rematch`, { questions: simQuestions(3, "Rematch") });
+ok(byPlayer.status === 403 && byPlayer.body.error === "host_team_only", "a player can't start a rematch: the host writes its questions");
+ok((await call(HOST, "POST", `/parties/${party.id}/rematch`, {})).status === 400, "the host's rematch needs new questions");
+// The host never played, so they share no tie with the players; the rematch still invites everyone who played.
+const first = await call(HOST, "POST", `/parties/${party.id}/rematch`, { questions: simQuestions(3, "Rematch") });
+ok(first.status === 201, `the host's rematch is made, everyone who played invited, ties or not (${first.status} ${first.body.error ?? ""})`);
+const rematch = first.body;
+const again = await api(HOST, "POST", `/parties/${party.id}/rematch`, { questions: simQuestions(3, "Rematch") });
+ok(rematch.created && !again.created && again.partyId === rematch.partyId, "the host's Rematch makes one party, however often it's tapped");
 const aParties = await api(A, "GET", "/me/parties");
-ok(aParties.invited.some((p: any) => p.id === rematch.partyId), "the other players are invited to it");
+ok(aParties.invited.some((p: any) => p.id === rematch.partyId), "everyone who played is invited to it");
 const oldChat = await api(A, "GET", `/parties/${party.id}`);
 ok(oldChat.chat.some((m: any) => m.kind === "party_card" && m.partyId === rematch.partyId), "the old party's chat points at it");
 
-const preset = await api(C, "GET", `/challenges/preset?userIds=${id(A)}`);
-ok(preset.party.title === "chi vs ada" && preset.party.questionCount === 5 && preset.party.entryKobo === 0 && preset.invitees[0]?.canChallenge, "the challenge preset: quick, free, for the two of you");
-const sent = await sendChallenge(C, [id(A)], { challenge: { message: "Rematch me, ada" } });
-ok(sent.status === 201 && sent.body.visibility === "private", "chi sends it from the preset: a private party");
+const sent = await sendChallenge(C, [id(A)], { extra: { message: "Rematch me, ada" } });
+ok(sent.status === 201 && sent.body.state === "pending", "chi dares ada to beat a Climb run they just played");
 const challengeId = sent.body.id;
-const dms = await api(A, "GET", "/chats");
-ok(dms.some((t: any) => t.lastMessage?.kind === "party_card" && t.lastMessage?.text === "Rematch me, ada"), "it lands in ada's DM as a party card, with the message");
+const dms = [...await api(A, "GET", "/chats"), ...await api(A, "GET", "/chats/requests")];
+ok(dms.some((t: any) => t.lastMessage?.kind === "challenge_card" && t.lastMessage?.text === "Rematch me, ada"), "it lands in ada's DM as a challenge card, with the message");
 ok((await api(A, "GET", `/challenges/${challengeId}`)).state === "pending", "the card is pending, with time left");
-const accepted = await api(A, "POST", `/challenges/${challengeId}/accept`);
-ok(accepted.card.state === "accepted" && !!accepted.card.joinClosesAt, "ada accepts: the lobby opens and the join window starts");
-await api(C, "POST", `/parties/${challengeId}/cancel`, {});
+await playClimbRun(A, await api(A, "POST", `/challenges/${challengeId}/play`));
+ok((await api(A, "GET", `/challenges/${challengeId}`)).state === "finished", "ada plays the same run: the card says finished");
 
 // ---- 4. a crew -----------------------------------------------------------------------------
 
@@ -180,6 +179,5 @@ ok((await api(C, "GET", `/crews/${crew.id}/board`)).rows.find((r: any) => r.pers
 
 for (const r of [inboxA, inboxB]) await r.leave().catch(() => {});
 console.log(failureCount() ? `\n${failureCount()} check(s) failed` : "\nall social checks passed");
-// Admin config this sim changed (the AI routing, if it wasn't on the sims' profile) goes back as it was.
 await putBack();
 process.exit(failureCount() ? 1 : 0);

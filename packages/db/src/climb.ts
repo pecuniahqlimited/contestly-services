@@ -3,16 +3,22 @@
  * streaks, and paying a weekly prize. The rules (what clears a stage, who places where) are in
  * @contestly/game; this module only persists their results.
  */
-import { and, desc, eq, sql as dsql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql as dsql } from "drizzle-orm";
 import { DEFAULT_CLIMB_LADDER, NO_CLIMB_PRIZES, climbLadderSchema, climbPrizesSchema, nextStreak, weekOf, type ClimbDay, type ClimbLadder, type ClimbPrizes } from "@contestly/shared";
 import { db, type Tx } from "./client.js";
-import { climbAwards, climbDays, climbLadders, climbPrizeConfigs, climbWeekPrizes, climbWeeks, users, type ClimbRunRow, type User } from "./schema.js";
+import { climbAwards, climbDays, climbLadders, climbPrizeConfigs, climbWeekPrizes, climbWeeks, climbRuns, users, type ClimbRunRow, type User } from "./schema.js";
 import * as ledger from "./ledger.js";
 import { canBePaidCash } from "./payable.js";
 import { getSocialConfig } from "./config.js";
 import { addFeedEvent } from "./social.js";
 
 type Conn = Tx | typeof db;
+
+/**
+ * A player's own runs, never a challenge run (ADR 0020 decision 13): every read of Climb bests, records and rivals
+ * filters on this, so replaying someone's known run can't lift a score.
+ */
+export const ownRuns = isNull(climbRuns.runChallengeId);
 
 // ---------------------------------------------------------------- ladder
 

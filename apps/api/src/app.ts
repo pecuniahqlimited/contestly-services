@@ -1,8 +1,7 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
-import multipart from "@fastify/multipart";
-import { INVALID_JSON, MAX_UPLOAD_BYTES, RATE_LIMITED } from "@contestly/shared";
+import { INVALID_JSON, RATE_LIMITED } from "@contestly/shared";
 import { ZodError } from "zod";
 import { InsufficientFunds, sql } from "@contestly/db";
 import { Unauthorized } from "@contestly/auth";
@@ -32,9 +31,6 @@ import { onboardingRoutes } from "./routes/onboarding.js";
 import { adminUsersRoutes } from "./routes/adminUsers.js";
 import { adminAlertsRoutes } from "./routes/adminAlerts.js";
 import { adminPartiesRoutes } from "./routes/adminParties.js";
-import { adminQuestionsRoutes } from "./routes/adminQuestions.js";
-import { adminProvidersRoutes } from "./routes/adminProviders.js";
-import { adminAiRoutingRoutes } from "./routes/adminAiRouting.js";
 import { safetyRoutes } from "./routes/safety.js";
 import { adminModerationRoutes } from "./routes/adminModeration.js";
 import { chatsRoutes } from "./routes/chats.js";
@@ -51,7 +47,7 @@ import { mockCheckoutRoutes, paymentWebhookRoutes } from "./routes/paymentWebhoo
 import { assertPaymentsEnv } from "@contestly/payments";
 import { partyTemplatesRoutes } from "./routes/partyTemplates.js";
 import { adminPartyTemplatesRoutes } from "./routes/adminPartyTemplates.js";
-import { queueDistractors, type DistractorSuggester } from "./distractors.js";
+import { adminFlaggedQuestionsRoutes } from "./routes/adminFlaggedQuestions.js";
 
 export interface AppOptions {
   /** Tests inject how a request becomes a session; the server uses resolveUser (Firebase token or dev header). */
@@ -63,8 +59,6 @@ export interface AppOptions {
   /** GET /config's answer (support contacts); from the environment unless a test passes its own. */
   publicConfig?: PublicEnvConfig;
   trust?: TrustConfig;
-  /** Distractor suggestions for host-written questions: the questions service through its queue, unless a test passes its own. */
-  distractors?: DistractorSuggester;
 }
 
 declare module "fastify" {
@@ -75,7 +69,6 @@ declare module "fastify" {
   interface FastifyInstance {
     /** This app's rate limits (limits.ts), read once at start; routes with their own limits read them here. */
     limits: Limits;
-    distractors: DistractorSuggester;
   }
 }
 
@@ -97,7 +90,6 @@ export async function buildApp(opts: AppOptions = {}) {
   // After the session is resolved (both preHandler, in registration order): per user when signed in, else per client IP.
   const cfg = opts.limits ?? limitsFromEnv();
   app.decorate("limits", cfg);
-  app.decorate("distractors", opts.distractors ?? queueDistractors);
   await app.register(rateLimit, {
     hook: "preHandler",
     timeWindow: "1 minute",
@@ -107,8 +99,6 @@ export async function buildApp(opts: AppOptions = {}) {
     max: (req) => (req.auth ? cfg.userPerMinute : cfg.ipPerMinute),
     errorResponseBuilder: (req, ctx) => rateLimited(RATE_LIMITED, ctx.ttl / 1000, req.auth ? "http:user" : "http:ip"),
   });
-  // Source files only (PUT /parties/:id/files): one file, no other fields. The route sets the size cap.
-  await app.register(multipart, { limits: { fileSize: MAX_UPLOAD_BYTES + 1, files: 1, fields: 0 } });
 
   // Allow empty JSON bodies (e.g. POST /corners/:id/follow with no payload). A body that isn't JSON is the client's
   // mistake: 400 invalid_json, never a 500.
@@ -152,6 +142,7 @@ export async function buildApp(opts: AppOptions = {}) {
   await app.register(questionsRoutes);
   await app.register(partyTemplatesRoutes);
   await app.register(adminPartyTemplatesRoutes);
+  await app.register(adminFlaggedQuestionsRoutes);
   await app.register(adminRoutes);
   await app.register(climbRoutes);
   await app.register(adminClimbRoutes);
@@ -161,9 +152,6 @@ export async function buildApp(opts: AppOptions = {}) {
   await app.register(adminUsersRoutes);
   await app.register(adminAlertsRoutes);
   await app.register(adminPartiesRoutes);
-  await app.register(adminQuestionsRoutes);
-  await app.register(adminProvidersRoutes);
-  await app.register(adminAiRoutingRoutes);
   await app.register(chatsRoutes);
   await app.register(safetyRoutes);
   await app.register(adminModerationRoutes);

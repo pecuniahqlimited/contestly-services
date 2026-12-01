@@ -10,7 +10,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@contestly/ai": "*",
     "@contestly/db": "*",
     "@contestly/email": "*",
     "@contestly/game": "*",

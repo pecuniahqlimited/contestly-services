@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SOCIAL_CONFIG, challengeBrief, isBraggingRights, nextCreator, partyPointsFor } from "../src/index.js";
+import { DEFAULT_SOCIAL_CONFIG, isBraggingRights, nextCreator, partyPointsFor } from "../src/index.js";
 
 describe("isBraggingRights", () => {
   const free = { entryKobo: 0, funding: "pooled", prizeKind: "cash", hostPoolKobo: 0 };
@@ -33,10 +33,3 @@ describe("nextCreator", () => {
   it("is nobody when nobody's left", () => expect(nextCreator([])).toBeNull());
 });
 
-describe("challengeBrief", () => {
-  it("uses the lanes you share", () => expect(challengeBrief(["Football", "Afrobeats", "Tech"], ["Afrobeats", "Football"]).brief).toBe("A head-to-head quiz on Football and Afrobeats"));
-  it("falls back to yours, then general knowledge", () => {
-    expect(challengeBrief(["Nollywood"], ["Maths"]).lanes).toEqual(["Nollywood"]);
-    expect(challengeBrief([], []).brief).toBe("A head-to-head general knowledge quiz");
-  });
-});

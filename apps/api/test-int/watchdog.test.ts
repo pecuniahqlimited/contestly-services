@@ -31,7 +31,7 @@ async function liveParty(players: User[]) {
   const liveAt = new Date(Date.now() - 60_000);
   const [p] = await db.insert(parties).values({
     createdByUserId: players[0].id, title: `Watchdog ${randomUUID().slice(0, 6)}`, category: "General knowledge", entryKobo: ENTRY, maxPlayers: 10,
-    funding: "pooled", split: [100], status: "live", startsAt: liveAt, liveAt, questionsStatus: "ready", questionSeconds: 10,
+    funding: "pooled", split: [100], status: "live", startsAt: liveAt, liveAt, questionSeconds: 10,
   }).returning();
   for (const u of players) {
     await db.transaction(async (tx) => {

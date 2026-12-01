@@ -139,6 +139,8 @@ export const DEEP_LINKS = {
   signUp: () => "contestly://sign-up",
   brand: (id: string) => `contestly://brand/${id}`,
   prize: (fulfilmentId: string) => `contestly://prize/${fulfilmentId}`,
+  /** A Climb challenge from the challenger's side: who has played it, scores once you've played (GET /challenges/:id). */
+  challenge: (id: string) => `contestly://challenge/${id}`,
 } as const;
 
 // ---- the kinds ------------------------------------------------------------------------
@@ -159,12 +161,10 @@ export type NudgeData = {
   host_cancelled: { partyId: string; title: string; entryBack: boolean };
   guest_follow_up: { partyId: string; title: string };
   win_back: { personName: string; personHandle: string; what: string };
-  /** A challenge in your DMs (ADR 0019); the card is already in the thread, so this is a push only. */
-  challenge_received: { partyId: string; title: string; challengerName: string; challengerHandle: string; message?: string };
-  /** To the challenger: someone accepted, the lobby is waiting. */
-  challenge_accepted: { partyId: string; title: string; byName: string };
-  /** Halfway through the join window, to anyone seated or still asked who isn't in the lobby. */
-  challenge_join_reminder: { partyId: string; title: string; minutesLeft: number; accepted: boolean };
+  /** A Climb challenge in your DMs (ADR 0020 decision 13); the card is already in the thread, so this is a push only. Never the score. */
+  challenge_received: { challengeId: string; challengerName: string; challengerHandle: string; message?: string };
+  /** To the challenger, when an invitee finishes their run: batched per challenge ("Ada and 2 others"), never the score. */
+  challenge_finished: { challengeId: string };
   /** A brand's review (ADR 0017), to its owner and admins. */
   /** The brand's review, or a verified brand's new logo (with the admin's note when it's rejected): to its owner and admins. */
   verification_update: { brandId: string; brandName: string; outcome: "approved" | "changes_needed" | "logo_approved" | "logo_rejected"; note?: string };
@@ -271,20 +271,15 @@ const kinds: { [K in NudgeKind]: NudgeKindDef<K> } = {
   challenge_received: {
     category: "people", pushOnly: true,
     render: (d) => ({
-      title: `${d.challengerName} challenged you`, body: noteOr(d.message, `${d.title}. Tap to answer.`),
+      title: `${d.challengerName} challenged you`, body: noteOr(d.message, "Beat their Climb run. Tap to play."),
       deepLink: DEEP_LINKS.thread({ kind: "dm", handle: d.challengerHandle }), reason: "A challenge for you",
     }),
   },
-  challenge_accepted: {
-    category: "parties", livePartyEvent: true, staleAfterSeconds: 600,
-    render: (d) => ({ title: `${d.byName} accepted your challenge`, body: "Join the lobby. It starts once everyone's in.", deepLink: DEEP_LINKS.partyRoom(d.partyId), reason: "Your challenge" }),
-  },
-  challenge_join_reminder: {
-    category: "parties", livePartyEvent: true, staleAfterSeconds: 120,
-    render: (d) => ({
-      title: `${d.title}: the lobby closes in ${d.minutesLeft} ${d.minutesLeft === 1 ? "minute" : "minutes"}`,
-      body: d.accepted ? "Everyone's waiting for you. Jump in." : "Accept now to play.",
-      deepLink: d.accepted ? DEEP_LINKS.partyRoom(d.partyId) : DEEP_LINKS.party(d.partyId), reason: "You were challenged",
+  challenge_finished: {
+    category: "people", inActivity: true, batchGap: "challengeFinishedGapSeconds",
+    render: (d, actors) => ({
+      title: `${actorsLine(actors)} played your challenge`, body: "See who came out on top.",
+      deepLink: DEEP_LINKS.challenge(d.challengeId), reason: "Your Climb challenge",
     }),
   },
   verification_update: {
@@ -347,6 +342,8 @@ export const nudgeConfigSchema = z.object({
   peopleJoinedGapSeconds: z.number().int().min(0),
   mentionBatchSeconds: z.number().int().min(0),
   replyBatchSeconds: z.number().int().min(0),
+  /** Invitees finishing your Climb challenge: at most one nudge per challenge this often, the rest merged. */
+  challengeFinishedGapSeconds: z.number().int().min(0),
   /** New-party alerts from one corner a day. */
   cornerPartyAlertsPerDay: z.number().int().min(1).max(20),
   /** After a party goes live, how long to wait before telling seated players who aren't in the room. */
@@ -373,6 +370,7 @@ export const DEFAULT_NUDGE_CONFIG: NudgeConfig = {
   peopleJoinedGapSeconds: 3600,
   mentionBatchSeconds: 60,
   replyBatchSeconds: 300,
+  challengeFinishedGapSeconds: 600,
   cornerPartyAlertsPerDay: 2,
   liveNudgeDelaySeconds: 20,
   fillingUpShare: 0.6,

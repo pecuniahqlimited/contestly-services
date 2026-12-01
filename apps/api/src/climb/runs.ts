@@ -7,12 +7,13 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
 import {
-  activeWordsFor, climbRounds, climbRuns, currentLadder, db, getClimbSettings, ladderAt, recordRunEnded, recordRunPoints, recordRunStarted, users, emitClimbRivals,
-  type ClimbRoundRow, type ClimbRunRow, type Tx, type User,
+  activeWordsFor, challengeRound, challengeRunEnded, climbRounds, climbRuns, currentLadder, db, getClimbSettings, ladderAt, lockInvite, recordRunEnded, recordRunPoints,
+  recordRunStarted, runChallenges, setChallengeRun, users, emitClimbRivals,
+  type ChallengeRound, type ClimbRoundRow, type ClimbRunRow, type Tx, type User,
 } from "@contestly/db";
 import {
   afterRound, closesAt, expired, generateRound, gradeRound, nextOpensAt, NoWordsFit, onTime, pickRoundType, roundReveal, roundView, roundWords, wordGameOf,
-  type RunStep, type StageOutcome, type WordHistory,
+  type Rng, type RunStep, type StageOutcome, type WordHistory,
 } from "@contestly/game";
 import { lagosDay, weekOf, type ChatMessage, type ClimbAnswerResponse, type ClimbGameType, type ClimbLadder, type ClimbRound, type ClimbRun, type ClimbRunState, type ClimbSettings } from "@contestly/shared";
 import { setWeekPoints } from "./boards.js";
@@ -35,7 +36,7 @@ const RECENT_RUNS = 3;
 const SEEN_RUNS = 20;
 
 /** Words the player was given in their latest runs (this one included), newest runs first. */
-async function wordHistory(tx: Tx, userId: string): Promise<WordHistory> {
+export async function wordHistory(tx: Tx, userId: string): Promise<WordHistory> {
   const runs = await tx.select({ id: climbRuns.id }).from(climbRuns).where(eq(climbRuns.userId, userId)).orderBy(desc(climbRuns.startedAt)).limit(SEEN_RUNS);
   if (!runs.length) return { seen: new Set(), recent: new Set() };
   const rounds = await tx.select({ runId: climbRounds.runId, type: climbRounds.gameType, payload: climbRounds.payload }).from(climbRounds).where(inArray(climbRounds.runId, runs.map((r) => r.id)));
@@ -49,37 +50,57 @@ async function wordHistory(tx: Tx, userId: string): Promise<WordHistory> {
 }
 
 /**
- * Open a stage's round (`roundIdx` 0-based within the stage) from the run's ladder settings; its clock comes from the round
- * itself. A word game short of words uses other lengths or words met before (logged). Only when its list has no usable
- * word at all is the run ended, as abandoned with its banked points kept (The Climb has no entry, so there's nothing to
- * refund). The run as it now stands.
+ * A fresh round for a stage's round (`roundIdx` 0-based within the stage) from the ladder's settings, for this player:
+ * its type and payload from `rng`, words from the list (fresh to them where it can), and its clock. A word game short of
+ * words uses other lengths or words met before (logged). Null only when the list has no usable word at all (logged).
  */
-async function openRound(c: Ctx, run: ClimbRunRow, seq: number, stageIdx: number, roundIdx: number, opensAtMs: number): Promise<ClimbRunRow> {
-  const rng = freshRng();
-  const type = pickRoundType(c.ladder, stageIdx, rng);
+export async function makeRound(tx: Tx, ladder: ClimbLadder, stageIdx: number, roundIdx: number, userId: string, rng: Rng, log: FastifyBaseLogger): Promise<ChallengeRound | null> {
+  const type = pickRoundType(ladder, stageIdx, rng);
   const wordGame = wordGameOf(type);
-  let made;
   try {
-    made = generateRound(c.ladder.stages[stageIdx], type, roundIdx, {
-      rng, words: wordGame ? await activeWordsFor(c.tx, wordGame) : [], history: wordGame ? await wordHistory(c.tx, run.userId) : undefined,
+    const made = generateRound(ladder.stages[stageIdx], type, roundIdx, {
+      rng, words: wordGame ? await activeWordsFor(tx, wordGame) : [], history: wordGame ? await wordHistory(tx, userId) : undefined,
     });
+    if (made.words?.fallback) log.warn({ userId, stage: stageIdx + 1, round: roundIdx + 1, type, words: made.words }, "climb: word list short, round made from a fallback pool");
+    return { stageIdx, roundIdx, gameType: type, payload: made.payload, seconds: made.seconds };
   } catch (err) {
     if (!(err instanceof NoWordsFit)) throw err;
-    c.log.error({ runId: run.id, userId: run.userId, stage: stageIdx + 1, type }, "climb: no usable word on the list, run abandoned");
-    return abandon(c, run, opensAtMs);
+    log.error({ userId, stage: stageIdx + 1, round: roundIdx + 1, type }, "climb: no usable word on the list");
+    return null;
   }
-  if (made.words?.fallback) c.log.warn({ runId: run.id, stage: stageIdx + 1, round: roundIdx + 1, type, words: made.words }, "climb: word list short, round made from a fallback pool");
+}
+
+/**
+ * Open a stage's round (`roundIdx` 0-based within the stage). A player's own run makes it fresh; a challenge run plays
+ * the challenge's stored round at that place (ADR 0020 decision 13). With no round to play (the word list had nothing),
+ * the run ends as abandoned with its banked points kept (The Climb has no entry, so there's nothing to refund). The run
+ * as it now stands.
+ */
+async function openRound(c: Ctx, run: ClimbRunRow, seq: number, stageIdx: number, roundIdx: number, opensAtMs: number): Promise<ClimbRunRow> {
+  const made = run.runChallengeId
+    ? await challengeRound(c.tx, run.runChallengeId, stageIdx, roundIdx)
+    : await makeRound(c.tx, c.ladder, stageIdx, roundIdx, run.userId, freshRng(), c.log);
+  if (!made) return abandon(c, run, opensAtMs);
   await c.tx.insert(climbRounds).values({
-    runId: run.id, seq, stageIdx, gameType: type, payload: made.payload,
+    runId: run.id, seq, stageIdx, gameType: made.gameType, payload: made.payload,
     opensAt: new Date(opensAtMs), closesAt: new Date(closesAt(opensAtMs, made.seconds)),
   });
   return run;
 }
 
+/**
+ * A run ended. A challenge run reports to its challenge (the feed); the player's own run records a new best and crew
+ * records. Lines go out after commit.
+ */
+async function recordEnd(c: Ctx, run: ClimbRunRow) {
+  if (run.runChallengeId) await challengeRunEnded(c.tx, run);
+  else c.lines.push(...await recordRunEnded(c.tx, run, c.ladder.stages.length));
+}
+
 /** End a run early as abandoned: its banked points still count as a run. */
 async function abandon(c: Ctx, run: ClimbRunRow, atMs: number): Promise<ClimbRunRow> {
   const [ended] = await c.tx.update(climbRuns).set({ status: "abandoned", endedAt: new Date(atMs) }).where(eq(climbRuns.id, run.id)).returning();
-  c.lines.push(...await recordRunEnded(c.tx, ended, c.ladder.stages.length));
+  await recordEnd(c, ended);
   return ended;
 }
 
@@ -106,11 +127,12 @@ async function advance(c: Ctx, run: ClimbRunRow, round: ClimbRoundRow, decidedAt
   const stageMs = step.outcome === "cleared" ? [...run.stageMs, decidedAtMs - played[0].opensAt.getTime()] : run.stageMs;
   const status = !step.ended ? "active" : step.outcome === "missed" ? "missed" : "cleared";
   const [next] = await c.tx.update(climbRuns).set({ ...step.position, status, stageMs, endedAt: step.ended ? new Date(decidedAtMs) : null }).where(eq(climbRuns.id, run.id)).returning();
-  if (step.outcome === "cleared") c.boards.push({ week: weekOf(next.day), userId: next.userId, points: await recordRunPoints(c.tx, next, c.ladder.stages.length) });
+  // A challenge run banks nothing on the Climb: no day, week or board (ADR 0020 decision 13).
+  if (step.outcome === "cleared" && !next.runChallengeId) c.boards.push({ week: weekOf(next.day), userId: next.userId, points: await recordRunPoints(c.tx, next, c.ladder.stages.length) });
   if (step.ended) {
     // A new personal best goes in the feed; beating every crewmate's climb is a crew record.
-    c.lines.push(...await recordRunEnded(c.tx, next, c.ladder.stages.length));
-    await emitClimbRivals(c.tx, next);
+    await recordEnd(c, next);
+    if (!next.runChallengeId) await emitClimbRivals(c.tx, next);
     return { run: next, step, nextOpensAtMs: null };
   }
   const at = nextOpensAt(decidedAtMs, step.outcome, c.settings);
@@ -185,6 +207,19 @@ export async function activeRunId(user: User): Promise<string | null> {
   return run?.id ?? null;
 }
 
+/**
+ * Before a new run: the player's row locked (one start at a time per player) and any run still going ended (played
+ * forward, then abandoned with its banked points kept), on its own ladder.
+ */
+async function endActiveRun(c: Ctx, userId: string, now: number) {
+  await c.tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+  const [old] = await c.tx.select().from(climbRuns).where(and(eq(climbRuns.userId, userId), eq(climbRuns.status, "active"))).for("update");
+  if (!old) return;
+  const oldLadder = await ladderAt(old.ladderVersion, c.tx);
+  const played = await catchUp({ ...c, ladder: oldLadder }, old, now);
+  if (played.status === "active") await abandon({ ...c, ladder: oldLadder }, played, now);
+}
+
 /** Start a run on the current ladder. A run still going is ended first (abandoned, its banked points kept). */
 export async function startRun(user: User, log: FastifyBaseLogger): Promise<ClimbRunState> {
   let ladderVersion = 0;
@@ -194,16 +229,28 @@ export async function startRun(user: User, log: FastifyBaseLogger): Promise<Clim
     return ladder;
   }, async (c) => {
     const now = Date.now();
-    await c.tx.select({ id: users.id }).from(users).where(eq(users.id, user.id)).for("update"); // one start at a time per player
-    const [old] = await c.tx.select().from(climbRuns).where(and(eq(climbRuns.userId, user.id), eq(climbRuns.status, "active"))).for("update");
-    if (old) {
-      const oldLadder = await ladderAt(old.ladderVersion, c.tx);
-      const played = await catchUp({ ...c, ladder: oldLadder }, old, now);
-      if (played.status === "active") await abandon({ ...c, ladder: oldLadder }, played, now);
-    }
+    await endActiveRun(c, user.id, now);
     const day = lagosDay(new Date(now));
     const [run] = await c.tx.insert(climbRuns).values({ userId: user.id, ladderVersion, day }).returning();
     c.boards.push({ week: weekOf(day), userId: user.id, points: await recordRunStarted(c.tx, user, day) });
+    return state(c, await openRound(c, run, 0, 0, 0, now), now);
+  });
+}
+
+/**
+ * Play a challenge (ADR 0020 decision 13): the invitee's one go at the challenger's run, on its ladder and its stored
+ * rounds, before the invite expires. Like any start, a run still going is ended first. The run is then played through
+ * GET /climb/runs/:id and its answers, like any other; it never counts towards the Climb's points, streak or boards.
+ */
+export async function startChallengeRun(user: User, challengeId: string, log: FastifyBaseLogger): Promise<ClimbRunState> {
+  const [found] = await db.select({ ladderVersion: runChallenges.ladderVersion }).from(runChallenges).where(eq(runChallenges.id, challengeId));
+  if (!found) throw fail("not_found", 404);
+  return inTx(log, (tx) => ladderAt(found.ladderVersion, tx), async (c) => {
+    const now = Date.now();
+    await endActiveRun(c, user.id, now);
+    await lockInvite(c.tx, challengeId, user.id, new Date(now));
+    const [run] = await c.tx.insert(climbRuns).values({ userId: user.id, ladderVersion: found.ladderVersion, day: lagosDay(new Date(now)), runChallengeId: challengeId }).returning();
+    await setChallengeRun(c.tx, challengeId, user.id, run.id);
     return state(c, await openRound(c, run, 0, 0, 0, now), now);
   });
 }

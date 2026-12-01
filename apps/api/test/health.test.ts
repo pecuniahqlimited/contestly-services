@@ -19,12 +19,12 @@ describe("the deep health check", () => {
   });
 
   it("a process silent past the freshness limit, or never seen: not ok", async () => {
-    const beats = { ...fresh(), worker: NOW - (HEARTBEAT_FRESH_SECONDS + 1) * 1000, questions: null };
+    const beats = { ...fresh(), worker: NOW - (HEARTBEAT_FRESH_SECONDS + 1) * 1000, realtime: null };
     const r = await deepHealth(deps({ heartbeats: async () => beats }));
     expect(r.ok).toBe(false);
     expect(r.processes.worker).toMatchObject({ ok: false, ageSeconds: HEARTBEAT_FRESH_SECONDS + 1 });
-    expect(r.processes.questions).toEqual({ ok: false, lastBeatAt: null, ageSeconds: null });
-    expect(r.processes.api.ok && r.processes.realtime.ok).toBe(true);
+    expect(r.processes.realtime).toEqual({ ok: false, lastBeatAt: null, ageSeconds: null });
+    expect(r.processes.api.ok).toBe(true);
     // Exactly at the limit is still fresh.
     const edge = await deepHealth(deps({ heartbeats: async () => ({ ...fresh(), worker: NOW - HEARTBEAT_FRESH_SECONDS * 1000 }) }));
     expect(edge.ok).toBe(true);

@@ -1,0 +1,119 @@
+/**
+ * A party's own questions from the API's side (ADR 0020): written by the host at creation, then read, added to,
+ * edited, deleted and reordered by the host's team while the party is open. Each change locks the party row; the
+ * set always holds between MIN_PARTY_QUESTIONS and MAX_PARTY_QUESTIONS, in play order 0…n-1, and parties.question_count
+ * follows it. Every word goes through the chat word list first (422 question_text_unsafe, naming the question by
+ * index). Reading the set marks the reader as having seen it, so they can't play the party; the host's team never can.
+ */
+import { and, eq, inArray } from "drizzle-orm";
+import { db, hasSeenSet, insertPartyQuestions, isHostTeam, markSetSeen, parties, partyPlayers, partyQuestionEvents, partyQuestionRows, partyQuestions, type Party, type Tx, type User } from "@contestly/db";
+import { payloadSchemas } from "@contestly/game";
+import {
+  MAX_PARTY_QUESTIONS, MIN_PARTY_QUESTIONS, QUESTION_TEXT_UNSAFE, firstUnsafeQuestion, partyQuestionPayload, type HostViewQuestion, type PartyQuestion,
+} from "@contestly/shared";
+import { httpError } from "./httpError.js";
+
+/** Refused with the index of the first question the word list catches (0-based, `offset` added for a single one). */
+export function assertQuestionsClean(qs: PartyQuestion[], offset = 0) {
+  const at = firstUnsafeQuestion(qs);
+  if (at >= 0) throw httpError(422, QUESTION_TEXT_UNSAFE, { index: offset + at });
+}
+
+/** At creation, in its transaction: the host's questions become the party's set. */
+export const writePartyQuestions = (tx: Tx, p: Party, qs: PartyQuestion[], authorId: string) => insertPartyQuestions(tx, p, qs, 0, authorId);
+
+/** The host's team, an open party, locked. */
+async function lockForEditing(tx: Tx, partyId: string, user: User): Promise<Party> {
+  const [p] = await tx.select().from(parties).where(eq(parties.id, partyId)).for("update");
+  if (!p) throw httpError(404, "not_found");
+  if (!(await isHostTeam(p, user.id))) throw httpError(403, "host_team_only");
+  if (p.status !== "open") throw httpError(409, "party_not_open");
+  return p;
+}
+
+const setCount = (tx: Tx, partyId: string, questionCount: number) => tx.update(parties).set({ questionCount }).where(eq(parties.id, partyId));
+
+/** Put the rows in this order as idx 0…n-1. (party_id, idx) is unique, so they step aside onto negatives first. */
+async function renumber(tx: Tx, ids: string[]) {
+  for (const [i, id] of ids.entries()) await tx.update(partyQuestions).set({ idx: -1 - i }).where(eq(partyQuestions.id, id));
+  for (const [i, id] of ids.entries()) await tx.update(partyQuestions).set({ idx: i }).where(eq(partyQuestions.id, id));
+}
+
+function view(r: typeof partyQuestions.$inferSelect): HostViewQuestion {
+  const p = payloadSchemas.pick_one.parse(r.payload);
+  return { id: r.id, idx: r.idx, status: r.status === "draft" ? "pending" : r.status, question: p.question, options: p.options, correctIndex: p.correctIndex, ...(r.explanation ? { explanation: r.explanation } : {}) };
+}
+
+/** The set, right answers included, for the host's team. Reading it bars the reader from playing (they never can anyway). */
+export async function listPartyQuestions(partyId: string, user: User): Promise<HostViewQuestion[]> {
+  const [p] = await db.select().from(parties).where(eq(parties.id, partyId));
+  if (!p) throw httpError(404, "not_found");
+  if (!(await isHostTeam(p, user.id))) throw httpError(403, "host_team_only");
+  // Someone seated who joins the host's team later (a brand's new host) never sees what they're about to play.
+  const [seated] = await db.select({ id: partyPlayers.id }).from(partyPlayers).where(and(eq(partyPlayers.partyId, partyId), eq(partyPlayers.userId, user.id)));
+  if (seated) throw httpError(409, "you_are_playing_this_party");
+  await markSetSeen(db, partyId, user.id);
+  return (await partyQuestionRows(db, partyId)).map(view);
+}
+
+/** Add one at the end of the play order. */
+export async function addPartyQuestion(partyId: string, user: User, q: PartyQuestion) {
+  return db.transaction(async (tx) => {
+    const p = await lockForEditing(tx, partyId, user);
+    // Named by where it would go: the end of the play order.
+    assertQuestionsClean([q], p.questionCount);
+    if (p.questionCount + 1 > MAX_PARTY_QUESTIONS) throw httpError(409, "too_many_questions");
+    const [row] = await insertPartyQuestions(tx, p, [q], p.questionCount, user.id);
+    await setCount(tx, partyId, p.questionCount + 1);
+    await markSetSeen(tx, partyId, user.id);
+    return { id: row.id, idx: row.idx };
+  });
+}
+
+async function editableRow(tx: Tx, partyId: string, questionId: string) {
+  const [row] = await tx.select().from(partyQuestions).where(and(eq(partyQuestions.id, questionId), eq(partyQuestions.partyId, partyId)));
+  if (!row) throw httpError(404, "question_not_found");
+  return row;
+}
+
+/** Rewrite one; logged with what it was. */
+export async function editPartyQuestion(partyId: string, questionId: string, user: User, q: PartyQuestion) {
+  const p0 = await db.select({ id: partyQuestions.id, idx: partyQuestions.idx }).from(partyQuestions).where(and(eq(partyQuestions.id, questionId), eq(partyQuestions.partyId, partyId)));
+  assertQuestionsClean([q], p0[0]?.idx ?? 0);
+  await db.transaction(async (tx) => {
+    await lockForEditing(tx, partyId, user);
+    const row = await editableRow(tx, partyId, questionId);
+    await tx.update(partyQuestions).set({ payload: partyQuestionPayload(q), explanation: q.explanation ?? null }).where(eq(partyQuestions.id, row.id));
+    await tx.insert(partyQuestionEvents).values({ partyId, questionId: row.id, kind: "edit", userId: user.id, detail: { before: { payload: row.payload, explanation: row.explanation } } });
+    await markSetSeen(tx, partyId, user.id);
+  });
+}
+
+/** Delete one (never below the minimum); the rest close up. */
+export async function removePartyQuestion(partyId: string, questionId: string, user: User) {
+  await db.transaction(async (tx) => {
+    const p = await lockForEditing(tx, partyId, user);
+    const row = await editableRow(tx, partyId, questionId);
+    if (p.questionCount - 1 < MIN_PARTY_QUESTIONS) throw httpError(409, "too_few_questions");
+    await tx.delete(partyQuestions).where(eq(partyQuestions.id, row.id));
+    await renumber(tx, (await partyQuestionRows(tx, partyId)).map((r) => r.id));
+    await setCount(tx, partyId, p.questionCount - 1);
+  });
+}
+
+/** A new play order: every question's id, each exactly once. */
+export async function reorderPartyQuestions(partyId: string, user: User, ids: string[]) {
+  await db.transaction(async (tx) => {
+    await lockForEditing(tx, partyId, user);
+    const current = await partyQuestionRows(tx, partyId);
+    const same = ids.length === current.length && new Set(ids).size === ids.length && (await tx.select({ id: partyQuestions.id }).from(partyQuestions)
+      .where(and(eq(partyQuestions.partyId, partyId), inArray(partyQuestions.id, ids)))).length === ids.length;
+    if (!same) throw httpError(422, "order_must_list_every_question");
+    await renumber(tx, ids);
+  });
+}
+
+/** True when this user may not play the party: the host's team, or anyone who has seen its set (ADR 0020 §4). */
+export async function barredFromPlaying(p: Party, userId: string): Promise<boolean> {
+  return (await isHostTeam(p, userId)) || hasSeenSet(db, p.id, userId);
+}

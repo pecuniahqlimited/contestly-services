@@ -2,19 +2,14 @@
  * Safety and taste filter, failing closed: anything the filter can't read is rejected, and any
  * hit on the deny-list is rejected with the reason recorded. Politics is allowed only when the
  * brief itself asked for it; the brief's own exclusions ("nothing about X") are enforced too.
- * One copy, shared by the question engine (generated drafts) and the API (host edits in curate
- * mode). v1 is a term list; a model-based filter would judge better but keeps this shape.
+ * Used by the Climb's word list (climbWords.ts). A host's party questions go through the chat
+ * word list instead (hasProfanity, ADR 0020 §8). A term list, never a model (ADR 0020 §1).
  */
 
-/** What the filter needs to know about the brief. A GenerationSpec satisfies it. */
+/** What the filter needs to know about the topic. */
 export interface SafetyBrief {
   topic: string;
   exclusions: string[];
-  /**
-   * Written by the party's host about the people at the party (ADR 0015): naming them is the point, so a model
-   * reviewer flags a private person only for sensitive details or for demeaning them. The term filter ignores it.
-   */
-  hostWritten?: boolean;
 }
 
 export interface SafetyResult {

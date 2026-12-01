@@ -13,7 +13,7 @@ import { and, eq } from "drizzle-orm";
 import { db, nudges, users } from "@contestly/db";
 import { partyQueue, closeQueues } from "@contestly/queue";
 import { INBOX_ROOM, INSTALL_ID_HEADER, MSG, PARTY_ROOM, localClock, parseThreadLink, type NudgeMessage } from "@contestly/shared";
-import { putBack, API, RT, api, failureCount, inMinutes, makeContacts, ok, simHeaders, waitFor } from "./sim-lib.js";
+import { putBack, API, RT, api, failureCount, inMinutes, makeContacts, ok, partyBody, simHeaders, waitFor } from "./sim-lib.js";
 
 const tag = Date.now().toString(36).slice(-5);
 const [HOST, NIGHT, DAYTIME, FRIEND, FAN] = ["host", "night", "day", "friend", "fan"].map((r) => `nudge.${r}.${tag}`);
@@ -66,10 +66,7 @@ try {
   const opened = await decided(HOST, "corner_open");
   ok(opened?.status === "sent" && opened.channel === "push", "the host gets \"Your corner is open\" as a push (the app isn't open)");
   await api(FAN, "POST", `/corners/${granted.corner.id}/follow`);
-  const party = await api(HOST, "POST", "/parties", {
-    title: `Nudge sim ${tag}`, brief: "Nigerian general knowledge: cities, food, music", entryKobo: 0, maxPlayers: 8, funding: "pooled", split: "winner",
-    startsAt: inMinutes(5.6), questionCount: 3, secondsPerQuestion: 5, visibility: "public",
-  });
+  const party = await api(HOST, "POST", "/parties", partyBody(`Nudge sim ${tag}`, { maxPlayers: 8, startsAt: inMinutes(5.6), visibility: "public" }));
   const cornerParty = await decided(FAN, "corner_party");
   ok(cornerParty?.status === "sent" && cornerParty.title === `New party in ${granted.corner.name}`, "the corner's follower hears about the new party");
 
@@ -101,7 +98,6 @@ try {
   ok(hostT5?.status === "skipped" && hostT5.skipReason === "not_needed", "but not the host, who's already in the room");
 
   console.log("\n5. Live");
-  await waitFor(async () => (await api(HOST, "GET", `/parties/${party.id}`)).questions.status === "ready" || null, { tries: 120, everyMs: 500 });
   await partyJobs.add("start", { kind: "start", partyId: party.id }); // start now, as dev:bots does, rather than wait
   const live = await decided(DAYTIME, "party_live", 90);
   ok(live?.status === "sent" && live.title === `${party.title} is live`, "a seated player who isn't in the room hears it's live");
@@ -116,6 +112,5 @@ try {
 
 const failures = failureCount();
 console.log(failures ? `\n✗ nudges sim: ${failures} failure(s)` : "\n✓ nudges sim passed");
-// Admin config this sim changed (the AI routing, if it wasn't on the sims' profile) goes back as it was.
 await putBack();
 process.exit(failures ? 1 : 0);

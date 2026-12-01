@@ -5,7 +5,8 @@
  * the business email code from Mailpit, changes needed and its nudge, approval and its corner); the brand wallet
  * (topped up, funding a cash prize, owner-only withdrawal through the mock provider); a goods party settled by the
  * worker, its prize arranged, disputed and delivered with the nudges; a DM from the brand through the inbox room (the
- * team member kept, never shown); the team locked out of its curate party; and ownership handed over.
+ * team member kept, never shown); the host's team locked out of playing the brand's party (ADR 0020: whoever can see the
+ * questions never plays); and ownership handed over.
  *
  * TEST-ONLY: sets the owner's phone as verified straight in Postgres (SMS is sim:onboarding's), writes ranks to settle
  * a party (as sim:stakes does), backdates a fulfilment to run the worker's delivery sweep now.
@@ -18,7 +19,7 @@ import { and, eq } from "drizzle-orm";
 import { brandEvents, chatMessages, corners, db, nudges, parties, partyPlayers, prizeFulfilments, recordDeliveryNudges, sql, users } from "@contestly/db";
 import { closeQueues, partyQueue } from "@contestly/queue";
 import { INBOX_ROOM, MSG, kobo, type NudgeKind } from "@contestly/shared";
-import { putBack, RT, SIM_PNG, api, call, failureCount, latestMail, mailedCode, ok, uploadLogo, waitFor, type ActingAs } from "./sim-lib.js";
+import { putBack, RT, SIM_PNG, api, call, failureCount, hostCashPrize, latestMail, mailedCode, ok, partyBody, simQuestions, uploadLogo, waitFor, type ActingAs } from "./sim-lib.js";
 
 const run = Date.now().toString(36).slice(-6);
 const OWNER = `sbo_${run}`;
@@ -34,7 +35,7 @@ const partyJobs = partyQueue();
 
 const idOf = async (h: string) => (await db.select({ id: users.id }).from(users).where(eq(users.handle, h)))[0]?.id;
 const as = (person: string): ActingAs => ({ person, brand: BRAND });
-const free = (over: Record<string, unknown> = {}) => ({ title: "Brand sim quiz", brief: "Nigerian food: dishes, ingredients and which city claims them", funding: "pooled", entryKobo: 0, maxPlayers: 6, split: "winner", ...over });
+const free = (over: Record<string, unknown> = {}) => partyBody("Brand sim quiz", { category: "Food", questions: simQuestions(3, "Food night"), visibility: "public", ...over });
 const nudgesFor = async (handle: string, kind: NudgeKind) => db.select().from(nudges).where(and(eq(nudges.userId, (await idOf(handle))!), eq(nudges.kind, kind)));
 
 for (const h of [OWNER, ADMIN, HOST, VIEWER, STRANGER, ...PLAYERS]) await api(h, "GET", "/me");
@@ -51,7 +52,7 @@ ok((await call(as(STRANGER), "GET", "/wallet")).body.error === "not_a_member", "
 console.log("\n==== unverified: free parties only ====");
 const limits = await api(as(OWNER), "GET", "/parties/limits");
 ok(limits.freeOnly === true && limits.canOfferGoods === false, "the builder hears it's free-only and can't offer goods");
-ok((await call(as(OWNER), "POST", "/parties", free({ entryKobo: kobo(200) }))).body.error === "brand_not_verified", "an entry fee is refused until it's verified");
+ok((await call(as(OWNER), "POST", "/parties", free(hostCashPrize(kobo(2_000))))).body.error === "brand_not_verified", "a cash prize is refused until it's verified");
 const freeParty = await api(as(OWNER), "POST", "/parties", free());
 ok(freeParty.host.id === brandId && freeParty.host.kind === "brand" && freeParty.playerCount === 0, "a free party is the brand's, and its creator isn't seated");
 
@@ -207,11 +208,12 @@ ok(!!(await new Client(RT).joinOrCreate(INBOX_ROOM, { userId: brandId, actAs: br
 await hostInbox.room.leave();
 await viewerInbox.room.leave();
 
-console.log("\n==== the team and its curate party ====");
-const curate = await api(as(OWNER), "POST", "/parties", free({ mode: "curate", questionCount: 4 }));
-for (const h of [OWNER, ADMIN, HOST]) ok((await call(h, "POST", `/parties/${curate.id}/join`)).body.error === "seen_the_questions_cannot_play", `the brand's ${h === OWNER ? "owner" : h === ADMIN ? "admin" : "host"} can't play its curate party`);
-ok((await call(VIEWER, "GET", `/parties/${curate.id}/drafts`)).status === 403, "a viewer isn't on the host team: no drafts");
-ok((await call(VIEWER, "POST", `/parties/${curate.id}/join`)).status < 300, "so a viewer may play it");
+console.log("\n==== the team can't play the brand's party ====");
+const own = await api(as(OWNER), "POST", "/parties", free());
+for (const h of [OWNER, ADMIN, HOST]) ok((await call(h, "POST", `/parties/${own.id}/join`)).body.error === "seen_the_questions_cannot_play", `the brand's ${h === OWNER ? "owner" : h === ADMIN ? "admin" : "host"} can't play its party`);
+ok((await api(HOST, "GET", `/parties/${own.id}/questions`)).questions.length === 3, "its host reads the questions");
+ok((await call(VIEWER, "GET", `/parties/${own.id}/questions`)).body.error === "host_team_only", "a viewer isn't on the host team: no questions");
+ok((await call(VIEWER, "POST", `/parties/${own.id}/join`)).status < 300, "so a viewer may play a free one");
 
 console.log("\n==== handing over ====");
 ok((await call(OWNER, "POST", `/brands/${brandId}/leave`)).body.error === "owner_must_hand_over", "the owner can't just leave");
@@ -226,6 +228,5 @@ ok(["created", "invited", "invite_accepted", "invite_declined", "submitted", "ch
 await closeQueues(partyJobs);
 await sql.end();
 console.log(failureCount() ? `\n${failureCount()} check(s) failed` : "\nbrands-sim: all assertions passed");
-// Admin config this sim changed (the AI routing, if it wasn't on the sims' profile) goes back as it was.
 await putBack();
 process.exit(failureCount() ? 1 : 0);

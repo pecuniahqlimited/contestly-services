@@ -2,7 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import type { z } from "zod";
 import { challengeConfigSchema, DEFAULT_CHALLENGE_CONFIG,
   DEFAULT_ABOUT, DEFAULT_ACCOUNTS_CONFIG, DEFAULT_CHAT_CONFIG, DEFAULT_PAYMENTS_CONFIG, DEFAULT_CLIMB_SETTINGS, DEFAULT_SOCIAL_CONFIG, DEFAULT_PARTY_CONFIG, DEFAULT_QUESTIONS_CONFIG, DEFAULT_NUDGE_CONFIG, nudgeConfigSchema, DEFAULT_SAFETY_CONFIG, safetyConfigSchema,
-  DEFAULT_PARTY_TEMPLATES, partyTemplatesConfigSchema, type PartyTemplatesConfig,
+  DEFAULT_PARTY_TEMPLATES, SAMPLE_PARTY_TEMPLATES, partyTemplatesConfigSchema, type PartyTemplatesConfig,
   aboutConfigSchemaFor, accountsConfigSchema, chatConfigSchema, paymentsConfigSchema, climbSettingsSchema, socialConfigSchema, partyConfigSchema, questionsConfigSchema,
   type AboutAudience, type AboutConfig,
 } from "@contestly/shared";
@@ -42,7 +42,7 @@ const party = configEntry("party", partyConfigSchema, DEFAULT_PARTY_CONFIG);
 export const getPartyConfig = party.get;
 export const setPartyConfig = party.set;
 
-/** Question-engine config (reserves, generation timeout, dedupe threshold, flag rules). */
+/** Player flags: the share of the room that voids a question, and its floor (ADR 0020 §8). */
 const questions = configEntry("questions", questionsConfigSchema, DEFAULT_QUESTIONS_CONFIG);
 export const getQuestionsConfig = questions.get;
 export const setQuestionsConfig = questions.set;
@@ -123,8 +123,8 @@ export interface PartyTemplatesRow { version: number; config: PartyTemplatesConf
 const templatesRow = (r: typeof partyTemplateConfigs.$inferSelect): PartyTemplatesRow => ({ version: r.version, config: partyTemplatesConfigSchema.parse(r.config), createdAt: r.createdAt });
 
 /**
- * Party templates and the host-written rules (ADR 0015): the newest version is current. Version 1 comes from
- * migration 0050 (and db:seed), so a missing config is a broken database: an error, never a write here.
+ * Party templates and the prize rules (ADR 0020): the newest version is current. Version 1 comes from migration 0050
+ * (and db:seed), and 0070 starts the host-written shape, so a missing config is a broken database: an error, never a write here.
  */
 export async function currentPartyTemplates(conn: Conn = db): Promise<PartyTemplatesRow> {
   const [row] = await conn.select().from(partyTemplateConfigs).orderBy(desc(partyTemplateConfigs.version)).limit(1);
@@ -132,10 +132,14 @@ export async function currentPartyTemplates(conn: Conn = db): Promise<PartyTempl
   return templatesRow(row);
 }
 
-/** One version, as a party was made against. Null if there's no such version. */
+/**
+ * One version, as a party was made against. Null if there's no such version, or it's from before host-written
+ * templates (ADR 0020, migration 0070): those held no template a party can be made from now.
+ */
 export async function partyTemplatesVersion(version: number, conn: Conn = db): Promise<PartyTemplatesRow | null> {
   const [row] = await conn.select().from(partyTemplateConfigs).where(eq(partyTemplateConfigs.version, version));
-  return row ? templatesRow(row) : null;
+  const parsed = row ? partyTemplatesConfigSchema.safeParse(row.config) : null;
+  return row && parsed?.success ? { version: row.version, config: parsed.data, createdAt: row.createdAt } : null;
 }
 
 /** Save a new version (the next number). Rows are never changed; two saves at once: the second fails on the key. */
@@ -146,7 +150,17 @@ export async function savePartyTemplates(tx: Tx, config: unknown, byUserId: stri
   return templatesRow(row);
 }
 
-/** The seed: version 1 (DEFAULT_PARTY_TEMPLATES), if it isn't there yet; the same row migration 0050 writes. */
+/** The seed: version 1 (DEFAULT_PARTY_TEMPLATES, no templates), if there's no config at all yet. */
 export async function seedPartyTemplates(conn: Conn = db) {
   await conn.insert(partyTemplateConfigs).values({ version: 1, config: partyTemplatesConfigSchema.parse(DEFAULT_PARTY_TEMPLATES) }).onConflictDoNothing();
+}
+
+/**
+ * The dev seed's sample templates (ADR 0020: production starts with none): a new version with them, only while the
+ * current one has no templates at all, so an admin's own are never replaced. Marked `sample`, never offered in production.
+ */
+export async function seedSampleTemplates(tx: Tx) {
+  const current = await currentPartyTemplates(tx);
+  if (current.config.templates.length) return;
+  await savePartyTemplates(tx, { ...current.config, templates: SAMPLE_PARTY_TEMPLATES }, null);
 }

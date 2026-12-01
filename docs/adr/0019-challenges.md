@@ -1,5 +1,7 @@
 # ADR 0019: Challenges, made through party creation
 
+Amended by ADR 0020 decision 13 (30 Nov 2026): challenges become Climb head-to-heads (a stored, reproducible run that invitees play before the invite expires; free only; outside points, streaks and boards). Party challenges, the preset, the join window and `party_challenges` go in roadmap row 2c. Kept as a record.
+
 Status: accepted (10 Nov 2026). Replaces the one-tap `POST /users/:id/challenge` from row 6b.
 
 ## Context
@@ -56,3 +58,15 @@ The one-tap challenge made a fixed party: free, private, the lanes you share, st
 - The app's Challenge button opens the builder with the preset, not a one-tap send, and the card reads `GET /challenges/:partyId`.
 - Presence decides an early start, so it relies on the room's `party:here` counts; a lost check is caught at the window's end.
 - An acceptor can still leave through `/leave` until the usual 2-minute lock, with their entry back. The card shows them as left, they can't accept again, and the start goes on without them (a leave queues the early-start check). If nobody else is still pending or accepted, it's cancelled at once with "Challenge expired."
+
+## Amendment, as built (30 Nov 2026, roadmap row 2c)
+
+ADR 0020 decision 13 made a challenge a Climb head-to-head. Everything above about parties (the preset, accepting, the join window, the lobby start, entries, the rematch) is gone. What it was built as, and the choices the decision left open:
+
+- **What's stored to replay a run.** Not just a seed. Rounds are seeded per round, a run's path depends on its answers (a stage can clear before its last round), and word games read the player's own word history and the live word list, so the same seed gives different rounds to different players. A challenge stores every round its run can reach (`run_challenge_rounds`, one row per stage and round of the ladder version): the challenger's own rounds as played, and the ones they never reached generated when the challenge is made, each from its own seed (`roundSeed(seed, stage, round)`) with the challenger's word history. The payload holds the words and the answer, so an invitee's run reads nothing else, and editing the word list later changes no replay. A place the list can't fill has no row, and a run that reaches it ends there, as a normal run would.
+- **A challenge run is a `climb_runs` row** with `run_challenge_id`, played through the existing run endpoints (server timing and catch-up, ADR 0005). It never counts towards the Climb's days, weeks, streak, boards, bests, records or rivals: `ownRuns` in packages/db is the one filter every such read uses.
+- **Ranking:** more points, then less total time (start to end of the run); equal in both is a tie. It decides the head-to-head and the feed's won/lost/tied.
+- **States** (each invitee's answer, and the challenge's own): pending, accepted (their run is going), declined, finished, expired. The worker's `challenge_expire` job records invites still pending at the expiry; a read past it says expired whether or not the job has run.
+- **Scores** show to the challenger always and to an invitee once their own run has finished; before that a viewer sees who has finished. The feed shows the outcome, never the scores.
+- **No new nudge.** `challenge_received` is reused (its data now names the challenge); `challenge_accepted` and `challenge_join_reminder` are removed. Telling the challenger when someone finishes is proposed, not built.
+- **The DM card** is a `challenge_card` chat line pointing at the challenge, with its state from each viewer's side, a new line kind next to `party_card` (which points at a party). "Not this time" on a decline is the same kind of line.

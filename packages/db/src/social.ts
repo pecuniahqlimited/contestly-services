@@ -10,6 +10,7 @@ import { db, type Tx } from "./client.js";
 import { chatThreads, climbDays, climbRuns, contactMatches, crewMembers, crews, feedEvents, partyDays, partyPlayers, playedWith, users, type Party } from "./schema.js";
 import { getSocialConfig } from "./config.js";
 import { systemLineIn } from "./chat.js";
+import { ownRuns } from "./climb.js";
 
 type Conn = Tx | typeof db;
 
@@ -162,7 +163,7 @@ export async function recordRunEnded(tx: Tx, run: { id: string; userId: string; 
   const [runner] = await tx.select({ name: users.displayName, isGuest: users.isGuest }).from(users).where(eq(users.id, run.userId));
   if (runner.isGuest) return []; // guests have no feed and no crews
   const [prev] = await tx.select({ best: sql<number>`coalesce(max(${climbRuns.points}), 0)` }).from(climbRuns)
-    .where(and(eq(climbRuns.userId, run.userId), ne(climbRuns.id, run.id)));
+    .where(and(eq(climbRuns.userId, run.userId), ne(climbRuns.id, run.id), ownRuns));
   const clearedAll = run.stagesCleared === stageCount;
   if (run.points > Number(prev.best)) await addFeedEvent(tx, run.userId, "climb_best", { points: run.points, stagesCleared: run.stagesCleared, stageCount, clearedAll });
 
@@ -170,7 +171,7 @@ export async function recordRunEnded(tx: Tx, run: { id: string; userId: string; 
   for (const { crewId } of await crewsOf(tx, run.userId)) {
     const [record] = await tx.select({ best: sql<number>`coalesce(max(${climbRuns.stagesCleared}), 0)` }).from(climbRuns)
       .innerJoin(crewMembers, and(eq(crewMembers.userId, climbRuns.userId), eq(crewMembers.crewId, crewId)))
-      .where(ne(climbRuns.id, run.id));
+      .where(and(ne(climbRuns.id, run.id), ownRuns));
     if (run.stagesCleared <= Number(record.best)) continue;
     const reach = clearedAll ? `cleared all ${stageCount} stages` : `reached stage ${run.stagesCleared} of ${stageCount}`;
     lines.push(await crewLine(tx, crewId, `${runner.name} ${reach}. New crew record.`));

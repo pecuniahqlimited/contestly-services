@@ -2,14 +2,14 @@ import type { FastifyInstance } from "fastify";
 import { clearHeldPrize, currentPartyTemplates, db, recordAdminAction, rejectHeldPrize, savePartyTemplates } from "@contestly/db";
 import {
   adminHeldPrizesQuerySchema, adminHeldPrizesResponseSchema, adminPartyTemplatePreviewResponseSchema, adminPartyTemplatePreviewSchema, adminPartyTemplatesBodySchema,
-  heldPrizeDecisionResponseSchema, heldPrizeDecisionSchema, maxHostQuestions, partyTemplatesConfigSchema, partyTemplatesVersionSchema, templatePrefill, templateProblems,
+  heldPrizeDecisionResponseSchema, heldPrizeDecisionSchema, hasProfanity, partyTemplatesConfigSchema, partyTemplatesVersionSchema, templatePrefill, templateProblems,
 } from "@contestly/shared";
 import { requireAdmin, uuidParam } from "../auth.js";
 import { httpError } from "../httpError.js";
 import { heldPrizeView, listHeldPrizes } from "../heldPrizes.js";
 import { templatesVersionView } from "../partyTemplates.js";
 
-/** Party templates and the held-prize queue (ADR 0015). Every write is logged with a reason. */
+/** Party templates and the held-prize queue (ADR 0020). Every write is logged with a reason. */
 export async function adminPartyTemplatesRoutes(app: FastifyInstance) {
   /** The whole config, current version: templates in order (hidden ones too) and the host-written rules. */
   app.get("/admin/party-templates", async (req) => {
@@ -18,8 +18,8 @@ export async function adminPartyTemplatesRoutes(app: FastifyInstance) {
   });
 
   /**
-   * Save a new version: add, edit, reorder, hide or remove templates, or change the rules. New parties use it from
-   * now on; parties already made keep their copy of the template and the rules they were made under.
+   * Save a new version: add, edit, reorder, hide or remove templates, or change the prize rules. New parties use it
+   * from now on; parties already made keep their copy of the template and the rules they were made under.
    */
   app.put("/admin/party-templates", async (req) => {
     const admin = requireAdmin(req);
@@ -33,7 +33,7 @@ export async function adminPartyTemplatesRoutes(app: FastifyInstance) {
     return partyTemplatesVersionSchema.parse(templatesVersionView(saved));
   });
 
-  /** What a party made from one template would start as, against the current config or a draft not saved yet. */
+  /** One template as the builder would offer it, and what a host would have to fix, against the current config or a draft not saved yet. */
   app.post("/admin/party-templates/preview", async (req) => {
     requireAdmin(req);
     const { templateId, config: draft } = adminPartyTemplatePreviewSchema.parse(req.body);
@@ -41,36 +41,29 @@ export async function adminPartyTemplatesRoutes(app: FastifyInstance) {
     const template = config.templates.find((t) => t.id === templateId);
     if (!template) throw httpError(404, "template_not_found");
     return adminPartyTemplatePreviewResponseSchema.parse({
-      template, prefill: templatePrefill(template), hostQuestionsAllowed: maxHostQuestions(template.dials.questionCount, config.rules), problems: templateProblems(template, config.rules),
+      template, prefill: templatePrefill(template), problems: templateProblems(template, hasProfanity),
     });
   });
 
-  /** Held template prizes with their evidence; ?status=held for the queue. */
+  /** Held prizes (linked winners) with their evidence; ?status=held for the queue. */
   app.get("/admin/party-templates/held-prizes", async (req) => {
     requireAdmin(req);
     return adminHeldPrizesResponseSchema.parse({ prizes: await listHeldPrizes(adminHeldPrizesQuerySchema.parse(req.query)) });
   });
 
-  /**
-   * Clear: the prize moves from the winner's hold into their cash. Two admins, whatever the amount: the first one's
-   * clear asks (awaitingSecondAdmin) and a different admin's clear confirms. Never the host or the winner. With a
-   * reason, logged.
-   */
+  /** Clear: the prize moves from the winner's hold into their cash. One admin, never the host or the winner; with a reason, logged. */
   app.post("/admin/party-templates/held-prizes/:id/clear", async (req) => {
     const admin = requireAdmin(req);
     const { reason } = heldPrizeDecisionSchema.parse(req.body);
-    const { row, replayed, awaitingSecondAdmin } = await clearHeldPrize(admin.id, uuidParam(req), reason);
-    return heldPrizeDecisionResponseSchema.parse({ prize: await heldPrizeView(row), replayed, awaitingSecondAdmin });
+    const { row, replayed } = await clearHeldPrize(admin.id, uuidParam(req), reason);
+    return heldPrizeDecisionResponseSchema.parse({ prize: await heldPrizeView(row), replayed });
   });
 
-  /**
-   * Reject: the prize is taken back and passed on by the rule (ADR 0015's implementation notes). Two admins, as for
-   * a clear. Never the host or the winner. With a reason, logged.
-   */
+  /** Reject: the prize is taken back and passed on by the rule (heldPrizes.ts). One admin, never anyone it pays; with a reason, logged. */
   app.post("/admin/party-templates/held-prizes/:id/reject", async (req) => {
     const admin = requireAdmin(req);
     const { reason } = heldPrizeDecisionSchema.parse(req.body);
-    const { row, replayed, awaitingSecondAdmin } = await rejectHeldPrize(admin.id, uuidParam(req), reason);
-    return heldPrizeDecisionResponseSchema.parse({ prize: await heldPrizeView(row), replayed, awaitingSecondAdmin });
+    const { row, replayed } = await rejectHeldPrize(admin.id, uuidParam(req), reason);
+    return heldPrizeDecisionResponseSchema.parse({ prize: await heldPrizeView(row), replayed });
   });
 }

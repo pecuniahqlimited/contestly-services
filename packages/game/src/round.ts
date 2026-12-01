@@ -239,13 +239,6 @@ export class Match {
     return this.lastReveal;
   }
 
-  /** Append a replacement question (a promoted reserve) to the end of the set. */
-  appendQuestion(question: MatchQuestion): void {
-    if (this.beat === "finished") throw new Error("match is finished");
-    if (this.questions.some((x) => x.id === question.id)) throw new Error("question already in the match");
-    this.questions.push(question);
-  }
-
   /** Host may cut the reveal short, but never below the floor. */
   canSkipReveal(now: number): boolean {
     return this.beat === "reveal" && !!this.lastReveal && now >= this.lastReveal.skippableAt;

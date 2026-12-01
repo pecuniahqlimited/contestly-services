@@ -1,5 +1,7 @@
 # ADR 0004: Party source files are read in the API and never stored
 
+Superseded by ADR 0020 (28 Nov 2026): there are no source files (every question is host-written). Removed in row 2b (30 Nov 2026); kept as a record.
+
 Status: accepted (Oct 2026). Replaces the presigned-upload path from step 2b.
 
 ## Context

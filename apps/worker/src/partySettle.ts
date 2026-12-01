@@ -13,20 +13,17 @@ import { computeSettlement, goodsAwards } from "@contestly/game";
 export interface SettleDeps {
   emit(ev: { partyId: string; status: string }): Promise<unknown>;
   publishLine(line: ChatMessage): Promise<unknown>;
-  /** Fold the party's answer stats into the question bank (the questions service's record_play), under a fixed job id. */
-  queueRecordPlay(partyId: string, jobId: string): Promise<unknown>;
   /** Who played whom and the host's corner progress (record_progress, ADR 0012), under a fixed job id. */
   queueRecordProgress(partyId: string, jobId: string): Promise<unknown>;
 }
 
-export const recordPlayJobId = (partyId: string) => `record-play-${partyId}`;
 export const recordProgressJobId = (partyId: string) => `record-progress-${partyId}`;
 
 /**
- * Settle a finished round: rake taken once, pot split via the ledger with idempotency keys,
+ * Settle a finished round: rake taken once (pooled, switched off) or the platform fee (a host's cash prize), pot split via the ledger with idempotency keys,
  * goods become one fulfilment record per winning place, party → finished with ranks. A replay moves no
  * money; it finds the party finished (or cancelled as unplaceable) and sends what the first run may not have
- * got to after its commit: the event, the chat line, record_play and record_progress. True only for the run that settled.
+ * got to after its commit: the event, the chat line and record_progress. True only for the run that settled.
  */
 export async function settle(deps: SettleDeps, partyId: string): Promise<boolean> {
   const cfg = await getPartyConfig();
@@ -90,11 +87,13 @@ export async function settle(deps: SettleDeps, partyId: string): Promise<boolean
       const s = computeSettlement({ funding: p.funding, entryKobo: p.entryKobo, playerCount: players.length, hostPoolKobo: p.hostPoolKobo, split: p.split, ranked }, cfg);
       if (s.rakeKobo > 0) await ledger.post(tx, { userId: await ledger.treasuryUserId(tx), kind: "cash", amountKobo: s.rakeKobo, type: "party_rake", refType: "party", refId: p.id, idempotencyKey: `party_rake:${p.id}` });
       if (s.hostCutKobo > 0) await ledger.post(tx, { userId: publicHostId(p), kind: "cash", amountKobo: s.hostCutKobo, type: "party_host_cut", refType: "party", refId: p.id, idempotencyKey: `party_host_cut:${p.id}` });
+      // The platform fee the host paid on top of their cash prize, held with it at creation (ADR 0020 §6).
+      if (p.feeKobo > 0) await ledger.post(tx, { userId: await ledger.treasuryUserId(tx), kind: "cash", amountKobo: p.feeKobo, type: "party_fee", refType: "party", refId: p.id, idempotencyKey: `party_fee:${p.id}` });
       if (s.prizes.some((x) => !locked.has(x.userId))) throw new Error(`settle ${partyId}: a winner's row wasn't locked (seats changed); retrying`);
-      // Each prize is decided, then paid: to cash, or (host-written questions, ADR 0015) a flagged winner's into
-      // their prize hold for an admin, with a warning alert, in this transaction.
+      // Each prize is decided, then paid: to cash, or a winner linked to the host's (above the threshold) into their
+      // prize hold for an admin, with a warning alert, in this transaction (ADR 0020 §9).
       const held = await payCashPrizes(tx, p, s.prizes.map((x) => ({ userId: x.userId, place: x.rank, amountKobo: x.amountKobo })));
-      console.log(`[party] ${p.title} settled: pot ${s.potKobo}, rake ${s.rakeKobo}, host cut ${s.hostCutKobo}, ${s.prizes.length} prize(s)${held.length ? `, ${held.length} held for review` : ""}`);
+      console.log(`[party] ${p.title} settled: pot ${s.potKobo}, rake ${s.rakeKobo}, host cut ${s.hostCutKobo}, fee ${p.feeKobo}, ${s.prizes.length} prize(s)${held.length ? `, ${held.length} held for review` : ""}`);
     }
 
     const endedAt = new Date();
@@ -108,11 +107,7 @@ export async function settle(deps: SettleDeps, partyId: string): Promise<boolean
   });
   if (event) await deps.emit(event);
   if (line) await deps.publishLine(line);
-  // Fold this party's answer stats back into the question bank (idempotent via play_stats_recorded_at and its job id).
-  // Then who played whom and the host's corner progress (idempotent via progress_recorded_at and its job id).
-  if (settled || replayedFinish) {
-    await deps.queueRecordPlay(partyId, recordPlayJobId(partyId));
-    await deps.queueRecordProgress(partyId, recordProgressJobId(partyId));
-  }
+  // Who played whom, the host's corner progress and coins for hosting (idempotent via progress_recorded_at and its job id).
+  if (settled || replayedFinish) await deps.queueRecordProgress(partyId, recordProgressJobId(partyId));
   return settled;
 }

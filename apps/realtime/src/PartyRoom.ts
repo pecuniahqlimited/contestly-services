@@ -13,14 +13,14 @@ import { partyRoomClaimKey } from "./roomClaims.js";
 import { firstSighting, parsePublished, sendLine } from "./chat.js";
 import type { ChatMessage } from "@contestly/shared";
 import { and, asc, eq, notInArray } from "drizzle-orm";
-import { db, isChallenge, isHostTeam, markRoundProgress, parties, partyPlayers, partyQuestions, partyAnswers, partyQuestionEvents, getPartyConfig, getQuestionsConfig, joinThread, partyThreadId, threadById, type ChatSender, type ChatThread, type Party } from "@contestly/db";
+import { db, isHostTeam, markRoundProgress, parties, partyPlayers, partyQuestions, partyAnswers, partyQuestionEvents, getPartyConfig, getQuestionsConfig, joinThread, partyThreadId, queueQuestionForReview, threadById, type ChatSender, type ChatThread, type Party } from "@contestly/db";
 import { assertNotBanned, refuseNewGuests, resolveUser } from "@contestly/auth";
-import { PARTY_EVENTS_CHANNEL, partyQueue, questionsQueue } from "@contestly/queue";
-import { HOST_CANCELLED_CLOSE_CODE, LEFT_PARTY, MSG, PARTY_LEFT_CLOSE_CODE, type PartyCancelledEvent, type SeatsChangedEvent, chatSendSchema, chatThreadChannel, flagSchema, partyChatOpenIn, partyRoomKey, partyHereKey, promotableReserve, questionDisclosure, type PartyConfig, type QuestionsConfig } from "@contestly/shared";
+import { PARTY_EVENTS_CHANNEL, partyQueue } from "@contestly/queue";
+import { HOST_CANCELLED_CLOSE_CODE, LEFT_PARTY, MSG, PARTY_LEFT_CLOSE_CODE, type PartyCancelledEvent, type SeatsChangedEvent, chatSendSchema, chatThreadChannel, flagSchema, partyChatOpenIn, partyRoomKey, partyHereKey, questionDisclosure, type PartyConfig, type QuestionsConfig } from "@contestly/shared";
 import { Match, flagThreshold, type MatchQuestion, type QuestionFormat, type Reveal } from "@contestly/game";
 
 interface Member extends ChatSender {
-  /** Seated players play; the host of a curate party is in the room but never in the match. */
+  /** Seated players play; the host's team is in the room but never in the match (ADR 0020). */
   plays: boolean;
   /** On the host's team (isHostTeam): may cut a reveal or standings short. */
   hosts: boolean;
@@ -29,20 +29,16 @@ interface Member extends ChatSender {
 const toMatchQuestion = (q: typeof partyQuestions.$inferSelect): MatchQuestion =>
   ({ id: q.id, format: q.format as QuestionFormat, payload: q.payload, seconds: q.seconds, explanation: q.explanation ?? undefined });
 
-const QUESTIONS_PROGRESS = "questions_progress";
 /** How often a lobby past its start time checks the database for the party having gone live. */
 const LOBBY_START_CHECK_MS = 5_000;
 
-type Phase = "lobby" | "generating" | "question" | "reveal" | "standings" | "finished" | "cancelled";
+type Phase = "lobby" | "question" | "reveal" | "standings" | "finished" | "cancelled";
 
 const partyJobs = partyQueue();
-const questionJobs = questionsQueue();
 
 export class PartyRoom extends SafeRoom {
   private partyId!: string;
   private party!: Party;
-  /** A challenge (ADR 0019) starts as soon as everyone who'll play is in the lobby: each join asks the worker to check. */
-  private challenge = false;
   private thread!: ChatThread;
   private cfg!: PartyConfig;
   private qcfg!: QuestionsConfig;
@@ -94,9 +90,8 @@ export class PartyRoom extends SafeRoom {
     this.party = party;
     this.cfg = await getPartyConfig();
     this.qcfg = await getQuestionsConfig();
-    this.maxClients = party.maxPlayers + 1; // + the curate host, who watches without a seat
+    this.maxClients = party.maxPlayers + 1; // + the host, who watches without a seat
     this.thread = (await threadById(await partyThreadId(db, partyId)))!;
-    this.challenge = await isChallenge(db, partyId);
 
     // Every change of selection arrives here; the last one before the clock ends is graded. No lock-in.
     this.handle(MSG.answer, (client, data) => {
@@ -114,7 +109,7 @@ export class PartyRoom extends SafeRoom {
     });
 
     // Any player can flag the question on screen (or just revealed). Past the threshold it's voided for
-    // everyone, with no host involvement.
+    // everyone, with no host involvement. An inappropriate flag also puts it in the moderation queue (ADR 0020 §8).
     this.handle(MSG.flag, async (client, raw) => {
       const me = client.auth as Member | undefined;
       if (!this.match || !me) return;
@@ -129,6 +124,7 @@ export class PartyRoom extends SafeRoom {
       flaggers.add(me.id);
       this.flags.set(q.id, flaggers);
       await db.insert(partyQuestionEvents).values({ partyId: this.partyId, questionId: q.id, kind: "flag", userId: me.id, reason: parsed.data.reason });
+      if (parsed.data.reason === "inappropriate") await this.toModeration(q.id, "inappropriate");
       const threshold = flagThreshold(this.match.playerCount, this.qcfg);
       if (flaggers.size >= threshold && !this.match.isVoided(q.id)) await this.voidCurrent(q.id, flaggers.size, threshold);
     });
@@ -166,11 +162,8 @@ export class PartyRoom extends SafeRoom {
       if (ev.partyId !== this.partyId) return;
       if (ev.status === "player_left") return this.run("player left", () => this.onPlayerLeft(ev as SeatsChangedEvent));
       if (ev.status === "player_joined") return this.run("player joined", () => this.broadcastSeats(ev as SeatsChangedEvent));
-      // The set is built at creation, so "live" usually finds it ready and the round starts at once. If a
-      // late joiner had seen a question, the set is being swapped and "questions_ready" starts it.
-      if (ev.status === "live" || ev.status.startsWith("questions_")) {
-        this.run(`round: ${ev.status}`, () => this.onSetOrLifecycleChange(ev.status));
-      }
+      // The host wrote the set before publishing, so "live" finds it ready and the round starts at once.
+      if (ev.status === "live") this.run("round: live", () => this.onLive());
       if (ev.status === "cancelled") this.run("cancelled", () => this.onCancelled(ev as PartyCancelledEvent));
     });
 
@@ -186,14 +179,11 @@ export class PartyRoom extends SafeRoom {
 
   /** While nothing is playing and the start time has passed: is the party live (or cancelled) in the database? */
   private async checkStarted() {
-    if (this.match || this.starting || (this.phase !== "lobby" && this.phase !== "generating")) return;
+    if (this.match || this.starting || this.phase !== "lobby") return;
     if (Date.now() < this.party.startsAt.getTime()) return;
     await this.refreshParty();
     if (this.party.status === "live") {
-      // Still in the lobby: the start never arrived. Generating with the set ready: questions_ready never arrived.
-      const missed = this.phase === "lobby" ? "the start event" : this.party.questionsStatus === "ready" ? "questions_ready" : null;
-      if (!missed) return;
-      console.log(`[${this.label}] start check: the party is live in the database but ${missed} never arrived; starting the round`);
+      console.log(`[${this.label}] start check: the party is live in the database but the start event never arrived; starting the round`);
       await this.startMatch();
     } else if (this.party.status === "cancelled") {
       await this.onCancelled({ partyId: this.partyId, status: "cancelled" });
@@ -223,9 +213,7 @@ export class PartyRoom extends SafeRoom {
     const me = client.auth as Member;
     this.removed.delete(me.id); // seated again after leaving (a banned or deleted user never gets past onAuth)
     this.members.set(client.sessionId, me);
-    // A player in a challenge's lobby: once presence has them, the worker checks whether everyone's in.
-    this.markHere(me.id, 1, me.plays && this.challenge && this.phase === "lobby"
-      ? () => partyJobs.add("challenge_ready", { kind: "challenge_ready", partyId: this.partyId }) : undefined);
+    this.markHere(me.id, 1);
     if (me.plays) this.match?.addPlayer(me.id);
     this.broadcastPresence();
     this.sendSnapshot(client);
@@ -247,11 +235,8 @@ export class PartyRoom extends SafeRoom {
   }
 
   /** Who's connected, for the worker's "not in the room" (party nudges): connections per user in partyHereKey. */
-  private markHere(userId: string, delta: 1 | -1, then?: () => Promise<unknown>) {
-    this.run("presence: here", async () => {
-      await this.presence.hincrby(partyHereKey(this.partyId), userId, delta);
-      await then?.();
-    });
+  private markHere(userId: string, delta: 1 | -1) {
+    this.run("presence: here", () => this.presence.hincrby(partyHereKey(this.partyId), userId, delta));
   }
 
   onDispose() {
@@ -264,14 +249,9 @@ export class PartyRoom extends SafeRoom {
     this.stopSafetyEvents();
   }
 
-  /**
-   * Re-read the party, tell the room where its question set is, and start the round if it's due.
-   * "questions_progress" is the Forge moving a stage: the room hears it, but nothing is due.
-   */
-  private async onSetOrLifecycleChange(status: string) {
+  /** Re-read the party and start the round if it's live. */
+  private async onLive() {
     await this.refreshParty();
-    if (status.startsWith("questions_")) this.broadcast(MSG.questionsStatus, questionDisclosure(this.party));
-    if (status === QUESTIONS_PROGRESS) return;
     if (this.party.status === "live") await this.startMatch();
   }
 
@@ -284,28 +264,23 @@ export class PartyRoom extends SafeRoom {
 
   private async startMatch() {
     if (this.match) return;
-    // questions_ready can land while the "live" attempt is still reading an empty set; remember to retry.
+    // A republished start (the stall re-kick) can land while the first attempt is still reading; remember to retry.
     if (this.starting) {
       this.startAgain = true;
       return;
     }
     this.starting = true;
     try {
-      // Heartbeat before anything else: the party is live, so the watchdog must see this room —
-      // including while it's still waiting for the questions service to seal the set.
+      // Heartbeat before anything else: the party is live, so the watchdog must see this room.
       this.startHeartbeat();
       await this.refreshParty();
-      const questions = this.party.questionsStatus === "ready" ? await this.loadSet() : [];
-      if (!questions.length) {
-        // Still being built, or being swapped for the final roster: questions_ready calls startMatch again.
-        this.setPhase("generating");
-        this.broadcast(MSG.phase, { phase: "generating", questions: questionDisclosure(this.party) });
-        return;
-      }
+      const questions = await this.loadSet();
+      // The worker never starts a party without a playable set (startOrCancel); an empty one is left to the stall sweep.
+      if (!questions.length) return console.error(`[${this.label}] live with no questions to play`);
       this.cfg = await getPartyConfig();
       this.qcfg = await getQuestionsConfig();
       this.match = new Match(questions, this.cfg);
-      // Seats are the match: a curate host (or anyone else unseated) watches but never plays.
+      // Seats are the match: the host's team (or anyone else unseated) watches but never plays.
       const seated = await db.select({ userId: partyPlayers.userId }).from(partyPlayers).where(eq(partyPlayers.partyId, this.partyId));
       for (const s of seated) this.match.addPlayer(s.userId);
       this.nextQuestion();
@@ -326,10 +301,10 @@ export class PartyRoom extends SafeRoom {
     this.run("heartbeat", beat);
   }
 
-  /** The play order sealed (or approved) for this party; empty while generation is still running. */
+  /** The host's questions in play order (ADR 0020). */
   private async loadSet(): Promise<MatchQuestion[]> {
     const rows = await db.select().from(partyQuestions)
-      .where(and(eq(partyQuestions.partyId, this.partyId), eq(partyQuestions.reserve, false), notInArray(partyQuestions.status, ["voided", "draft"])))
+      .where(and(eq(partyQuestions.partyId, this.partyId), notInArray(partyQuestions.status, ["voided", "draft"])))
       .orderBy(asc(partyQuestions.idx));
     return rows.map(toMatchQuestion);
   }
@@ -356,8 +331,8 @@ export class PartyRoom extends SafeRoom {
 
   /**
    * Flags crossed the threshold: void the question for everyone. Open → nobody scores it; in its
-   * reveal → its points come back off. The first approved reserve is appended as a replacement, the
-   * room is told, and the tally, threshold and swap are logged for the party.
+   * reveal → its points come back off. No replacement (ADR 0020 §8): the room is told, the tally and
+   * threshold are logged for the party, and the question goes to the moderation queue.
    */
   private async voidCurrent(questionId: string, flaggers: number, threshold: number) {
     const during = this.phase;
@@ -367,31 +342,24 @@ export class PartyRoom extends SafeRoom {
     this.remember(MSG.reveal, reveal);
     this.broadcast(MSG.reveal, reveal);
 
-    const replacement = await this.promoteReserve();
-    if (replacement) this.match!.appendQuestion(toMatchQuestion(replacement));
-    this.broadcast(MSG.questionVoided, { questionId, idx: reveal.idx, replacementAdded: !!replacement, total: this.match!.totalQuestions });
+    this.broadcast(MSG.questionVoided, { questionId, idx: reveal.idx, total: this.match!.totalQuestions });
     this.schedule(Math.max(0, reveal.endsAt - Date.now()), () => this.showStandings());
 
     await this.serialise(() => db.transaction(async (tx) => {
       await tx.update(partyQuestions).set({ status: "voided" }).where(eq(partyQuestions.id, questionId));
       await tx.update(partyAnswers).set({ points: 0 }).where(eq(partyAnswers.questionId, questionId));
       await tx.insert(partyQuestionEvents).values({ partyId: this.partyId, questionId, kind: "void", detail: { flaggers, threshold, playerCount: this.match!.playerCount, during } });
-      if (replacement) await tx.insert(partyQuestionEvents).values({ partyId: this.partyId, questionId: replacement.id, kind: "replace", detail: { replacedQuestionId: questionId } });
+      await this.toModeration(questionId, "voided", tx);
     }));
-    await questionJobs.add("question_voided", { kind: "question_voided", partyQuestionId: questionId, flags: flaggers });
   }
 
-  /**
-   * The first approved, unused reserve joins the play order (it already sits after it by idx), unless it's a picture
-   * and the play order holds its cap of them (promotableReserve in shared), then the next that isn't.
-   */
-  private async promoteReserve() {
-    const rows = await db.select().from(partyQuestions).where(eq(partyQuestions.partyId, this.partyId)).orderBy(asc(partyQuestions.idx));
-    const reserves = rows.filter((q) => q.reserve && q.status === "pending");
-    const next = promotableReserve(reserves, rows.filter((q) => !q.reserve && q.status !== "draft"), this.party.questionCount);
-    if (!next) return null;
-    await db.update(partyQuestions).set({ reserve: false }).where(eq(partyQuestions.id, next.id));
-    return next;
+  /** A question into the moderation queue, as it was played, with the host as its subject (ADR 0020 §8). */
+  private async toModeration(questionId: string, cause: "inappropriate" | "voided", conn: Parameters<typeof queueQuestionForReview>[0] = db) {
+    const [q] = await conn.select({ payload: partyQuestions.payload, explanation: partyQuestions.explanation }).from(partyQuestions).where(eq(partyQuestions.id, questionId));
+    await queueQuestionForReview(conn, {
+      questionId, partyId: this.partyId, hostUserId: this.party.createdByUserId, cause,
+      snapshot: { partyId: this.partyId, title: this.party.title, ...(q ? { payload: q.payload, explanation: q.explanation } : {}) },
+    });
   }
 
   private serialise<T>(work: () => Promise<T>): Promise<T> {
@@ -470,7 +438,7 @@ export class PartyRoom extends SafeRoom {
     client.send(MSG.phase, {
       phase: this.phase,
       partyStatus: this.party.status,
-      // Always disclosed: AI-generated, sealed or host-reviewed, and whether the set is ready. Never content.
+      // Always disclosed: host-written (ADR 0020 §11). Never content.
       questions: questionDisclosure(this.party),
     });
     if (this.lastBroadcast && this.phase !== "lobby") client.send(this.lastBroadcast.type, this.lastBroadcast.payload);

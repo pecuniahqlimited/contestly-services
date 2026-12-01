@@ -21,8 +21,11 @@ export type ReportReason = (typeof REPORT_REASONS)[number];
 export const REPORT_TARGET_TYPES = ["user", "message", "corner_post", "corner_reply", "party", "voice_note"] as const;
 export type ReportTargetType = (typeof REPORT_TARGET_TYPES)[number];
 
-/** The queue's kinds of item (filter by these). */
-export const MODERATION_KINDS = ["user", "party_message", "dm_message", "crew_message", "corner_post", "corner_reply", "party", "voice_note"] as const;
+/**
+ * The queue's kinds of item (filter by these). A party question isn't reported: it arrives when a player flags it
+ * inappropriate or flags void it (ADR 0020 §8), with the host as its subject.
+ */
+export const MODERATION_KINDS = ["user", "party_message", "dm_message", "crew_message", "corner_post", "corner_reply", "party", "voice_note", "party_question"] as const;
 export type ModerationKind = (typeof MODERATION_KINDS)[number];
 
 export const MODERATION_STATUSES = ["open", "actioned", "dismissed"] as const;
@@ -163,8 +166,8 @@ export const moderationItemDetailSchema = z.object({
   reports: z.array(z.object({ reporter: personSchema, reason: z.enum(REPORT_REASONS), note: z.string().nullable(), at: iso })),
   /** A chat line's neighbours: five either side, as they are now (hidden ones included, flagged). */
   context: z.array(chatMessageSchema.extend({ hidden: z.boolean(), reported: z.boolean() })).nullable(),
-  /** A voice note: its transcript (mock until the provider lands) beside a short-lived link to the audio. */
-  voice: z.object({ transcript: z.string().nullable(), provider: z.string().nullable(), audioUrl: z.string().nullable(), expiresAt: isoOrNull }).nullable(),
+  /** A reported voice note: a short-lived link to the audio, for the admin to listen to (no transcript, ADR 0020 §8). */
+  voice: z.object({ audioUrl: z.string().nullable(), expiresAt: isoOrNull }).nullable(),
   /** The subject: where they stand now, their other items, and what admins did to them. */
   subjectState: z.object({ bannedAt: isoOrNull, bannedUntil: isoOrNull, banCategory: z.string().nullable(), chatTimeoutUntil: isoOrNull }).nullable(),
   history: z.object({
@@ -187,7 +190,7 @@ export const BULK_DISMISS_MAX = 500;
 export const bulkDismissFilterSchema = z.object({
   type: z.enum(MODERATION_KINDS).optional(),
   reason: z.enum(REPORT_REASONS).optional(),
-  /** Only items nobody reported (a voice note's transcript, say). */
+  /** Only items nobody reported (a question voided by flags, say). */
   unreported: z.boolean().optional(),
   createdBefore: iso.optional(),
 }).strict().refine((f) => Object.values(f).some((v) => v !== undefined && v !== false), "give at least one condition");

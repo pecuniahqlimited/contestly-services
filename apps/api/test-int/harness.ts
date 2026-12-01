@@ -6,14 +6,14 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { NoCredentials, Unauthorized, type Session } from "@contestly/auth";
-import { approveBrand, brands, createBrand, db, systemActorId, users, type User } from "@contestly/db";
-import { ACT_AS_HEADER, imageKey } from "@contestly/shared";
+import { approveBrand, brands, climbRuns, createBrand, currentLadder, db, insertPartyQuestions, parties, systemActorId, users, type Party, type User } from "@contestly/db";
+import { ACT_AS_HEADER, imageKey, lagosDay, type PartyQuestion } from "@contestly/shared";
 import { buildApp, type AppOptions } from "../src/app.js";
 
 export const tag = randomBytes(3).toString("hex");
 
 /** `opts`: a test's own rate limits or trusted proxies (the rest of the suite uses .env's, set high for dev). */
-export async function testApp(opts: Pick<AppOptions, "limits" | "trust" | "publicConfig" | "distractors"> = {}) {
+export async function testApp(opts: Pick<AppOptions, "limits" | "trust" | "publicConfig"> = {}) {
   const routes: { method: string; url: string }[] = [];
   const app = await buildApp({
     ...opts,
@@ -37,6 +37,26 @@ export async function makeUser(name: string, extra: Partial<typeof users.$inferI
 }
 
 export const as = (u: { id: string }) => ({ "x-test-user": u.id });
+
+/** `n` valid host-written questions (ADR 0020) for POST /parties: four distinct options, the first one right. */
+export const hostQuestions = (n = 3, prefix = "Question"): PartyQuestion[] =>
+  Array.from({ length: n }, (_, i) => ({ question: `${prefix} ${i + 1}?`, options: [`Right ${i + 1}`, `Wrong A${i + 1}`, `Wrong B${i + 1}`, `Wrong C${i + 1}`], correctIndex: 0 }));
+
+/** A party written straight to the database gets a playable set (what POST /parties writes): `n` pending questions, question_count to match. */
+export async function giveSet(p: Party, n = 3): Promise<Party> {
+  return db.transaction(async (tx) => {
+    await insertPartyQuestions(tx, p, hostQuestions(n), 0, p.createdByUserId);
+    const [row] = await tx.update(parties).set({ questionCount: n }).where(eq(parties.id, p.id)).returning();
+    return row;
+  });
+}
+
+/** A Climb run of theirs that ended today, to challenge someone with (POST /challenges). */
+export async function finishedRunToday(u: { id: string }): Promise<string> {
+  const { version } = await currentLadder();
+  const [run] = await db.insert(climbRuns).values({ userId: u.id, ladderVersion: version, day: lagosDay(), status: "missed", endedAt: new Date() }).returning();
+  return run.id;
+}
 
 /**
  * A client address no other test will draw: rate-limit buckets live in the shared Valkey and test files run

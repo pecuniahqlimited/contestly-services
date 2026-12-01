@@ -20,7 +20,7 @@ import { setWeekPoints } from "../src/climb/boards.js";
 import { valkey } from "../src/redis.js";
 import { phoneHmac } from "../src/signin/secrets.js";
 import { closeWeeks } from "../../worker/src/climb.js";
-import { as, makeUser, tag, testApp } from "./harness.js";
+import { as, finishedRunToday, makeUser, tag, testApp } from "./harness.js";
 
 let app: Awaited<ReturnType<typeof testApp>>["app"];
 let admin: User, gone: User, friend: User, crewmate: User, guest: User;
@@ -40,7 +40,7 @@ const fresh = async (u: User) => (await db.select().from(users).where(eq(users.i
 
 async function openParty(host: User, seated: User[] = []) {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: "Open party", brief: "general knowledge", category: "General knowledge", entryKobo: 0, maxPlayers: 10,
+    createdByUserId: host.id, title: "Open party", category: "General knowledge", entryKobo: 0, maxPlayers: 10,
     funding: "pooled", split: [100], status: "open", startsAt: new Date(Date.now() + 3_600_000),
   }).returning();
   for (const u of seated) await db.insert(partyPlayers).values({ partyId: p.id, userId: u.id });
@@ -174,7 +174,7 @@ describe("a deleted account", () => {
     expect((await app.inject({ method: "GET", url: `/corners/${goneCornerId}` })).statusCode).toBe(404);
     expect((await db.select().from(corners).where(eq(corners.id, goneCornerId)))[0].archivedAt).toBeInstanceOf(Date);
     expect((await app.inject({ method: "POST", url: `/dm/${gone.id}`, headers: as(friend) })).statusCode).toBe(404);
-    expect((await app.inject({ method: "POST", url: "/parties", headers: as(friend), payload: { title: "A challenge", brief: "general knowledge", entryKobo: 0, maxPlayers: 2, funding: "pooled", split: "winner", challenge: { invitees: [gone.id], inviteExpiresInMinutes: 60, joinWindowMinutes: 10 } } })).json().error).toBe("cannot_challenge");
+    expect((await app.inject({ method: "POST", url: "/challenges", headers: as(friend), payload: { runId: await finishedRunToday(friend), invitees: [gone.id] } })).json().error).toBe("cannot_challenge");
     expect(await db.select().from(follows).where(inArray(follows.followerId, [gone.id]))).toEqual([]);
     expect(await db.select().from(follows).where(eq(follows.cornerId, goneCornerId))).toEqual([]);
     expect(await db.select().from(crewInvites).where(eq(crewInvites.inviteeId, gone.id))).toEqual([]);
