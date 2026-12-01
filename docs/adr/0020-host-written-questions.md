@@ -19,7 +19,7 @@ Every party question was going to come from an AI engine: a brief or a file in, 
 9. **Money moving to friends.** Host-funded cash prizes are the only way money moves between people in a party, so ADR 0015's link check stays for them: a winner linked to the host (one of the host's people, or sharing an install id or IP) whose prize is above a config threshold has it held, credited but not withdrawable, until an admin clears it (one admin, a reason, logged), with a warning alert. ADR 0015's outlier check and the cap on the share of host-written questions are dropped: every question is host-written.
 10. **Questions stay with their party.** There is no shared bank. A party's questions are stored with it, created/edited/reordered/deleted by the host's team before start, visible to the host's team before start and to players only round by round. At least 3 questions, each with one correct option, to publish.
 11. **Disclosure.** The lobby and the game screen say "Host-written". The answer explanation (ⓘ) shows only if the host wrote one.
-12. **Formats.** Pick one only at launch (amended 1 Dec 2026: hosts write pick one, pick all, order and match; see "As built"). The other graders (pick all, order, match, picture) stay in `packages/game`; offering them to hosts is later, and a picture round would need host image uploads with moderation.
+12. **Formats.** Hosts write pick one, pick all, order and match (`HOST_WRITTEN_FORMATS`; amended 1 Dec 2026 from pick one only, see "As built"). No picture rounds: hosts can't write one until host image uploads exist with moderation. The picture grader stays in `packages/game`.
 
 ## Consequences
 
@@ -45,7 +45,7 @@ Every party question was going to come from an AI engine: a brief or a file in, 
 - What coins can be spent on (for example a coins prize in a host's party, or cosmetics). Until then they are earned and shown, nothing more.
 - A fee on brand goods prizes.
 - Bringing back entry fees (the switch is there; the rules around host-written questions and pooled money would need their own ADR).
-- Formats beyond pick-one for hosts. Brand templates (product knowledge, product launch) come back as host-written templates for verified brands.
+- Picture rounds for hosts (they need host image uploads with moderation). Brand templates (product knowledge, product launch) come back as host-written templates for verified brands.
 
 ## As built (row 2b, 30 Nov 2026; branch `host-written`, migrations 0069–0072)
 
