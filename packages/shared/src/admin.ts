@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { PAYMENT_PERMISSIONS } from "./payments.js";
 import { personSchema } from "./person.js";
+import { cancellationSchema } from "./partyLeave.js";
 import { accountsConfigSchema } from "./accounts.js";
 
 const iso = z.string();
@@ -97,6 +98,9 @@ export const adminPartyRowSchema = z.object({
   entryKobo: z.number().int(), funding: z.string(), prizeKind: z.string(), hostPoolKobo: z.number().int(),
   /** The platform fee the host paid on top of the cash prize (ADR 0020 §6). */
   feeKobo: z.number().int(),
+  /** Why it was cancelled (null unless cancelled), and the host's own note when they gave one. */
+  cancellation: cancellationSchema.nullable(),
+  cancelNote: z.string().nullable(),
 });
 export type AdminPartyRow = z.infer<typeof adminPartyRowSchema>;
 export const adminPartiesResponseSchema = z.object({ parties: z.array(adminPartyRowSchema) });
@@ -180,3 +184,4 @@ export const adminAlertsResponseSchema = z.object({ alerts: z.array(adminAlertSc
 export const adminAlertTestResponseSchema = z.object({ alert: adminAlertSchema, delivery: z.string() });
 export const adminAlertAckResponseSchema = z.object({ alert: adminAlertSchema, replayed: z.boolean() });
 export const adminAlertsSummarySchema = z.object({ open: z.object({ info: z.number().int(), warning: z.number().int(), critical: z.number().int() }) });
+

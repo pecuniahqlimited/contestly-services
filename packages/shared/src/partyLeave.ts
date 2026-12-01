@@ -55,6 +55,34 @@ export interface SeatsChangedEvent { partyId: string; status: "player_joined" | 
 export const CANCELLED_BY = ["host", "admin", "system"] as const;
 export type CancelledBy = (typeof CANCELLED_BY)[number];
 
+/**
+ * Why a party was cancelled, kept on the party (parties.cancel_code) in the cancel's own transaction, whichever path
+ * cancelled it: too few players at the start (with how many joined and how many it needed), its host, an admin (a ban
+ * of the host included), a set that wasn't playable at the start, or something technical (a room lost or stalled
+ * mid-round, a finished round nobody could be placed in). The app picks its words from it; the party_cancelled nudge too.
+ */
+export const CANCEL_REASONS = ["not_enough_players", "host_cancelled", "admin_cancelled", "unplayable_set", "technical"] as const;
+export type CancelReason = (typeof CANCEL_REASONS)[number];
+/** The numbers behind not_enough_players: seated players at the start, and the config's minimum then. */
+export const cancelCountsSchema = z.object({ joined: z.number().int().nonnegative(), needed: z.number().int().positive() });
+export type CancelCounts = z.infer<typeof cancelCountsSchema>;
+/**
+ * A cancelled party's `cancellation` on GET /parties/:id and the admin party views (null otherwise, and for a party
+ * cancelled before reasons were kept: reason null). `joined`/`needed` only for not_enough_players. Never the host's
+ * typed note, which stays on the party for admins.
+ */
+export const cancellationSchema = z.object({
+  reason: z.enum(CANCEL_REASONS).nullable(),
+  by: z.enum(CANCELLED_BY).nullable(),
+  joined: z.number().int().nonnegative().nullable(),
+  needed: z.number().int().positive().nullable(),
+});
+export type Cancellation = z.infer<typeof cancellationSchema>;
+export function cancellationOf(p: { status: string; cancelledBy: CancelledBy | null; cancelCode: CancelReason | null; cancelCounts: CancelCounts | null }): Cancellation | null {
+  if (p.status !== "cancelled") return null;
+  return { reason: p.cancelCode, by: p.cancelledBy, joined: p.cancelCounts?.joined ?? null, needed: p.cancelCounts?.needed ?? null };
+}
+
 /** What everyone in the room, and the party chat, is told when the host cancels. No wallet line when nobody paid. */
 export const hostCancelMessage = (p: { entryKobo: number }) =>
   p.entryKobo > 0 ? "The host cancelled this party. Your entry is back in your wallet." : "The host cancelled this party.";

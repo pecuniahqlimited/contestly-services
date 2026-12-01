@@ -2194,7 +2194,7 @@ describe("guardrails", () => {
     });
     expect(out).toMatchObject({ players: 3, bannedSeats: 2 });
     const [after] = await db.select().from(parties).where(eq(parties.id, party.id));
-    expect([after.status, after.cancelledBy]).toEqual(["cancelled", "system"]);
+    expect([after.status, after.cancelledBy, after.cancelCode]).toEqual(["cancelled", "system", "technical"]);
     expect(await db.transaction((tx) => potBalance(tx, party.id))).toBe(0);
     expect(await ledger.balances(c.id)).toEqual({ cashKobo: kobo(1000), bonusKobo: kobo(200) }); // refunded as paid: bonus to bonus, cash to cash
     expect([(await ledger.balances(a.id)).cashKobo, (await ledger.balances(b.id)).cashKobo]).toEqual([kobo(1000), kobo(1000)]); // a ban's freeze holds it, not the party

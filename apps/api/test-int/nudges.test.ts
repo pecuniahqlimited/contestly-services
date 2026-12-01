@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   archiveAccount, chatThreads, climbRuns, contactMatches, cornerPosts, corners, crews, currentLadder, db, deliverDueNudges, deviceTokens, emitClimbRivals, emitCornerParty,
-  emitCornerReply, emitFillingUp, emitGuestFollowUps, emitHeadToHeadRivals, emitHostCancelled, emitMentions, emitPartyLive, emitPartyStarting, emitPeopleJoined,
+  emitCornerReply, emitFillingUp, emitGuestFollowUps, emitHeadToHeadRivals, emitMentions, hostCancelParty, emitPartyLive, emitPartyStarting, emitPeopleJoined,
   emitStreakRisk, emitWinBack, follows, getNudgeConfig, nudge, nudges, parties, partyPlayers, setNudgeConfig, users, blocks, crewMembers, playedWith,
   type DeliveryDeps, type NudgeRow, type Party, type PushMessage, type PushSender, type User,
 } from "@contestly/db";
@@ -103,7 +103,7 @@ describe("party starts in 5 (and in a minute)", () => {
 
     // Tokyo is in its small hours for much of the day; a party you're in is let through anyway.
     await db.update(users).set({ timeZone: "Pacific/Kiritimati" }).where(eq(users.id, a.id));
-    for (let i = 0; i < 3; i++) await nudge(db, { userId: a.id, kind: "host_cancelled", data: { partyId: tooLate.id, title: "x", entryBack: false }, dedupeKey: `cap-${i}` });
+    for (let i = 0; i < 3; i++) await nudge(db, { userId: a.id, kind: "party_cancelled", data: { partyId: tooLate.id, title: "x", reason: "host_cancelled", forHost: false }, dedupeKey: `cap-${i}` });
     const w = world();
     await deliver(w, new Date(p.startsAt.getTime() - 5 * MIN));
     const row = await one(a, "party_starting");
@@ -388,13 +388,15 @@ describe("streak at risk", () => {
 });
 
 describe("the host cancelled, guests, win-back", () => {
-  it("the host cancelled: the seated players, no refund wording", async () => {
+  it("the host cancelled: the seated players hear it from the cancel itself, once, no refund wording; the host doesn't", async () => {
     const [host, a] = [await person("xh"), await person("xa")];
     const p = await party(host);
-    await emitHostCancelled(p.id, [a.id], true);
-    await emitHostCancelled(p.id, [a.id], true);
-    const r = await one(a, "host_cancelled");
+    await seat(p, a);
+    for (let i = 0; i < 2; i++) await db.transaction((tx) => hostCancelParty(tx, p.id, host.id));
+    const r = await one(a, "party_cancelled");
     expect(r.title).toBe(`The host cancelled ${p.title}`);
+    expect(r.body).not.toMatch(/refund|wallet/i);
+    expect(await rowsOf(host, "party_cancelled")).toHaveLength(0);
   });
 
   it("a guest's follow-up comes 24 hours after their first game, once, if they haven't signed up", async () => {
@@ -433,13 +435,13 @@ describe("the central rules", () => {
     const [u, host] = [await person("cap"), await person("caph")];
     await device(u);
     const w = world();
-    for (let i = 0; i < 4; i++) await nudge(db, { userId: u.id, kind: "host_cancelled", data: { partyId: randomUUID(), title: `P${i}`, entryBack: false }, dedupeKey: `c${i}` });
+    for (let i = 0; i < 4; i++) await nudge(db, { userId: u.id, kind: "party_cancelled", data: { partyId: randomUUID(), title: `P${i}`, reason: "host_cancelled", forHost: false }, dedupeKey: `c${i}` });
     const p = await party(host, { status: "live", liveAt: new Date(), startsAt: new Date() });
     await seat(p, u);
     await nudge(db, { userId: u.id, kind: "party_live", data: { partyId: p.id, title: p.title }, ref: { type: "party", id: p.id } });
     await deliver(w);
     const rows = await rowsOf(u);
-    expect(rows.filter((r) => r.kind === "host_cancelled").map((r) => r.skipReason ?? r.status).sort()).toEqual(["daily_cap", "sent", "sent", "sent"]);
+    expect(rows.filter((r) => r.kind === "party_cancelled").map((r) => r.skipReason ?? r.status).sort()).toEqual(["daily_cap", "sent", "sent", "sent"]);
     expect(rows.find((r) => r.kind === "party_live")!.status).toBe("sent");
   });
 
@@ -490,7 +492,7 @@ describe("the central rules", () => {
   it("with the app open, a banner replaces the push: same content and deep link", async () => {
     const u = await person("ban");
     await device(u);
-    await nudge(db, { userId: u.id, kind: "host_cancelled", data: { partyId: randomUUID(), title: "Friday", entryBack: true }, dedupeKey: "b" });
+    await nudge(db, { userId: u.id, kind: "party_cancelled", data: { partyId: randomUUID(), title: "Friday", reason: "host_cancelled", forHost: false }, dedupeKey: "b" });
     const w = world();
     w.connected.add(u.id);
     await deliver(w);

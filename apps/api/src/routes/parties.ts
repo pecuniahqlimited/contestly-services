@@ -12,6 +12,7 @@ import { publishLine } from "../chats.js";
 import { valkey } from "../redis.js";
 import { createParty } from "../partyCreate.js";
 import { editParty } from "../partyEdit.js";
+import { hostLobbyFor, startPartyNow } from "../partyStartNow.js";
 import { currentHostRules, withTemplate } from "../partyTemplates.js";
 import { acceptInvite, dismissInvite, inviteToParty, partyLinks, pendingInviter } from "../invites.js";
 import { followedCornerIds, hostCornerOf } from "../corners.js";
@@ -69,7 +70,8 @@ export async function partiesRoutes(app: FastifyInstance) {
     const players = await db.select({ id: users.id, handle: users.handle, displayName: users.displayName, avatarEmoji: users.avatarEmoji, score: partyPlayers.score, rank: partyPlayers.rank, prizeKobo: partyPlayers.prizeKobo }).from(partyPlayers).innerJoin(users, eq(users.id, partyPlayers.userId)).where(eq(partyPlayers.partyId, id));
     const threadId = await partyThreadId(db, p.id);
     const { messages } = await messagesPage(threadId, { limit: PARTY_DETAIL_CHAT_LINES, viewerId: me?.id });
-    return { ...summary, questions: questionDisclosure(p), invite: partyLinks(p.id), invitedBy, hostCorner, players, joined: !!me && players.some((x) => x.id === me.id), threadId, chat: messages };
+    const hostLobby = await hostLobbyFor(p, me?.id, players.length);
+    return { ...summary, questions: questionDisclosure(p), invite: partyLinks(p.id), invitedBy, hostCorner, players, joined: !!me && players.some((x) => x.id === me.id), threadId, chat: messages, hostLobby };
   });
 
   /**
@@ -212,9 +214,27 @@ export async function partiesRoutes(app: FastifyInstance) {
   });
 
   /**
+   * Start now (shared's partyEdit.ts): the host's team, while it's open, with minPlayers seated and a playable set. The
+   * start moves to the countdown's end and the start job with it; the lobby hears the new start, the chat says so, and
+   * seated players get party_rescheduled ("starting in 1 min") from the same transaction.
+   */
+  app.post("/parties/:id/start-now", async (req) => {
+    const me = requireUser(req);
+    const id = uuidParam(req);
+    const out = await startPartyNow(me.id, id);
+    if (!out.result.replayed) {
+      await rescheduleStart(id, out.startsAt);
+      if (out.line) await publishLine(out.line);
+      await publishPartyEvent({ partyId: id, status: "edited", seats: out.seats } satisfies PartyEditedEvent);
+    }
+    req.log.info({ partyId: id, userId: me.id, ...out.result }, "party start now");
+    return out.result;
+  });
+
+  /**
    * The host cancels their own party (CLAUDE.md, Parties): while it's open, inside the leave lock too, until
    * it goes live. Every seat refunded the way it was paid through the one cancel path, with the row locked;
-   * a retry answers the same. The room is told over party:events; the nudge (row 9) is queued.
+   * a retry answers the same. The room is told over party:events; the party_cancelled nudge commits with the cancel.
    */
   app.post("/parties/:id/cancel", async (req, reply) => {
     const me = requireUser(req);
@@ -227,7 +247,6 @@ export async function partiesRoutes(app: FastifyInstance) {
     if (!out.result.replayed) {
       if (out.line) await publishLine(out.line);
       await publishPartyEvent({ partyId: id, status: "cancelled", by: "host", message: hostCancelMessage(out.party) } satisfies PartyCancelledEvent);
-      await notify.add("party_cancelled", { kind: "party_cancelled", partyId: id, by: "host", hostId: me.id, toUserIds: out.seatedUserIds, refunded: out.party.entryKobo > 0 });
     }
     return out.result;
   });

@@ -6,10 +6,11 @@
  */
 import { and, count, desc, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import {
-  CLIMB_TIME_ZONE, addDays, lagosDay, localClock, mentionedHandles, postsToCorner, type NudgeActor, type NudgeConfig, type NudgeThread,
+  CLIMB_TIME_ZONE, PARTY_LEAVE_LOCK_SECONDS, addDays, lagosDay, localClock, mentionedHandles, postsToCorner, type NudgeActor, type NudgeConfig, type NudgeThread,
 } from "@contestly/shared";
 import { db, type Tx } from "../client.js";
-import { getNudgeConfig } from "../config.js";
+import { getNudgeConfig, getPartyConfig } from "../config.js";
+import { seatedCount, setPlayable } from "../partyLifecycle.js";
 import { liveUser } from "../accounts.js";
 import { ownRuns } from "../climb.js";
 import { yourPeople } from "../social.js";
@@ -154,14 +155,54 @@ export async function emitCornerParty(partyId: string, hostId: string): Promise<
   return n;
 }
 
-/** The host cancelled: everyone who was seated (the job carries them, as they were). */
-export async function emitHostCancelled(partyId: string, toUserIds: string[], entryBack: boolean): Promise<number> {
-  const [p] = await db.select().from(parties).where(eq(parties.id, partyId));
-  if (!p) return 0;
-  for (const userId of toUserIds) {
-    await nudge(db, { userId, kind: "host_cancelled", data: { partyId: p.id, title: p.title, entryBack }, ref: { type: "party", id: p.id }, dedupeKey: `host_cancelled:${p.id}`, about: [p.createdByUserId] });
+/** The new start as the recipient reads it, in their own zone: "Sat 6 Dec at 7:30 pm". */
+export function startWords(at: Date, timeZone: string): string {
+  const f = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-GB", { timeZone, ...o }).format(at);
+  return `${f({ weekday: "short", day: "numeric", month: "short" })} at ${f({ hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase()}`;
+}
+
+/**
+ * The host moved the start (PATCH /parties/:id) or started it now: everyone seated hears it, in the edit's
+ * transaction. Once per person per start; one made for a start that has moved again since is withdrawn (checks.ts).
+ */
+export async function nudgeRescheduled(tx: Tx, p: Pick<Party, "id" | "title" | "createdByUserId">, startsAt: Date, startingNow?: { minutes: number }): Promise<number> {
+  const seated = await tx.select({ id: users.id, timeZone: users.timeZone }).from(partyPlayers).innerJoin(users, eq(users.id, partyPlayers.userId)).where(eq(partyPlayers.partyId, p.id));
+  for (const u of seated) {
+    await nudge(tx, {
+      userId: u.id, kind: "party_rescheduled", ref: { type: "party", id: p.id }, about: [p.createdByUserId],
+      data: { partyId: p.id, title: p.title, startsAt: startsAt.toISOString(), when: startWords(startsAt, u.timeZone), ...(startingNow ? { startingNow } : {}) },
+      dedupeKey: `party_rescheduled:${p.id}:${startsAt.getTime()}`,
+    });
   }
-  return toUserIds.length;
+  return seated.length;
+}
+
+/**
+ * Every minute: the host's fill prompt. An open party starting within fillPromptMinutes but outside the leave lock,
+ * with seats still empty, tells its host once per start time (an Extend gets a new one at the new T−5): how many are
+ * in, and whether they can start with them now.
+ */
+export async function emitFillPrompt(now = new Date()): Promise<number> {
+  const cfg = await getPartyConfig();
+  const due = await db.select().from(parties).where(and(
+    eq(parties.status, "open"),
+    gt(parties.startsAt, new Date(now.getTime() + PARTY_LEAVE_LOCK_SECONDS * 1000)),
+    lte(parties.startsAt, new Date(now.getTime() + cfg.fillPromptMinutes * MINUTE)),
+  ));
+  let n = 0;
+  for (const p of due) {
+    const joined = await seatedCount(db, p.id);
+    if (joined >= p.maxPlayers) continue;
+    const canStart = joined >= cfg.minPlayers && (await setPlayable(db, p));
+    const minutes = Math.max(1, Math.round((p.startsAt.getTime() - now.getTime()) / MINUTE));
+    const r = await nudge(db, {
+      userId: p.createdByUserId, kind: "party_fill_prompt", ref: { type: "party", id: p.id },
+      data: { partyId: p.id, title: p.title, joined, max: p.maxPlayers, minutes, canStart },
+      dedupeKey: `party_fill_prompt:${p.id}:${p.startsAt.getTime()}`,
+    }, now);
+    if (r === "recorded") n++;
+  }
+  return n;
 }
 
 // ---- chat and corners ------------------------------------------------------------------

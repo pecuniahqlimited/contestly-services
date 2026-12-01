@@ -88,7 +88,7 @@ describe("stalled live parties", () => {
     const endAt = at(kickAt, thresholdS);
     expect(mine(await sweepStalled(deps, endAt), p.id)).toMatchObject([{ id: p.id, outcome: "cancelled" }]);
     const ended = await row(p.id);
-    expect(ended).toMatchObject({ status: "cancelled", cancelledBy: "system" });
+    expect(ended).toMatchObject({ status: "cancelled", cancelledBy: "system", cancelCode: "technical" });
     // Seats 0 and 2 paid ₦40 bonus + ₦60 cash, seat 1 ₦100 cash: each gets back exactly that.
     expect(await Promise.all(players.map((u) => ledger.balances(u.id)))).toEqual([
       { bonusKobo: kobo(40), cashKobo: ENTRY }, { bonusKobo: 0, cashKobo: ENTRY }, { bonusKobo: kobo(40), cashKobo: ENTRY },

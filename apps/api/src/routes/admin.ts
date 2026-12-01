@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { currentAboutConfig, currentEmailConfig, db, getAccountsConfig, getPartyConfig, recentEmailSends, recordAdminAction, saveAboutConfig, saveEmailConfig, setAccountsConfig, setPartyConfig } from "@contestly/db";
 import {
   EMAIL_PROVIDERS, PAYMENT_PERMISSIONS, aboutAudienceSchema, adminAccountsConfigBodySchema, aboutConfigSchemaFor, adminAboutBodySchema, adminAboutPreviewResponseSchema, adminAboutPreviewSchema, adminActionsQuerySchema,
-  adminActionsResponseSchema, adminEmailSchema, adminPartyLimitsSchema, adminSessionSchema, answerProblems, backupOf, deriveAbout,
+  adminActionsResponseSchema, adminEmailSchema, adminPartyConfigBodySchema, adminPartyConfigSchema, adminPartyLimitsSchema, adminSessionSchema, answerProblems, backupOf, deriveAbout,
 } from "@contestly/shared";
 import { z } from "zod";
 import { requireAdmin } from "../auth.js";
@@ -100,6 +100,24 @@ export async function adminRoutes(app: FastifyInstance) {
     const saved = await setPartyConfig({ ...current, limits });
     await recordAdminAction(db, { adminUserId: admin.id, action: "config.party_limits", targetType: "config", targetId: "party_limits", before: current.limits, after: saved.limits });
     return { limits: saved.limits };
+  });
+
+  /** The party config other than its limits: minimum players, timings, rake, coins for hosting, start now and the fill prompt. */
+  app.get("/admin/party-config", async (req) => {
+    requireAdmin(req);
+    const { limits: _limits, ...config } = await getPartyConfig();
+    return { config: adminPartyConfigSchema.parse(config) };
+  });
+
+  app.put("/admin/party-config", async (req) => {
+    const admin = requireAdmin(req);
+    const { config, reason } = adminPartyConfigBodySchema.parse(req.body);
+    const current = await getPartyConfig();
+    const saved = await setPartyConfig({ ...current, ...config });
+    const { limits: _before, ...before } = current;
+    const { limits: _after, ...after } = saved;
+    await recordAdminAction(db, { adminUserId: admin.id, action: "config.party", targetType: "config", targetId: "party", reason, before, after });
+    return { config: adminPartyConfigSchema.parse(after) };
   });
 
   app.get("/admin/email", async (req) => {

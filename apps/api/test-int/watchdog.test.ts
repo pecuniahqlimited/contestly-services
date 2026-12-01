@@ -109,7 +109,7 @@ describe("the heartbeat watchdog", () => {
     expect(await watchdogLink(deps, p.id, "link12", at(30))).toBe("rekicked");
     expect((await row(p.id)).status).toBe("live");
     expect(await watchdogLink(deps, p.id, "link13", at(60))).toBe("refunded");
-    expect(await row(p.id)).toMatchObject({ status: "cancelled", cancelledBy: "system" });
+    expect(await row(p.id)).toMatchObject({ status: "cancelled", cancelledBy: "system", cancelCode: "technical" });
     for (const u of [a, b]) expect(await ledger.balances(u.id)).toEqual({ bonusKobo: 0, cashKobo: ENTRY });
     expect(events).toContainEqual({ partyId: p.id, status: "cancelled" });
     expect(lines.some((l) => l.text === INTERRUPTED_MESSAGE)).toBe(true);

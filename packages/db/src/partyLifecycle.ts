@@ -4,38 +4,58 @@
  * locked; the caller tells the room. Idempotent: every refund is keyed per seat, the host's fund release
  * per party, so running it twice moves nothing the second time.
  */
-import { and, count, eq, inArray, not } from "drizzle-orm";
-import { NOT_HOST, PARTY_CLOSED, PARTY_LIVE, hostCancelMessage, type CancelledBy, type ChatMessage, type HostCancelResponse } from "@contestly/shared";
+import { and, count, eq, inArray } from "drizzle-orm";
+import { MIN_PARTY_QUESTIONS, NOT_HOST, PARTY_CLOSED, PARTY_LIVE, hostCancelMessage, type CancelCounts, type ChatMessage, type HostCancelResponse } from "@contestly/shared";
 import { db, type Tx } from "./client.js";
-import { ledgerAccounts, ledgerEntries, parties, partyPlayers, users, type Party } from "./schema.js";
+import { ledgerAccounts, ledgerEntries, parties, partyPlayers, partyQuestions, users, type Party } from "./schema.js";
 import { recordAdminAction, systemActorId } from "./admin.js";
 import { partyLifecycleLine, partyLineByKey } from "./chat.js";
 import { isHostTeam } from "./host.js";
 import * as ledger from "./ledger.js";
 import { entryChargeKey } from "./seats.js";
+import { nudge } from "./nudges/record.js";
 
-/** Who cancelled, kept on the party. An admin's identity and reason live in admin_actions. */
-export type CancelledByInput = { by: Exclude<CancelledBy, "host"> } | { by: "host"; userId: string; reason?: string | null };
+/**
+ * Who cancelled and why, kept on the party: the code always, the counts for not_enough_players, the host's id and
+ * typed note for a host's cancel. An admin's identity and reason live in admin_actions.
+ */
+export type CancelledByInput =
+  | { by: "system"; reason: "not_enough_players"; counts: CancelCounts }
+  | { by: "system"; reason: "unplayable_set" | "technical" }
+  | { by: "admin"; reason: "admin_cancelled" }
+  | { by: "host"; reason: "host_cancelled"; userId: string; note?: string | null };
 
 /**
  * Refund every entry leg by leg, release exactly what was held for the host's cash prize, mark it cancelled
- * (and by whom), and write `message` in the party chat. Returns the seats refunded and that line, which
- * the caller publishes once the transaction commits.
+ * (by whom and why), write `message` in the party chat, and record the party_cancelled nudge for everyone seated
+ * and the host (not a host who cancelled it themselves), all in the caller's transaction. Returns the seats
+ * refunded and that line, which the caller publishes once the transaction commits.
  */
-export async function refundAndCancel(tx: Tx, p: Party, message: string, cancelledBy: CancelledByInput = { by: "system" }): Promise<{ players: number; line: ChatMessage }> {
+export async function refundAndCancel(tx: Tx, p: Party, message: string, cancel: CancelledByInput): Promise<{ players: number; line: ChatMessage }> {
   const players = await tx.select().from(partyPlayers).where(eq(partyPlayers.partyId, p.id));
   // A seat charged under its own key (one per seat since leaving exists) is refunded under its own key too.
   for (const pl of players) await ledger.refund(tx, { chargeKey: entryChargeKey(pl), type: "party_refund", refType: "party", refId: p.id, idempotencyKey: pl.entryKey ? `party_refund:${pl.id}` : `party_refund:${p.id}:${pl.userId}` });
   await ledger.release(tx, { holdKey: `party_fund:${p.id}`, type: "party_refund", refType: "party", refId: p.id, idempotencyKey: `party_fund_refund:${p.id}` });
+  const counts = cancel.reason === "not_enough_players" ? cancel.counts : null;
   await tx.update(parties).set({
-    status: "cancelled", endedAt: new Date(), cancelledBy: cancelledBy.by,
-    ...(cancelledBy.by === "host" ? { cancelledByUserId: cancelledBy.userId, cancelReason: cancelledBy.reason ?? null } : {}),
+    status: "cancelled", endedAt: new Date(), cancelledBy: cancel.by, cancelCode: cancel.reason, cancelCounts: counts,
+    ...(cancel.by === "host" ? { cancelledByUserId: cancel.userId, cancelReason: cancel.note ?? null } : {}),
   }).where(eq(parties.id, p.id));
   const line = await partyLifecycleLine(tx, p.id, "cancelled", message);
+  await nudgeCancelled(tx, p, cancel, players.map((pl) => pl.userId), counts);
   return { players: players.length, line };
 }
 
-export const UNRANKABLE_MESSAGE = "Nobody in this party could be placed, so it was cancelled. Entries have been refunded.";
+/** party_cancelled to everyone seated and to the host, unless the host is who cancelled it. Once per person per party. */
+async function nudgeCancelled(tx: Tx, p: Party, cancel: CancelledByInput, seated: string[], counts: CancelCounts | null) {
+  const base = { partyId: p.id, title: p.title, reason: cancel.reason, ...(counts ?? {}) };
+  const toHost = cancel.by === "host" ? [] : [p.createdByUserId];
+  for (const [userId, forHost] of [...toHost.map((u) => [u, true] as const), ...seated.filter((u) => u !== p.createdByUserId).map((u) => [u, false] as const)]) {
+    await nudge(tx, { userId, kind: "party_cancelled", data: { ...base, forHost }, ref: { type: "party", id: p.id }, dedupeKey: `party_cancelled:${p.id}`, about: forHost ? [] : [p.createdByUserId] });
+  }
+}
+
+export const UNRANKABLE_MESSAGE = "Nobody in this party could be placed, so it was cancelled.";
 
 /**
  * A finished round in which nobody can be ranked for prizes (everyone signed up was banned mid-game, say)
@@ -47,7 +67,7 @@ export async function cancelUnrankable(tx: Tx, p: Party) {
   const seats = await tx.select({ seatId: partyPlayers.id, userId: partyPlayers.userId, bannedAt: users.bannedAt, banReason: users.banReason }).from(partyPlayers)
     .innerJoin(users, eq(users.id, partyPlayers.userId)).where(eq(partyPlayers.partyId, p.id));
   const banned = seats.filter((s) => s.bannedAt).map((s) => ({ seatId: s.seatId, userId: s.userId, bannedAt: s.bannedAt!.toISOString(), banReason: s.banReason }));
-  const out = await refundAndCancel(tx, p, UNRANKABLE_MESSAGE, { by: "system" });
+  const out = await refundAndCancel(tx, p, UNRANKABLE_MESSAGE, { by: "system", reason: "technical" });
   await recordAdminAction(tx, {
     adminUserId: await systemActorId(tx), action: "party.cancel_unplaceable", targetType: "party", targetId: p.id,
     reason: "settlement could place nobody; every seat refunded as paid", before: { status: p.status }, after: { status: "cancelled", seats: seats.length, bannedSeats: banned },
@@ -70,7 +90,7 @@ export async function cancelIfUnplaceable(tx: Tx, p: Party) {
   return cancelUnrankable(tx, p);
 }
 
-export const ADMIN_CANCEL_MESSAGE = "This party was cancelled by Contestly. Everyone has been refunded.";
+export const ADMIN_CANCEL_MESSAGE = "This party was cancelled by Contestly.";
 
 /**
  * An admin's cancel: refunds and cancels a scheduled or live party; anything already over is left alone.
@@ -81,7 +101,7 @@ export async function adminCancelParty(tx: Tx, partyId: string): Promise<{ cance
   const [p] = await tx.select().from(parties).where(eq(parties.id, partyId)).for("update");
   if (p?.status === "cancelled" && p.cancelledBy === "admin") return { cancelled: false, refunded: 0, line: await partyLineByKey(tx, p.id, "cancelled") };
   if (!p || (p.status !== "open" && p.status !== "live")) return { cancelled: false, refunded: 0, line: null };
-  const out = await refundAndCancel(tx, p, ADMIN_CANCEL_MESSAGE, { by: "admin" });
+  const out = await refundAndCancel(tx, p, ADMIN_CANCEL_MESSAGE, { by: "admin", reason: "admin_cancelled" });
   return { cancelled: true, refunded: out.players, line: out.line };
 }
 
@@ -105,7 +125,7 @@ async function cancelRefunds(tx: Tx, partyId: string): Promise<HostCancelRespons
 }
 
 export type HostCancelOutcome =
-  | { ok: true; result: HostCancelResponse; party: Party; line?: ChatMessage; seatedUserIds: string[] }
+  | { ok: true; result: HostCancelResponse; party: Party; line?: ChatMessage }
   | { ok: false; status: 403 | 409; error: typeof NOT_HOST | typeof PARTY_LIVE | typeof PARTY_CLOSED };
 
 /**
@@ -118,13 +138,24 @@ export async function hostCancelParty(tx: Tx, partyId: string, userId: string, r
   if (!p) return null;
   if (!(await isHostTeam(p, userId, tx))) return { ok: false, status: 403, error: NOT_HOST };
   if (p.status === "cancelled" && p.cancelledBy === "host") {
-    return { ok: true, result: { cancelled: true, replayed: true, refunded: await cancelRefunds(tx, p.id) }, party: p, seatedUserIds: [] };
+    return { ok: true, result: { cancelled: true, replayed: true, refunded: await cancelRefunds(tx, p.id) }, party: p };
   }
   if (p.status === "live") return { ok: false, status: 409, error: PARTY_LIVE };
   if (p.status !== "open") return { ok: false, status: 409, error: PARTY_CLOSED };
-  const seated = await tx.select({ userId: partyPlayers.userId }).from(partyPlayers).where(and(eq(partyPlayers.partyId, p.id), not(eq(partyPlayers.userId, userId))));
-  const { line } = await refundAndCancel(tx, p, hostCancelMessage(p), { by: "host", userId, reason });
-  return { ok: true, result: { cancelled: true, replayed: false, refunded: await cancelRefunds(tx, p.id) }, party: p, line, seatedUserIds: seated.map((s) => s.userId) };
+  const { line } = await refundAndCancel(tx, p, hostCancelMessage(p), { by: "host", reason: "host_cancelled", userId, note: reason });
+  return { ok: true, result: { cancelled: true, replayed: false, refunded: await cancelRefunds(tx, p.id) }, party: p, line };
+}
+
+/** Players seated in a party: what the start check, start-now and the host's lobby all count (the host never takes a seat). */
+export async function seatedCount(conn: Tx | typeof db, partyId: string): Promise<number> {
+  const [{ n }] = await conn.select({ n: count() }).from(partyPlayers).where(eq(partyPlayers.partyId, partyId));
+  return Number(n);
+}
+
+/** The host's set is playable: at least MIN_PARTY_QUESTIONS, as many as the party says it plays (ADR 0020). */
+export async function setPlayable(conn: Tx | typeof db, p: Pick<Party, "id" | "questionCount">): Promise<boolean> {
+  const [{ n }] = await conn.select({ n: count() }).from(partyQuestions).where(and(eq(partyQuestions.partyId, p.id), eq(partyQuestions.status, "pending")));
+  return Number(n) >= MIN_PARTY_QUESTIONS && Number(n) === p.questionCount;
 }
 
 /** The room opened a question: the stall check measures from here (packages/db so the room and tests share it). */

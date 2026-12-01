@@ -9,6 +9,7 @@
 import { z } from "zod";
 import { CLIMB_TIME_ZONE } from "./climb.js";
 import { cornerRefSchema } from "./corners.js";
+import type { CancelReason } from "./partyLeave.js";
 import { PEOPLE_SEARCH_DEFAULT, PEOPLE_SEARCH_MAX, PEOPLE_SEARCH_MAX_CHARS, PEOPLE_SEARCH_MIN_CHARS, PERSON_RELATIONSHIPS, personSchema, searchText } from "./person.js";
 
 // ---- categories and toggles ------------------------------------------------------------
@@ -158,7 +159,18 @@ export type NudgeData = {
   corner_open: { cornerId: string };
   rival: { by: "head_to_head"; rivalHandle: string; rivalName: string; them: number; you: number } | { by: "climb"; rivalHandle: string; rivalName: string; stage: number };
   streak_risk: { days: number };
-  host_cancelled: { partyId: string; title: string; entryBack: boolean };
+  /**
+   * A party was cancelled, to everyone seated and (unless they cancelled it) its host, with why; joined/needed for
+   * not_enough_players. Written in the cancel's transaction (refundAndCancel). Players had no entry, so no money words.
+   */
+  party_cancelled: { partyId: string; title: string; reason: CancelReason; forHost: boolean; joined?: number; needed?: number };
+  /**
+   * The host moved the start (PATCH /parties/:id) or started it now: to everyone seated. `when` is the new start in the
+   * recipient's own zone, written when it's recorded; `startingNow` for start-now ("starting in 1 min").
+   */
+  party_rescheduled: { partyId: string; title: string; startsAt: string; when: string; startingNow?: { minutes: number } };
+  /** fillPromptMinutes before the start with seats empty: to the host. */
+  party_fill_prompt: { partyId: string; title: string; joined: number; max: number; minutes: number; canStart: boolean };
   guest_follow_up: { partyId: string; title: string };
   win_back: { personName: string; personHandle: string; what: string };
   /** A Climb challenge in your DMs (ADR 0020 decision 13); the card is already in the thread, so this is a push only. Never the score. */
@@ -179,6 +191,8 @@ export interface NudgeKindDef<K extends NudgeKind> {
   category: NudgeCategory;
   /** A party the person joined or hosts, about to start or running: outside the daily push cap and quiet hours. */
   livePartyEvent?: boolean;
+  /** A live-party event only sometimes (party_rescheduled: within the hour before its new start). */
+  livePartyEventWhen?(data: NudgeData[K], now: Date): boolean;
   /** Only worth a push: when the app is open something else already shows it (the unlock celebration), so no banner. */
   pushOnly?: boolean;
   /**
@@ -207,6 +221,33 @@ const VERIFICATION_COPY: Record<NudgeData["verification_update"]["outcome"], (d:
   logo_approved: (d) => ({ title: `${d.brandName}'s new logo is live`, body: "It's on your brand, your corner and your parties now." }),
   logo_rejected: (d) => ({ title: `${d.brandName}'s new logo wasn't approved`, body: noteOr(d.note, "See the reviewer's note in settings and send another.") }),
 };
+
+const HOUR_MS = 60 * 60_000;
+const minutesWord = (m: number) => (m === 1 ? "1 min" : `${m} min`);
+/** party_cancelled's words, by reason and by who's reading (the host or a player). Never a refund: there were no entries. */
+function cancelledCopy(d: NudgeData["party_cancelled"]): { title: string; body: string } {
+  switch (d.reason) {
+    case "not_enough_players": {
+      const counts = d.joined !== undefined && d.needed !== undefined ? `${d.joined} of the ${d.needed} players it needed joined.` : "Not enough players joined.";
+      return d.forHost
+        ? { title: `${d.title} didn't start`, body: `${counts} Reschedule it or start a new one.` }
+        : { title: `${d.title} didn't start`, body: `${counts} Find another party to play.` };
+    }
+    case "host_cancelled":
+      return { title: `The host cancelled ${d.title}`, body: "Find another party to play." };
+    case "admin_cancelled":
+      return { title: `${d.title} was cancelled`, body: d.forHost ? "Contestly cancelled your party." : "Contestly cancelled it. Find another party to play." };
+    case "unplayable_set":
+      return d.forHost
+        ? { title: `${d.title} didn't start`, body: "Its questions weren't ready at the start. Reschedule it and check them." }
+        : { title: `${d.title} didn't start`, body: "Its questions weren't ready. Find another party to play." };
+    case "technical":
+      return { title: `${d.title} was interrupted`, body: d.forHost ? "Something went wrong on our side. Sorry. You can host it again." : "Something went wrong on our side. Sorry. Find another party to play." };
+  }
+}
+/** Whether a nudge is a live-party event now (outside quiet hours and the daily cap). */
+export const isLivePartyNudge = <K extends NudgeKind>(def: NudgeKindDef<K>, data: NudgeData[K], now: Date) =>
+  !!def.livePartyEvent || !!def.livePartyEventWhen?.(data, now);
 
 const kinds: { [K in NudgeKind]: NudgeKindDef<K> } = {
   party_starting: {
@@ -260,9 +301,24 @@ const kinds: { [K in NudgeKind]: NudgeKindDef<K> } = {
     category: "climb",
     render: (d) => ({ title: `Your ${d.days}-day streak ends at midnight`, body: "One run on The Climb keeps it going.", deepLink: DEEP_LINKS.climb(), reason: "Your streak" }),
   },
-  host_cancelled: {
+  party_cancelled: {
+    category: "parties", inActivity: true,
+    render: (d) => ({ ...cancelledCopy(d), deepLink: DEEP_LINKS.party(d.partyId), reason: d.forHost ? "Your party" : "You'd joined this party" }),
+  },
+  party_rescheduled: {
     category: "parties",
-    render: (d) => ({ title: `The host cancelled ${d.title}`, body: d.entryBack ? "Your entry is back in your wallet." : "Find another party to play.", deepLink: DEEP_LINKS.party(d.partyId), reason: "You'd joined this party" }),
+    livePartyEventWhen: (d, now) => new Date(d.startsAt).getTime() - now.getTime() <= HOUR_MS,
+    render: (d) => d.startingNow
+      ? { title: `${d.title} is starting in ${minutesWord(d.startingNow.minutes)}`, body: "The host is starting early. Get in the lobby.", deepLink: DEEP_LINKS.party(d.partyId), reason: "You're in this party" }
+      : { title: `${d.title} has a new start time`, body: `It now starts ${d.when}.`, deepLink: DEEP_LINKS.party(d.partyId), reason: "You're in this party" },
+  },
+  party_fill_prompt: {
+    category: "parties", livePartyEvent: true, staleAfterSeconds: 120,
+    render: (d) => ({
+      title: `${d.joined} of ${d.max} players are in for ${d.title}`,
+      body: `It starts in ${minutesWord(d.minutes)}. ${d.canStart ? `Start with ${d.joined}, give it` : "Give it"} 10 more minutes, or change the seats.`,
+      deepLink: DEEP_LINKS.party(d.partyId), reason: "You're hosting this party",
+    }),
   },
   guest_follow_up: {
     category: "account",

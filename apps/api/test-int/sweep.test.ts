@@ -60,6 +60,8 @@ describe("the overdue-party sweep", () => {
     expect(events).toContainEqual({ partyId: full.id, status: "live" });
     expect(watchdogs).toContain(full.id);
     expect(await statusOf(empty.id)).toBe("cancelled");
+    const [emptyRow] = await db.select().from(parties).where(eq(parties.id, empty.id));
+    expect([emptyRow.cancelledBy, emptyRow.cancelCode, emptyRow.cancelCounts]).toEqual(["system", "not_enough_players", { joined: minPlayers > 1 ? 1 : 0, needed: minPlayers }]);
     expect(events).toContainEqual({ partyId: empty.id, status: "cancelled" });
     if (minPlayers > 1) expect(await ledger.balances(loner.id)).toEqual({ cashKobo: ENTRY, bonusKobo: 0 });
     for (const p of [withinGrace, future]) expect(await statusOf(p.id)).toBe("open");
@@ -86,6 +88,7 @@ describe("the overdue-party sweep", () => {
     for (const p of [short, tooFew]) {
       expect(await startOrCancel(deps, p.id)).toBe("cancelled");
       expect(await statusOf(p.id)).toBe("cancelled");
+      expect((await db.select().from(parties).where(eq(parties.id, p.id)))[0].cancelCode).toBe("unplayable_set");
       expect(events).toContainEqual({ partyId: p.id, status: "cancelled" });
       const lines = await db.select({ text: chatMessages.text }).from(chatMessages).innerJoin(chatThreads, eq(chatThreads.id, chatMessages.threadId)).where(and(eq(chatThreads.partyId, p.id)));
       expect(lines.map((l) => l.text)).toContain(TOO_FEW_QUESTIONS_MESSAGE);

@@ -1,8 +1,8 @@
 import { Worker } from "bullmq";
 import { eq } from "drizzle-orm";
 import {
-  db, parties, cornerPostReplies, recordPartyProgress, lineDeliveries, deliverDueNudges, emitCornerParty, emitCornerReply, emitFillingUp, emitHostCancelled,
-  emitMentions, emitPartyLive, emitPartyStarting, expireChallengeInvites, emitPeopleJoined, emitRecentlyLive, emitStreakRisk, emitGuestFollowUps, emitWinBack, type DeliveryDeps, purgeEmailSends, adminCancelParty, clearExpiredArchives, cornersAfterStandingChange, liftExpiredSuspensions, getAccountsConfig, currentEmailConfig, recordDeliveryNudges } from "@contestly/db";
+  db, parties, cornerPostReplies, recordPartyProgress, lineDeliveries, deliverDueNudges, emitCornerParty, emitCornerReply, emitFillingUp,
+  emitFillPrompt, emitMentions, emitPartyLive, emitPartyStarting, expireChallengeInvites, emitPeopleJoined, emitRecentlyLive, emitStreakRisk, emitGuestFollowUps, emitWinBack, type DeliveryDeps, purgeEmailSends, adminCancelParty, clearExpiredArchives, cornersAfterStandingChange, liftExpiredSuspensions, getAccountsConfig, currentEmailConfig, recordDeliveryNudges } from "@contestly/db";
 import { climbQueue, housekeepingQueue, makeRedis, nudgeChannel, nudgeClockQueue, notifyQueue, PARTY_EVENTS_CHANNEL, partyQueue, QUEUE_PREFIX, startHeartbeat } from "@contestly/queue";
 import { objectStoreFromEnv } from "@contestly/storage";
 import { CLIMB_TIME_ZONE, type ChatMessage, EMAIL_SEND_RETENTION_DAYS, QUEUES, partyHereKey, partyRoomKey, type ClimbJob, type HousekeepingJob, type NotifyJob, type PartyJob } from "@contestly/shared";
@@ -55,8 +55,6 @@ const notifyWorker = new Worker<NotifyJob>(QUEUES.notify, async (job) => {
   } else if (d.kind === "corner_reply") {
     const [r] = await db.select({ text: cornerPostReplies.text }).from(cornerPostReplies).where(eq(cornerPostReplies.id, d.replyId));
     if (r) await emitCornerReply(d.postId, d.fromUserId, r.text);
-  } else if (d.kind === "party_cancelled") {
-    await emitHostCancelled(d.partyId, d.toUserIds, d.refunded);
   } else if (d.kind === "party_invite") {
     console.log(`[notify] invites for party ${d.partyId} → ${d.toUserIds.length} users (no nudge for invites yet)`);
   }
@@ -73,8 +71,8 @@ const nudgeClockWorker_ = nudgeClockWorker({
       if (out.length) console.log(`[nudges] ${out.map((o) => `${o.kind}→${o.status}${o.channel ? `:${o.channel}` : ""}${o.skipReason ? `(${o.skipReason})` : ""}`).join(", ")}`);
     },
     nudge_minute: async () => {
-      const [starting, live, filling] = [await emitPartyStarting(), await emitRecentlyLive(), await emitFillingUp()];
-      if (starting + live + filling) console.log(`[nudges] recorded: ${starting} starting, ${live} live, ${filling} filling up`);
+      const [starting, live, filling, fill] = [await emitPartyStarting(), await emitRecentlyLive(), await emitFillingUp(), await emitFillPrompt()];
+      if (starting + live + filling + fill) console.log(`[nudges] recorded: ${starting} starting, ${live} live, ${filling} filling up, ${fill} fill prompt`);
     },
     nudge_hourly: async () => {
       const [streaks, guests, winBacks, prizes] = [await emitStreakRisk(), await emitGuestFollowUps(), await emitWinBack(), await recordDeliveryNudges()];

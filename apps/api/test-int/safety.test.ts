@@ -521,7 +521,7 @@ describe("a ban's effects", () => {
     const out = await applyBanEffects(banDeps, banned.id);
     expect(out).toEqual({ cancelled: 1, seatsFreed: 1, withdrawalsHeld: 1 });
 
-    expect((await db.select().from(parties).where(eq(parties.id, hosted.id)))[0]).toMatchObject({ status: "cancelled", cancelledBy: "admin" });
+    expect((await db.select().from(parties).where(eq(parties.id, hosted.id)))[0]).toMatchObject({ status: "cancelled", cancelledBy: "admin", cancelCode: "admin_cancelled" });
     expect((await ledger.balances(player.id)).cashKobo).toBe(kobo(500));
     expect(await db.select().from(partyPlayers).where(and(eq(partyPlayers.partyId, elsewhere.id), eq(partyPlayers.userId, banned.id)))).toEqual([]);
     const afterBal = await ledger.balances(banned.id);

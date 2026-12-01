@@ -28,7 +28,8 @@ export * from "./brands.js";
 export * from "./images.js";
 export * from "./challenges.js";
 export * from "./questionKinds.js";
-import { CANCELLED_BY } from "./partyLeave.js";
+import { CANCELLED_BY, cancellationSchema } from "./partyLeave.js";
+import { hostLobbySchema } from "./partyEdit.js";
 import { profileSocialSchema } from "./social.js";
 import { BRAND_ROLES } from "./brandRoles.js";
 import { CORNER_STATUSES, cornerColorSchema, cornerPostsPageSchema, cornerRefSchema, cornerRegularSchema, cornerViewerCanSchema, cornerViewerSchema, cornerWinnerSchema, hostCornerSchema, yourPeopleFollowingSchema } from "./corners.js";
@@ -81,8 +82,21 @@ export const partyConfigSchema = z.object({
    */
   hostingCoinsKobo: z.number().int().min(0).default(0),
   hostingCoinsPerDay: z.number().int().min(0).max(100).default(3),
+  /** Start now (POST /parties/:id/start-now): the lobby's countdown before the first question. */
+  startNowCountdownSeconds: z.number().int().min(10).max(600).default(60),
+  /** The host's fill prompt (nudge and lobby card) this many minutes before the start, when seats aren't full. */
+  fillPromptMinutes: z.number().int().min(3).max(60).default(5),
 });
 export type PartyConfig = z.infer<typeof partyConfigSchema>;
+
+/**
+ * GET/PUT /admin/party-config: the party config other than its limits (those are /admin/party-limits): the minimum
+ * players, the round's timings, the rake, coins for hosting, start now's countdown and the fill prompt. A PUT sends
+ * the keys it changes and a reason; logged with before and after.
+ */
+export const adminPartyConfigSchema = partyConfigSchema.omit({ limits: true });
+export type AdminPartyConfig = z.infer<typeof adminPartyConfigSchema>;
+export const adminPartyConfigBodySchema = z.object({ config: adminPartyConfigSchema.partial(), reason: z.string().trim().min(1).max(500) });
 
 /**
  * How long a live party may go without a question opening before it counts as stalled: one whole cycle
@@ -107,6 +121,8 @@ export const DEFAULT_PARTY_CONFIG: PartyConfig = {
   // Coins for hosting start at 0 (row 2b): set in the console.
   hostingCoinsKobo: 0,
   hostingCoinsPerDay: 3,
+  startNowCountdownSeconds: 60,
+  fillPromptMinutes: 5,
 };
 
 /**
@@ -276,11 +292,6 @@ export type NotifyFollowersJob = { kind: "party_created"; partyId: string; hostI
 export type NotifyInviteJob = { kind: "party_invite"; partyId: string; fromUserId: string; toUserIds: string[] };
 /** People were @-mentioned in a chat line (only real members of the thread; never the author): the mention nudge, batched per thread. */
 export type NotifyMentionJob = { kind: "chat_mention"; threadId: string; messageId: string; fromUserId: string; toUserIds: string[] };
-/**
- * A party was cancelled by its host: the host_cancelled nudge ("The host cancelled <party>").
- * `toUserIds` are the seated players other than the host, as they were when it was cancelled.
- */
-export type NotifyPartyCancelledJob = { kind: "party_cancelled"; partyId: string; by: "host"; hostId: string; toUserIds: string[]; refunded: boolean };
 /** Someone (signed up) joined a party: the host and seated players they're one of the people of hear it (row 9). */
 export type NotifyPartyJoinedJob = { kind: "party_joined"; partyId: string; userId: string };
 /** A (not muted) reply to a corner post: the host hears it, and anyone @mentioned in it. */
@@ -292,7 +303,7 @@ export type NotifyCornerReplyJob = { kind: "corner_reply"; postId: string; reply
  * `nudge_hourly` streaks at risk, guest follow-ups and win-backs, each at its local hour.
  */
 export type NudgeClockJob = { kind: "deliver_nudges" } | { kind: "nudge_minute" } | { kind: "nudge_hourly" };
-export type NotifyJob = NotifyFollowersJob | NotifyInviteJob | NotifyMentionJob | NotifyPartyCancelledJob | NotifyPartyJoinedJob | NotifyCornerReplyJob;
+export type NotifyJob = NotifyFollowersJob | NotifyInviteJob | NotifyMentionJob | NotifyPartyJoinedJob | NotifyCornerReplyJob;
 /** Chat jobs in the worker: transcribe a voice note into the moderation queue. */
 /**
  * `cancel_generation_failed`: a party that is already live has no playable set (its start-time
@@ -441,6 +452,8 @@ export const partyRowSchema = z.object({
   coverEmoji: z.string(),
   status: z.enum(PARTY_STATUSES),
   startsAt: z.string().datetime(),
+  /** Why it was cancelled (cancellationOf); null unless it was. */
+  cancellation: cancellationSchema.nullable(),
 });
 
 /** Faces on a party card. */
@@ -525,6 +538,8 @@ export const partyDetailSchema = partySummarySchema.extend({
   /** The party's chat thread: its latest lines here, older ones from GET /chats/:threadId/messages. */
   threadId: z.string().uuid(),
   chat: z.array(chatMessageSchema),
+  /** The host's lobby tools (start now, the fill card), for the host's team while it's open; null for everyone else. */
+  hostLobby: hostLobbySchema.nullable(),
 });
 
 /** POST /parties/:id/join. A replayed join (already seated) charges nothing and carries no `paid`. */
@@ -835,8 +850,8 @@ export const roomPhaseSchema = z.object({
   by: z.enum(CANCELLED_BY).optional(),
   message: z.string().optional(),
 });
-/** MSG.seats: the lobby's seat count, sent whenever someone joins or leaves. */
-export const roomSeatsSchema = z.object({ partyId: z.string().uuid(), taken: z.number().int().nonnegative(), max: z.number().int().positive() });
+/** MSG.seats: the lobby's seat count, sent whenever someone joins or leaves or the host edits; with the start, so a moved start resets the countdown. */
+export const roomSeatsSchema = z.object({ partyId: z.string().uuid(), taken: z.number().int().nonnegative(), max: z.number().int().positive(), startsAt: z.string().datetime().optional() });
 
 /** Someone actually connected to the room right now. `plays` is false for a curate host, who watches. */
 export const roomMemberSchema = z.object({ id: z.string().uuid(), handle: z.string(), displayName: z.string(), avatarEmoji: z.string(), plays: z.boolean() });

@@ -3,7 +3,7 @@
  * about is gone (the party was cancelled, they left it), a skip reason when it's simply not needed now, null to
  * go on. A kind without a check always goes on.
  */
-import { and, eq, gt, lte, or, sql } from "drizzle-orm";
+import { and, count, eq, gt, lte, or, sql } from "drizzle-orm";
 import type { NudgeData, NudgeKind, NudgeSkipReason } from "@contestly/shared";
 import { db } from "../client.js";
 import { parties, partyPlayers, type NudgeRow, type Party } from "../schema.js";
@@ -54,6 +54,21 @@ export const nudgeChecks: Partial<Record<NudgeKind, Check>> = {
     if (p.status !== "live") return "not_needed";
     if (!(await seated(partyId, row.userId))) return "withdraw";
     return (await deps.inPartyRoom(partyId, row.userId)) ? "not_needed" : null;
+  },
+  /** Still open, still seated, and the start hasn't moved again since (the newer one has its own). */
+  party_rescheduled: async (row) => {
+    const d = dataOf<"party_rescheduled">(row);
+    const p = await partyOf(d.partyId);
+    if (!p || p.status !== "open" || p.startsAt.toISOString() !== d.startsAt) return "withdraw";
+    return (await seated(d.partyId, row.userId)) ? null : "withdraw";
+  },
+  /** Still open, same start, and seats still empty: a party that filled meanwhile doesn't need it. */
+  party_fill_prompt: async (row) => {
+    const d = dataOf<"party_fill_prompt">(row);
+    const p = await partyOf(d.partyId);
+    if (!p || p.status !== "open") return "withdraw";
+    const [{ n }] = await db.select({ n: count() }).from(partyPlayers).where(eq(partyPlayers.partyId, d.partyId));
+    return Number(n) >= p.maxPlayers ? "not_needed" : null;
   },
   people_joined: whileOpen,
   corner_party: whileOpen,

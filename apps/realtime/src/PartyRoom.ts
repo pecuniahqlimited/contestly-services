@@ -463,7 +463,8 @@ export class PartyRoom extends SafeRoom {
 
   /** The lobby's seat count, live both ways (joins and leaves come from the API over party:events). */
   private broadcastSeats(ev: Pick<SeatsChangedEvent, "seats">) {
-    this.broadcast(MSG.seats, { partyId: this.partyId, ...ev.seats });
+    // The start rides along, so a moved start (an edit, start now) resets every lobby's countdown at once.
+    this.broadcast(MSG.seats, { partyId: this.partyId, ...ev.seats, startsAt: this.party.startsAt.toISOString() });
   }
 
   /**

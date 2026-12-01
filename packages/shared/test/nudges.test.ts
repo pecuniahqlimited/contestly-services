@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEEP_LINKS, MoneyInNudge, NUDGE_KINDS, parseThreadLink, NUDGE_KIND_NAMES, actorsLine, inQuietHours, localClock, mentionsMoney, renderNudge, startOfLocalDay, togglesFromOff,
-  DEFAULT_NUDGE_CONFIG, deviceRegisterSchema, quietHoursIn, notificationSettingsPatchSchema, type NudgeData, type NudgeKind,
+  CANCEL_REASONS, isLivePartyNudge, DEFAULT_NUDGE_CONFIG, deviceRegisterSchema, quietHoursIn, notificationSettingsPatchSchema, type NudgeData, type NudgeKind,
 } from "../src/index.js";
 
 const id = "00000000-0000-4000-8000-000000000001";
@@ -18,7 +18,9 @@ const SAMPLE: { [K in NudgeKind]: NudgeData[K] } = {
   corner_open: { cornerId: id },
   rival: { by: "head_to_head", rivalHandle: "kemz", rivalName: "Kemi", them: 4, you: 3 },
   streak_risk: { days: 6 },
-  host_cancelled: { partyId: id, title: "Friday Night Quiz", entryBack: true },
+  party_cancelled: { partyId: id, title: "Friday Night Quiz", reason: "not_enough_players", forHost: false, joined: 1, needed: 2 },
+  party_rescheduled: { partyId: id, title: "Friday Night Quiz", startsAt: "2026-12-05T18:30:00.000Z", when: "Sat 5 Dec at 7:30 pm" },
+  party_fill_prompt: { partyId: id, title: "Friday Night Quiz", joined: 3, max: 5, minutes: 5, canStart: true },
   guest_follow_up: { partyId: id, title: "Friday Night Quiz" },
   win_back: { personName: "Kemi", personHandle: "kemz", what: "hosted 2 parties" },
   challenge_received: { challengeId: id, challengerName: "Ada", challengerHandle: "ada", message: "Bet you can't beat me" },
@@ -76,15 +78,36 @@ describe("the no-money guard", () => {
     expect(c.deepLink).toBe(`contestly://challenge/${id}`);
   });
 
-  it("the host's cancel never says refund, in the title or anywhere", () => {
-    const c = renderNudge("host_cancelled", SAMPLE.host_cancelled);
-    expect(c.title).toBe("The host cancelled Friday Night Quiz");
-    expect(`${c.title} ${c.body}`).not.toMatch(/refund/i);
+  it("a cancel says why, with the real numbers, to the host and to players, and never mentions a refund", () => {
+    for (const reason of CANCEL_REASONS) for (const forHost of [true, false]) {
+      const c = renderNudge("party_cancelled", { ...SAMPLE.party_cancelled, reason, forHost });
+      expect(`${c.title} ${c.body}`).not.toMatch(/refund|wallet|entry/i);
+      expect(c.deepLink).toBe(`contestly://party/${id}`);
+    }
+    expect(renderNudge("party_cancelled", SAMPLE.party_cancelled).body).toBe("1 of the 2 players it needed joined. Find another party to play.");
+    expect(renderNudge("party_cancelled", { ...SAMPLE.party_cancelled, forHost: true }).body).toBe("1 of the 2 players it needed joined. Reschedule it or start a new one.");
+    expect(renderNudge("party_cancelled", { ...SAMPLE.party_cancelled, reason: "host_cancelled" }).title).toBe("The host cancelled Friday Night Quiz");
+  });
+
+  it("a moved start says the new time; a start now says how soon", () => {
+    expect(renderNudge("party_rescheduled", SAMPLE.party_rescheduled).body).toBe("It now starts Sat 5 Dec at 7:30 pm.");
+    expect(renderNudge("party_rescheduled", { ...SAMPLE.party_rescheduled, startingNow: { minutes: 1 } }).title).toBe("Friday Night Quiz is starting in 1 min");
+  });
+
+  it("the fill prompt counts who's in and offers start with N only when the host can", () => {
+    expect(renderNudge("party_fill_prompt", SAMPLE.party_fill_prompt).title).toBe("3 of 5 players are in for Friday Night Quiz");
+    expect(renderNudge("party_fill_prompt", SAMPLE.party_fill_prompt).body).toContain("Start with 3");
+    expect(renderNudge("party_fill_prompt", { ...SAMPLE.party_fill_prompt, canStart: false }).body).not.toContain("Start with");
   });
 
   it("every kind has a category, and only a party about to start or running is a live-party event", () => {
     const live = NUDGE_KIND_NAMES.filter((k) => NUDGE_KINDS[k].livePartyEvent);
-    expect(live.sort()).toEqual(["party_live", "party_starting"]);
+    expect(live.sort()).toEqual(["party_fill_prompt", "party_live", "party_starting"]);
+    // A moved start is one only within the hour before the new start (quiet hours apply before that).
+    const def = NUDGE_KINDS.party_rescheduled;
+    const at = new Date(SAMPLE.party_rescheduled.startsAt).getTime();
+    expect(isLivePartyNudge(def, SAMPLE.party_rescheduled, new Date(at - 30 * 60_000))).toBe(true);
+    expect(isLivePartyNudge(def, SAMPLE.party_rescheduled, new Date(at - 2 * 60 * 60_000))).toBe(false);
   });
 });
 

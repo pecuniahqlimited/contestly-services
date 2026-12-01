@@ -4,13 +4,14 @@
  *  2. the kind's own check (checks.ts): no longer true → withdrawn (a cancelled party) or skipped (not_needed);
  *     due too long ago → skipped (stale); the kind's cap for the person's day → skipped (kind_cap);
  *  3. the app is open (their inbox room is up) → a banner instead of the push (a push-only kind: skipped, in_app);
- *  4. a push: quiet hours where they are, then the daily push cap (live-party events are outside both),
+ *  4. a push: quiet hours where they are, then the daily push cap (live-party events are outside both; a kind
+ *     with livePartyEventWhen is one only when that says so, e.g. a moved start within the hour),
  *     then their devices with push allowed (none → no_device). FCM's "not registered" clears that token.
  * Every outcome is written on the record: what the recommendation service will tune from.
  */
 import { and, count, eq, gte, inArray, isNotNull, lt, ne, notInArray, sql } from "drizzle-orm";
 import {
-  NUDGE_KINDS, inQuietHours, startOfLocalDay, type NudgeConfig, type NudgeKind, type NudgeKindDef, type NudgeMessage, type NudgeSkipReason,
+  NUDGE_KINDS, inQuietHours, isLivePartyNudge, type NudgeData, startOfLocalDay, type NudgeConfig, type NudgeKind, type NudgeKindDef, type NudgeMessage, type NudgeSkipReason,
 } from "@contestly/shared";
 import { db } from "../client.js";
 import { getNudgeConfig } from "../config.js";
@@ -92,8 +93,9 @@ async function decide(deps: DeliveryDeps, cfg: NudgeConfig, def: NudgeKindDef<Nu
     if (await deps.banner(row.userId, bannerOf(row))) return { status: "sent", channel: "banner" };
     // The room went away between the two: fall through to a push.
   }
-  if (!def.livePartyEvent && inQuietHours(now, user.timeZone, cfg.quietHours)) return skip("quiet_hours");
-  if (!def.livePartyEvent && (await pushesToday(row.userId, dayStart)) >= cfg.dailyPushCap) return skip("daily_cap");
+  const live = isLivePartyNudge(def, row.data as NudgeData[NudgeKind], now);
+  if (!live && inQuietHours(now, user.timeZone, cfg.quietHours)) return skip("quiet_hours");
+  if (!live && (await pushesToday(row.userId, dayStart)) >= cfg.dailyPushCap) return skip("daily_cap");
   return push(deps, row);
 }
 

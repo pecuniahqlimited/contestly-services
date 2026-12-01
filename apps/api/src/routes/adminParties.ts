@@ -5,7 +5,7 @@ import {
 } from "@contestly/db";
 import { partyQueue } from "@contestly/queue";
 import {
-  ADMIN_PARTY_STATUSES, ADMIN_RECENT_PARTY_DAYS, adminCancelResponseSchema, adminPartiesQuerySchema, adminPartiesResponseSchema, adminPartyDetailSchema,
+  ADMIN_PARTY_STATUSES, ADMIN_RECENT_PARTY_DAYS, cancellationOf, adminCancelResponseSchema, adminPartiesQuerySchema, adminPartiesResponseSchema, adminPartyDetailSchema,
   adminReasonBodySchema, type AdminPartyRow, type Person,
 } from "@contestly/shared";
 import { requireAdmin, uuidParam } from "../auth.js";
@@ -45,6 +45,7 @@ async function partyRows(list: Party[]): Promise<AdminPartyRow[]> {
       id: p.id, title: p.title, status: p.status, visibility: p.visibility, startsAt: p.startsAt.toISOString(), endedAt: p.endedAt?.toISOString() ?? null,
       host, createdBy: creatorOf.get(p.createdByUserId)!, playerCount: countOf.get(p.id) ?? 0, maxPlayers: p.maxPlayers,
       entryKobo: p.entryKobo, funding: p.funding, prizeKind: p.prizeKind, hostPoolKobo: p.hostPoolKobo, feeKobo: p.feeKobo,
+      cancellation: cancellationOf(p), cancelNote: p.cancelReason,
     };
   });
 }

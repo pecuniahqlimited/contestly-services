@@ -4,8 +4,8 @@
  * what it tells the outside world (room events, chat lines, follow-up jobs) is passed in.
  */
 import { and, asc, count, eq, lte } from "drizzle-orm";
-import { db, getPartyConfig, parties, partyAnswers, partyLifecycleLine, partyLineByKey, partyPlayers, partyQuestions, refundAndCancel, type Party, type Tx } from "@contestly/db";
-import { MIN_PARTY_QUESTIONS, stallThresholdSeconds, type ChatMessage } from "@contestly/shared";
+import { db, getPartyConfig, parties, partyAnswers, partyLifecycleLine, partyLineByKey, partyPlayers, partyQuestions, refundAndCancel, seatedCount, setPlayable, type Party, type Tx } from "@contestly/db";
+import { stallThresholdSeconds, type ChatMessage } from "@contestly/shared";
 import { standingsFromRecords } from "@contestly/game";
 
 /**
@@ -39,7 +39,7 @@ export async function announceCancelled(deps: Pick<StartDeps, "emit" | "publishL
 /** Cancelled by the system after it went live (a refund job, the stall check): what a replayed refund job finds. */
 const cancelledLiveBySystem = (p: Party) => p.status === "cancelled" && p.cancelledBy === "system" && p.liveAt !== null;
 
-export const INTERRUPTED_MESSAGE = "The round was interrupted. Everyone has been refunded.";
+export const INTERRUPTED_MESSAGE = "The round was interrupted, so this party has ended.";
 
 /** The watchdog's refund: the room vanished mid-round. True when this call cancelled it. */
 export async function refundInterrupted(deps: Pick<StartDeps, "emit" | "publishLine">, partyId: string): Promise<boolean> {
@@ -47,7 +47,7 @@ export async function refundInterrupted(deps: Pick<StartDeps, "emit" | "publishL
     const [p] = await tx.select().from(parties).where(eq(parties.id, partyId)).for("update");
     if (p && cancelledLiveBySystem(p)) return partyLineByKey(tx, partyId, "cancelled"); // a replay: announce it again
     if (!p || p.status !== "live") return null;
-    const out = await refundAndCancel(tx, p, INTERRUPTED_MESSAGE);
+    const out = await refundAndCancel(tx, p, INTERRUPTED_MESSAGE, { by: "system", reason: "technical" });
     console.log(`[party] ${p.title}: room disappeared mid-round, cancelled and ${out.players} refunded`);
     return out.line;
   });
@@ -56,13 +56,12 @@ export async function refundInterrupted(deps: Pick<StartDeps, "emit" | "publishL
   return true;
 }
 
-export const TOO_FEW_QUESTIONS_MESSAGE = "This party didn't have enough questions to play. Everyone has been refunded.";
+export const TOO_FEW_QUESTIONS_MESSAGE = "This party's questions weren't ready, so it didn't start.";
+/** The chat's line when too few joined: the real numbers, never a refund (no entries since ADR 0020). */
+export const notEnoughPlayersMessage = (joined: number, needed: number) => `Only ${joined} of the ${needed} players needed joined, so this party didn't start.`;
 
-/** The host's set is playable: at least MIN_PARTY_QUESTIONS, as many as the party says it plays (ADR 0020). */
-async function setPlayable(tx: Tx, p: Party): Promise<boolean> {
-  const rows = await tx.select({ id: partyQuestions.id }).from(partyQuestions).where(and(eq(partyQuestions.partyId, p.id), eq(partyQuestions.status, "pending")));
-  return rows.length >= MIN_PARTY_QUESTIONS && rows.length === p.questionCount;
-}
+/** Why the start job cancels. */
+type StartCancel = { reason: "not_enough_players"; counts: { joined: number; needed: number } } | { reason: "unplayable_set" };
 
 /**
  * live: it started. cancelled: refunded and cancelled. replayed: it had already started or been cancelled at
@@ -83,8 +82,8 @@ type StartDecision =
  */
 export async function startOrCancel(deps: StartDeps, partyId: string): Promise<StartOutcome> {
   const cfg = await getPartyConfig();
-  const cancel = async (tx: Tx, p: Party, message: string, why: string): Promise<StartDecision> => {
-    const out = await refundAndCancel(tx, p, message);
+  const cancel = async (tx: Tx, p: Party, message: string, why: string, cause: StartCancel): Promise<StartDecision> => {
+    const out = await refundAndCancel(tx, p, message, { by: "system", ...cause });
     console.log(`[party] ${p.title}: ${why}, cancelled and ${out.players} refunded`);
     return { outcome: "cancelled", status: "cancelled", line: out.line };
   };
@@ -98,9 +97,11 @@ export async function startOrCancel(deps: StartDeps, partyId: string): Promise<S
     if (p.status !== "open") return { outcome: "skipped" };
     // The host moved the start later (PATCH /parties/:id): this job is the old one; the new one starts it.
     if (p.startsAt.getTime() - Date.now() > EARLY_JOB_SLACK_MS) return { outcome: "skipped" };
-    const [{ n }] = await tx.select({ n: count() }).from(partyPlayers).where(eq(partyPlayers.partyId, partyId));
-    if (Number(n) < cfg.minPlayers) return cancel(tx, p, "Not enough players joined. Everyone has been refunded.", `${n} player(s), fewer than ${cfg.minPlayers}`);
-    if (!(await setPlayable(tx, p))) return cancel(tx, p, TOO_FEW_QUESTIONS_MESSAGE, "set not playable at start");
+    const n = await seatedCount(tx, partyId);
+    if (n < cfg.minPlayers) {
+      return cancel(tx, p, notEnoughPlayersMessage(n, cfg.minPlayers), `${n} player(s), fewer than ${cfg.minPlayers}`, { reason: "not_enough_players", counts: { joined: n, needed: cfg.minPlayers } });
+    }
+    if (!(await setPlayable(tx, p))) return cancel(tx, p, TOO_FEW_QUESTIONS_MESSAGE, "set not playable at start", { reason: "unplayable_set" });
     await tx.update(parties).set({ status: "live", liveAt: new Date() }).where(eq(parties.id, partyId));
     const line = await partyLifecycleLine(tx, partyId, "live", "The party is starting. Good luck!");
     console.log(`[party] ${p.title} is live with ${n} players`);
@@ -159,7 +160,7 @@ export async function sweepOverdue(deps: StartDeps, now = new Date()): Promise<S
 }
 
 /** What the room and chat are told when a stalled live party is ended. */
-export const STALLED_MESSAGE = "Something went wrong and this party couldn't continue. Every entry has been refunded.";
+export const STALLED_MESSAGE = "Something went wrong and this party couldn't continue.";
 
 export interface StalledParty { id: string; title: string; stalledMs: number; outcome: "rekicked" | "cancelled" | "settled" }
 
@@ -265,7 +266,7 @@ async function endStalled(deps: Pick<StallDeps, "emit" | "publishLine">, partyId
   const line = await db.transaction(async (tx) => {
     const p = await stillStalled(tx, partyId);
     if (!p || (p.roundProgressAt && p.stallRekickedAt && p.roundProgressAt > p.stallRekickedAt)) return null; // it came back
-    return (await refundAndCancel(tx, p, STALLED_MESSAGE, { by: "system" })).line;
+    return (await refundAndCancel(tx, p, STALLED_MESSAGE, { by: "system", reason: "technical" })).line;
   });
   if (!line) return null;
   await announceCancelled(deps, partyId, line);

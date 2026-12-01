@@ -75,7 +75,7 @@ describe("the host cancels", () => {
     expect((await refundsTo(ada.id, p.id)).map((r) => [r.kind, Number(r.amountKobo)]).sort()).toEqual([["bonus", kobo(30)], ["cash", kobo(70)]]);
 
     const [row] = await db.select().from(parties).where(eq(parties.id, p.id));
-    expect(row).toMatchObject({ status: "cancelled", cancelledBy: "host", cancelledByUserId: host.id, cancelReason: "double-booked" });
+    expect(row).toMatchObject({ status: "cancelled", cancelledBy: "host", cancelledByUserId: host.id, cancelReason: "double-booked", cancelCode: "host_cancelled" });
     expect(row.endedAt).toBeInstanceOf(Date);
     const message = "The host cancelled this party. Your entry is back in your wallet.";
     await expect.poll(() => room.heard).toContainEqual({ partyId: p.id, status: "cancelled", by: "host", message });
@@ -120,7 +120,7 @@ describe("the host cancels", () => {
     const byAdmin = await party(host);
     await db.transaction((tx) => adminCancelParty(tx, byAdmin.id));
     expect((await cancel(host, byAdmin.id)).json().error).toBe("party_closed"); // not the host's cancel to replay
-    expect((await db.select().from(parties).where(eq(parties.id, byAdmin.id)))[0].cancelledBy).toBe("admin");
+    expect((await db.select().from(parties).where(eq(parties.id, byAdmin.id)))[0]).toMatchObject({ cancelledBy: "admin", cancelCode: "admin_cancelled", cancelCounts: null });
     const open = await party(host);
     await join(other, open.id);
     const res = await cancel(other, open.id);
