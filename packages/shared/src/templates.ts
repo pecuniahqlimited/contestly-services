@@ -16,12 +16,10 @@ const KOBO_PER_NAIRA = 100;
 const toKobo = (naira: number) => naira * KOBO_PER_NAIRA;
 
 export {
-  OPTION_COUNT, MAX_QUESTION_CHARS, MAX_OPTION_CHARS, MAX_EXPLANATION_CHARS, MIN_PARTY_QUESTIONS, MAX_PARTY_QUESTIONS, partyQuestionSchema, templateRefSchema,
+  OPTION_COUNT, MAX_QUESTION_CHARS, MAX_OPTION_CHARS, MAX_EXPLANATION_CHARS, MIN_PARTY_QUESTIONS, MAX_PARTY_QUESTIONS, HOST_WRITTEN_FORMATS, partyQuestionSchema, templateRefSchema,
   type PartyQuestion, type TemplateRef,
 } from "./partyQuestions.js";
 
-/** Pick one is the only format hosts write at launch (ADR 0020 §12). */
-export const HOST_WRITTEN_FORMATS = ["pick_one"] as const;
 
 /** Seconds per question a template (and a party) may run at. */
 export const MIN_QUESTION_SECONDS = 5;

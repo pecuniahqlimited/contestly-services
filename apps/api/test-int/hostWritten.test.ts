@@ -17,6 +17,7 @@ import {
   partyQuestionEvents, partyQuestions, recordPartyProgress, savePartyTemplates, setPartyConfig, sql, takeSeat, type Party, type User,
 } from "@contestly/db";
 import { hasProfanity, kobo, partyTemplatesResponseSchema, type HostWrittenRules, type PartyConfig, type PartyTemplate, type PartyTemplatesConfig } from "@contestly/shared";
+import { grade } from "@contestly/game";
 import { settle } from "../../worker/src/partySettle.js";
 import { as, asBrand, hostQuestions, makeBrand, makeUser, tag, testApp } from "./harness.js";
 
@@ -141,6 +142,37 @@ describe("publishing a party with its own questions", () => {
 });
 
 describe("the questions API, for the host's team while the party is open", () => {
+  it("every host-written format: published, stored as the game grades it, read back as written, edited; never a picture", async () => {
+    const host = await person("fmthost");
+    const questions = [
+      { format: "pick_one", question: "Capital of Nigeria?", options: ["Lagos", "Abuja", "Kano", "Jos"], correctIndex: 1 },
+      { format: "pick_all", question: "Which are in Lagos?", options: ["Ikeja", "Kano", "Lekki", "Jos"], correctIndexes: [0, 2] },
+      { format: "order", question: "Oldest bridge first", items: ["Carter", "Eko", "Third Mainland"] },
+      { format: "match", question: "Bridge to its year", pairs: [{ left: "Carter", right: "1901" }, { left: "Eko", right: "1975" }, { left: "Third Mainland", right: "1990" }] },
+    ];
+    const res = await create(host, free({ questions }));
+    expect(res.statusCode, res.body).toBe(201);
+    const id: string = res.json().id;
+    const rows = await db.select().from(partyQuestions).where(eq(partyQuestions.partyId, id)).orderBy(asc(partyQuestions.idx));
+    expect(rows.map((r) => r.format)).toEqual(["pick_one", "pick_all", "order", "match"]);
+    // The right order played in, graded right; the order shown, graded wrong.
+    const order = rows[2].payload as { items: string[]; correctOrder: number[] };
+    expect(order.items).not.toEqual(questions[2].items);
+    expect(grade("order", order, { order: order.correctOrder })).toBe(1);
+    expect(grade("order", order, { order: order.items.map((_, i) => i) })).toBeLessThan(1);
+    const url = `/parties/${id}/questions`;
+    const read = async () => (await app.inject({ url, headers: as(host) })).json().questions as Record<string, unknown>[];
+    expect((await read()).map(({ id: _i, idx: _x, status: _s, ...q }) => q)).toEqual(questions);
+    const matchId = rows[3].id;
+    const edited = { ...questions[3], pairs: [...(questions[3].pairs as object[]), { left: "Lekki-Ikoyi", right: "2013" }] };
+    expect((await app.inject({ method: "PUT", url: `${url}/${matchId}`, headers: as(host), payload: edited })).statusCode).toBe(204);
+    expect((await read())[3]).toMatchObject({ format: "match", pairs: edited.pairs });
+    const unsafe = await app.inject({ method: "POST", url, headers: as(host), payload: { format: "order", question: "Sort them", items: ["one", "shit", "three"] } });
+    expect([unsafe.statusCode, unsafe.json().error]).toEqual([422, "question_text_unsafe"]);
+    const picture = await app.inject({ method: "POST", url, headers: as(host), payload: { format: "picture", question: "Who?", options: ["a", "b", "c", "d"], correctIndex: 0 } });
+    expect(picture.statusCode).toBe(400);
+  });
+
   it("read (marks seen), add, edit, delete down to the minimum, reorder; nobody else; nothing once it's live", async () => {
     const host = await person("qhost");
     const stranger = await person("qother");

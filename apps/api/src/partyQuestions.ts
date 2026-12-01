@@ -9,7 +9,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db, hasSeenSet, insertPartyQuestions, isHostTeam, markSetSeen, parties, partyPlayers, partyQuestionEvents, partyQuestionRows, partyQuestions, type Party, type Tx, type User } from "@contestly/db";
 import { payloadSchemas } from "@contestly/game";
 import {
-  MAX_PARTY_QUESTIONS, MIN_PARTY_QUESTIONS, QUESTION_TEXT_UNSAFE, firstUnsafeQuestion, partyQuestionPayload, type HostViewQuestion, type PartyQuestion,
+  MAX_PARTY_QUESTIONS, MIN_PARTY_QUESTIONS, QUESTION_TEXT_UNSAFE, firstUnsafeQuestion, partyQuestionFromPayload, partyQuestionPayload, type HostViewQuestion, type PartyQuestion,
 } from "@contestly/shared";
 import { httpError } from "./httpError.js";
 
@@ -39,9 +39,11 @@ async function renumber(tx: Tx, ids: string[]) {
   for (const [i, id] of ids.entries()) await tx.update(partyQuestions).set({ idx: i }).where(eq(partyQuestions.id, id));
 }
 
+/** A row as the host wrote it. Every party question is a host-written format (HOST_WRITTEN_FORMATS); the payload is checked first. */
 function view(r: typeof partyQuestions.$inferSelect): HostViewQuestion {
-  const p = payloadSchemas.pick_one.parse(r.payload);
-  return { id: r.id, idx: r.idx, status: r.status === "draft" ? "pending" : r.status, question: p.question, options: p.options, correctIndex: p.correctIndex, ...(r.explanation ? { explanation: r.explanation } : {}) };
+  const written = partyQuestionFromPayload(r.format, payloadSchemas[r.format].parse(r.payload), r.explanation);
+  if (!written) throw new Error(`party question ${r.id} is ${r.format}, which hosts don't write`);
+  return { ...written, id: r.id, idx: r.idx, status: r.status === "draft" ? "pending" : r.status };
 }
 
 /** The set, right answers included, for the host's team. Reading it bars the reader from playing (they never can anyway). */
@@ -83,7 +85,7 @@ export async function editPartyQuestion(partyId: string, questionId: string, use
   await db.transaction(async (tx) => {
     await lockForEditing(tx, partyId, user);
     const row = await editableRow(tx, partyId, questionId);
-    await tx.update(partyQuestions).set({ payload: partyQuestionPayload(q), explanation: q.explanation ?? null }).where(eq(partyQuestions.id, row.id));
+    await tx.update(partyQuestions).set({ ...partyQuestionPayload(q), explanation: q.explanation ?? null }).where(eq(partyQuestions.id, row.id));
     await tx.insert(partyQuestionEvents).values({ partyId, questionId: row.id, kind: "edit", userId: user.id, detail: { before: { payload: row.payload, explanation: row.explanation } } });
     await markSetSeen(tx, partyId, user.id);
   });

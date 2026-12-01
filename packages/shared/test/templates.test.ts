@@ -44,7 +44,7 @@ describe("a party's questions", () => {
   });
 
   it("store as pick-one with the host's right answer", () => {
-    expect(partyQuestionPayload(q)).toEqual({ question: q.question, options: q.options, correctIndex: 2 });
+    expect(partyQuestionPayload(q)).toEqual({ format: "pick_one", payload: { question: q.question, options: q.options, correctIndex: 2 } });
   });
 
   it("go through the chat word list, naming the first question it catches", () => {

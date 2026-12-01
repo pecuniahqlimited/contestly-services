@@ -7,6 +7,8 @@ import { z } from "zod";
 import { PAYMENT_PERMISSIONS } from "./payments.js";
 import { personSchema } from "./person.js";
 import { accountsConfigSchema } from "./accounts.js";
+import { partyQuestionSchema } from "./partyQuestions.js";
+import { QUESTION_FORMATS } from "./questionKinds.js";
 
 const iso = z.string();
 const isoOrNull = iso.nullable();
@@ -141,7 +143,12 @@ export const adminFlaggedQuestionSchema = z.object({
   host: personSchema,
   idx: z.number().int(),
   status: z.string(),
+  format: z.enum(QUESTION_FORMATS),
+  /** The question as the host wrote it, answer included (null if its payload doesn't parse). */
+  // Lazy: admin.ts and partyQuestions.ts sit in an import cycle through chat.ts.
+  written: z.lazy(() => partyQuestionSchema).nullable(),
   question: z.string(),
+  /** Pick one's options and right answer; empty and -1 for the other formats (read `written`). */
   options: z.array(z.string()),
   correctIndex: z.number().int(),
   explanation: z.string().nullable(),

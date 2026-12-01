@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { and, desc, eq, inArray, max } from "drizzle-orm";
 import { db, moderationItems, parties, partyQuestionEvents, partyQuestions, publicHosts } from "@contestly/db";
 import { payloadSchemas } from "@contestly/game";
-import { adminFlaggedQuestionsQuerySchema, adminFlaggedQuestionsResponseSchema, type AdminFlaggedQuestion } from "@contestly/shared";
+import { adminFlaggedQuestionsQuerySchema, adminFlaggedQuestionsResponseSchema, partyQuestionFromPayload, type AdminFlaggedQuestion } from "@contestly/shared";
 import { requireAdmin } from "../auth.js";
 
 /**
@@ -34,11 +34,13 @@ export async function adminFlaggedQuestionsRoutes(app: FastifyInstance) {
       if (view === "voided" && !voidEvent) continue;
       const flags: Record<string, number> = {};
       for (const e of mine) if (e.kind === "flag" && e.reason) flags[e.reason] = (flags[e.reason] ?? 0) + 1;
-      const payload = payloadSchemas.pick_one.safeParse(row.q.payload);
+      const payload = payloadSchemas[row.q.format].safeParse(row.q.payload);
+      const written = payload.success ? partyQuestionFromPayload(row.q.format, payload.data, row.q.explanation) : null;
       const host = hosts.get(row.p.id)!;
       questions.push({
         id: questionId, party: { id: row.p.id, title: row.p.title, status: row.p.status }, host: { id: host.id, handle: host.handle, displayName: host.displayName, avatarEmoji: host.avatarEmoji, isVerified: host.isVerified }, idx: row.q.idx, status: row.q.status,
-        question: payload.success ? payload.data.question : "", options: payload.success ? payload.data.options : [], correctIndex: payload.success ? payload.data.correctIndex : -1,
+        format: row.q.format, written,
+        question: written?.question ?? "", options: written?.format === "pick_one" ? written.options : [], correctIndex: written?.format === "pick_one" ? written.correctIndex : -1,
         explanation: row.q.explanation, flags, voided: voidEvent ? { at: voidEvent.createdAt.toISOString(), detail: voidEvent.detail } : null,
         lastFlaggedAt: new Date(at!).toISOString(), moderationItemId: itemOf.get(questionId) ?? null,
       });

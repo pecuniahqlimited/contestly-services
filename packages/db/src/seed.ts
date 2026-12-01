@@ -101,7 +101,7 @@ await db.transaction(async (tx) => {
   const [afro, football, jollof, giveaway] = demoParties;
   await tx.insert(parties).values(demoParties);
   // Every question is the host's own (ADR 0020).
-  const q = (question: string, options: [string, string, string, string], correctIndex: number) => ({ question, options, correctIndex });
+  const q = (question: string, options: [string, string, string, string], correctIndex: number) => ({ format: "pick_one" as const, question, options, correctIndex });
   const demoQuestions = {
     [afro.id]: [q("Which artist released \"Ojuelegba\"?", ["Wizkid", "Davido", "Burna Boy", "Olamide"], 0), q("What year did \"Fall\" by Davido come out?", ["2015", "2017", "2019", "2012"], 1), q("Which label did Don Jazzy found after Mo' Hits?", ["Chocolate City", "Mavin", "YBNL", "DMW"], 1)],
     [football.id]: [q("Who captained Nigeria to AFCON 2013?", ["Joseph Yobo", "Vincent Enyeama", "Mikel Obi", "Ahmed Musa"], 0), q("Which club did Kanu win the Champions League with?", ["Arsenal", "Ajax", "Inter", "Portsmouth"], 1), q("How many times have the Super Eagles won AFCON?", ["Once", "Twice", "Three times", "Four times"], 2)],

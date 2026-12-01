@@ -1,5 +1,5 @@
 /**
- * A party's own questions (ADR 0020): every one written by the host's team, pick-one, kept with the party (there is
+ * A party's own questions (ADR 0020): every one written by the host's team, in a host-written format, kept with the party (there is
  * no shared bank). The rows are party_questions in play order (idx 0…n-1), ready to play as soon as they're written:
  * the word list checked them at the edge, nothing else does. Anyone who has seen the set (the host's team reading it,
  * party_draft_views) can't play the party.
@@ -15,7 +15,7 @@ type Conn = Tx | typeof db;
 export async function insertPartyQuestions(tx: Tx, p: { id: string; questionSeconds: number }, qs: PartyQuestion[], fromIdx: number, authorId: string) {
   if (!qs.length) return [];
   const rows = await tx.insert(partyQuestions).values(qs.map((q, i) => ({
-    partyId: p.id, idx: fromIdx + i, format: "pick_one" as const, payload: partyQuestionPayload(q), seconds: p.questionSeconds, explanation: q.explanation ?? null, status: "pending" as const,
+    partyId: p.id, idx: fromIdx + i, ...partyQuestionPayload(q), seconds: p.questionSeconds, explanation: q.explanation ?? null, status: "pending" as const,
   }))).returning();
   await tx.insert(partyQuestionEvents).values(rows.map((r) => ({ partyId: p.id, questionId: r.id, kind: "author" as const, userId: authorId })));
   return rows;
