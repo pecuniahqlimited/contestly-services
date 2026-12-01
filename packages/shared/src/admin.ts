@@ -7,8 +7,6 @@ import { z } from "zod";
 import { PAYMENT_PERMISSIONS } from "./payments.js";
 import { personSchema } from "./person.js";
 import { accountsConfigSchema } from "./accounts.js";
-import { partyQuestionSchema } from "./partyQuestions.js";
-import { QUESTION_FORMATS } from "./questionKinds.js";
 
 const iso = z.string();
 const isoOrNull = iso.nullable();
@@ -127,41 +125,6 @@ export type AdminPartyDetail = z.infer<typeof adminPartyDetailSchema>;
 /** POST /admin/parties/:id/cancel: queued for the worker (refunds go through its cancel path), or already done. */
 export const adminCancelResponseSchema = z.object({ status: z.enum(["cancelling", "cancelled"]), replayed: z.boolean() });
 
-/**
- * Flagged questions (ADR 0020 §8): party questions players flagged during play, newest flag first. flagged: any flag;
- * voided: taken out of scoring by flags. Content and the host's right answer included: admins only, and only ever
- * after the question was played. Acting on the host (warn, suspend, ban) is the moderation queue's party_question item.
- */
-export const ADMIN_FLAGGED_VIEWS = ["flagged", "voided"] as const;
-export const adminFlaggedQuestionsQuerySchema = z.object({
-  view: z.enum(ADMIN_FLAGGED_VIEWS).default("flagged"),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-});
-export const adminFlaggedQuestionSchema = z.object({
-  id: uuid,
-  party: z.object({ id: uuid, title: z.string(), status: z.string() }),
-  host: personSchema,
-  idx: z.number().int(),
-  status: z.string(),
-  format: z.enum(QUESTION_FORMATS),
-  /** The question as the host wrote it, answer included (null if its payload doesn't parse). */
-  // Lazy: admin.ts and partyQuestions.ts sit in an import cycle through chat.ts.
-  written: z.lazy(() => partyQuestionSchema).nullable(),
-  question: z.string(),
-  /** Pick one's options and right answer; empty and -1 for the other formats (read `written`). */
-  options: z.array(z.string()),
-  correctIndex: z.number().int(),
-  explanation: z.string().nullable(),
-  /** Flags by reason (wrong_answer, inappropriate, …). */
-  flags: z.record(z.number().int()),
-  /** The void's tally against its threshold, when flags voided it. */
-  voided: z.object({ at: iso, detail: z.unknown() }).nullable(),
-  lastFlaggedAt: iso,
-  /** Its moderation queue item, when it was voided or flagged inappropriate. */
-  moderationItemId: uuid.nullable(),
-});
-export type AdminFlaggedQuestion = z.infer<typeof adminFlaggedQuestionSchema>;
-export const adminFlaggedQuestionsResponseSchema = z.object({ questions: z.array(adminFlaggedQuestionSchema) });
 
 /** Valkey channel for admin events the rooms act on (a ban removes that user from any room). */
 /** The base name; publish and subscribe with @contestly/queue's ADMIN_EVENTS_CHANNEL, which carries PUBSUB_PREFIX. */
