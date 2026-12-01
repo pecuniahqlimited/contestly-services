@@ -112,10 +112,15 @@ export async function setPartyLimits(change: Partial<PartyLimits>, what: string)
   return (await api<{ limits: PartyLimits }>(SIM_ADMIN, "PUT", "/admin/party-limits", { limits: { ...found, ...change } })).limits;
 }
 
-/** Start a party now instead of at its time: promote the worker's delayed start job (the code path it runs anyway). */
+/**
+ * Start a party now instead of at its time: make it due, then promote the worker's delayed start job (the code path
+ * it runs anyway). Due first, because a start job that fires well before startsAt is taken for one whose start has
+ * moved and skipped (EARLY_JOB_SLACK_MS in the worker). Sims only; the product's way is POST /parties/:id/start-now.
+ */
 export async function promoteStart(partyId: string) {
   const job = await partyQueue().getJob(`start-${partyId}`);
   if (!job) throw new Error(`start job for ${partyId} not found — is the API running?`);
+  await db.update(parties).set({ startsAt: new Date() }).where(eq(parties.id, partyId));
   await job.promote();
 }
 

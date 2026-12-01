@@ -15,16 +15,14 @@ import { randomBytes } from "node:crypto";
 import { Client, type Room } from "colyseus.js";
 import { eq } from "drizzle-orm";
 import { db, partyQuestions, sql } from "@contestly/db";
-import { closeQueues, partyQueue } from "@contestly/queue";
 import { MSG, PARTY_ROOM, kobo, type QuestionFormat } from "@contestly/shared";
-import { putBack, RT, api, call, correctAnswer, failureCount, hostCashPrize, ok, partyBody, partyNetKobo, sleep, waitFor, wrongAnswer } from "./sim-lib.js";
+import { promoteStart, putBack, RT, api, call, correctAnswer, failureCount, hostCashPrize, ok, partyBody, partyNetKobo, sleep, waitFor, wrongAnswer } from "./sim-lib.js";
 
 const tag = randomBytes(3).toString("hex");
 const ADMIN = "tunde"; // any dev user passes requireAdmin in AUTH_MODE=dev
 const h = (name: string) => `adm.${tag}.${name}`;
 const [HOST, WINNER, P3, P4, HOST2, P5, P6] = ["host", "win", "p3", "p4", "host2", "p5", "p6"].map(h);
 const PRIZE = kobo(500);
-const partyJobs = partyQueue();
 
 const userId = async (handle: string) => (await api(handle, "GET", "/me")).id as string;
 const ids = new Map<string, string>();
@@ -37,7 +35,7 @@ async function createParty(host: string, title: string) {
   const p = await api(host, "POST", "/parties", partyBody(title, { ...hostCashPrize(PRIZE) }));
   return p.id as string;
 }
-const startNow = async (partyId: string) => (await partyJobs.getJob(`start-${partyId}`))!.promote();
+const startNow = promoteStart;
 const partyQuestion = async (id: string) => (await db.select().from(partyQuestions).where(eq(partyQuestions.id, id)))[0];
 /** A room the server already closed never resolves leave(); don't wait on it. */
 const leave = (r: Room) => Promise.race([r.leave().catch(() => {}), sleep(500)]);
@@ -177,7 +175,6 @@ try {
   const unban = await api(ADMIN, "POST", `/admin/users/${ids.get(WINNER)}/unban`, { reason: "sim: tidy up" });
   ok(unban.user.bannedAt === null && (await call(WINNER, "GET", "/me")).status === 200, "unban lets them back in");
 } finally {
-  await closeQueues(partyJobs);
   await sql.end();
 }
 

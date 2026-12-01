@@ -21,10 +21,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Client, type Room } from "colyseus.js";
 import { and, eq, like } from "drizzle-orm";
 import { adminAlerts, corners, db, partyQuestions, users } from "@contestly/db";
-import { partyQueue } from "@contestly/queue";
 import { INSTALL_ID_HEADER, MSG, PARTY_ROOM } from "@contestly/shared";
 import type { QuestionFormat } from "@contestly/game";
-import { API, RT, simHeaders, correctAnswer, failureCount, ok, partyBody, putBack, putBackLater, sleep, waitFor, waitForProgress } from "./sim-lib.js";
+import { promoteStart, API, RT, simHeaders, correctAnswer, failureCount, ok, partyBody, putBack, putBackLater, sleep, waitFor, waitForProgress } from "./sim-lib.js";
 
 const tag = randomBytes(2).toString("hex");
 const h = (name: string) => `cs${tag}_${name}`;
@@ -68,7 +67,7 @@ async function play(partyId: string, players: string[]) {
     room.onMessage(MSG.finalStandings, () => resolveDone());
     rooms.push(room);
   }
-  await (await partyQueue().getJob(`start-${partyId}`))?.promote();
+  await promoteStart(partyId);
   await Promise.race([done, sleep(150_000)]);
   for (const r of rooms) await r.leave().catch(() => {});
   return waitForProgress(partyId);

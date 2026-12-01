@@ -16,9 +16,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Client, type Room } from "colyseus.js";
 import { eq } from "drizzle-orm";
 import { db, moderationItems } from "@contestly/db";
-import { partyQueue } from "@contestly/queue";
 import { DEFAULT_CHAT_CONFIG, INBOX_ROOM, MSG, PARTY_ROOM } from "@contestly/shared";
-import { putBack, RT, api, call, failureCount, makeContacts, ok, partyBody, sleep, waitFor, waitForProgress } from "./sim-lib.js";
+import { promoteStart, putBack, RT, api, call, failureCount, makeContacts, ok, partyBody, sleep, waitFor, waitForProgress } from "./sim-lib.js";
 
 const tag = randomBytes(2).toString("hex");
 const [A, B, C] = ["ada", "bayo", "chi"].map((n) => `cs${tag}_${n}`);
@@ -165,7 +164,7 @@ for (const h of [A, B, C]) {
   room.onMessage(MSG.finalStandings, () => h === A && resolveDone());
 }
 results.lobby = await sends[A]({ text: "Lobby's open, who's ready?" });
-await (await partyQueue().getJob(`start-${party.id}`))?.promote();
+await promoteStart(party.id);
 await Promise.race([done, sleep(120_000)]);
 ok(acked(results.lobby), "lobby chat is open");
 ok(!acked(results.duringQuestion) && results.duringQuestion.error === "chat_closed", "chat is refused while a question is up");

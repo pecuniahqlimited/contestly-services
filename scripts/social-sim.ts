@@ -17,9 +17,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Client, type Room } from "colyseus.js";
 import { and, eq } from "drizzle-orm";
 import { climbWeekResults, crews, db, partyDays } from "@contestly/db";
-import { climbQueue, partyQueue } from "@contestly/queue";
+import { climbQueue } from "@contestly/queue";
 import { INBOX_ROOM, MSG, PARTY_ROOM, addDays, lagosDay, weekOf } from "@contestly/shared";
-import { putBack, RT, api, call, failureCount, nextClimbRound, ok, partyBody, rightClimbAnswer, playClimbRun, sendChallenge, simQuestions, sleep, waitFor, waitForProgress, wrongClimbAnswer } from "./sim-lib.js";
+import { promoteStart, putBack, RT, api, call, failureCount, nextClimbRound, ok, partyBody, rightClimbAnswer, playClimbRun, sendChallenge, simQuestions, sleep, waitFor, waitForProgress, wrongClimbAnswer } from "./sim-lib.js";
 
 const tag = randomBytes(2).toString("hex");
 const [A, B, C, HOST] = ["ada", "bayo", "chi", "host"].map((n) => `ss${tag}_${n}`);
@@ -41,7 +41,7 @@ async function playParty(partyId: string, players: string[]) {
     room.onMessage(MSG.finalStandings, () => resolveDone());
     rooms.push(room);
   }
-  await (await partyQueue().getJob(`start-${partyId}`))?.promote();
+  await promoteStart(partyId);
   await Promise.race([done, sleep(120_000)]);
   for (const r of rooms) await r.leave().catch(() => {});
   return waitForProgress(partyId);
