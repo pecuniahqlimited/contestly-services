@@ -1,5 +1,6 @@
--- Baseline (Oct 2026): the schema as db:push had built it. pgvector first: file_chunks and bank_questions use vector columns.
-CREATE EXTENSION IF NOT EXISTS vector;--> statement-breakpoint
+-- Baseline (Oct 2026): the schema as db:push had built it. Rewritten 1 Dec 2026, before launch (ADR 0020): the two
+-- embedding columns were vector(1536) with an HNSW index; they're real[] with no index now, so a fresh database needs
+-- no pgvector and runs on plain Postgres. Databases that already ran this keep what they have; 0072 drops it all.
 CREATE TYPE "public"."account_kind" AS ENUM('cash', 'bonus');--> statement-breakpoint
 CREATE TYPE "public"."bank_question_status" AS ENUM('active', 'pending_review', 'retired');--> statement-breakpoint
 CREATE TYPE "public"."difficulty_source" AS ENUM('model_estimate', 'play_stats');--> statement-breakpoint
@@ -29,7 +30,7 @@ CREATE TABLE "bank_questions" (
 	"explanation" text,
 	"category_tag" text NOT NULL,
 	"language" text DEFAULT 'en' NOT NULL,
-	"embedding" vector(1536) NOT NULL,
+	"embedding" real[] NOT NULL,
 	"difficulty" real NOT NULL,
 	"difficulty_source" "difficulty_source" DEFAULT 'model_estimate' NOT NULL,
 	"status" "bank_question_status" DEFAULT 'active' NOT NULL,
@@ -62,7 +63,7 @@ CREATE TABLE "file_chunks" (
 	"file_id" uuid NOT NULL,
 	"idx" integer NOT NULL,
 	"text" text NOT NULL,
-	"embedding" vector(1536),
+	"embedding" real[],
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
@@ -265,7 +266,6 @@ ALTER TABLE "prize_fulfilments" ADD CONSTRAINT "prize_fulfilments_host_user_id_u
 ALTER TABLE "question_generations" ADD CONSTRAINT "question_generations_party_id_parties_id_fk" FOREIGN KEY ("party_id") REFERENCES "public"."parties"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "question_generations" ADD CONSTRAINT "question_generations_bank_question_id_bank_questions_id_fk" FOREIGN KEY ("bank_question_id") REFERENCES "public"."bank_questions"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "bank_questions_status_category_idx" ON "bank_questions" USING btree ("status","category_tag");--> statement-breakpoint
-CREATE INDEX "bank_questions_embedding_idx" ON "bank_questions" USING hnsw ("embedding" vector_cosine_ops);--> statement-breakpoint
 CREATE INDEX "chat_party_created_idx" ON "chat_messages" USING btree ("party_id","created_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "file_chunks_file_idx" ON "file_chunks" USING btree ("file_id","idx");--> statement-breakpoint
 CREATE INDEX "follows_followee_idx" ON "follows" USING btree ("followee_id");--> statement-breakpoint

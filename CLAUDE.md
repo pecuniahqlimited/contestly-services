@@ -169,7 +169,7 @@ One Dockerfile per service repo build (`APP` build arg picks the process); each 
 
 ```bash
 cp .env.example .env && npm install     # install also builds the shared packages
-npm run infra:up        # docker compose: postgres (the pgvector image: migration 0000 creates the extension, 0072 drops it) + valkey + storage (SeaweedFS, S3 API on :8333)
+npm run infra:up        # docker compose: postgres (plain postgres:16; 0072 drops the old pgvector extension where an older database had it) + valkey + storage (SeaweedFS, S3 API on :8333)
                         # + mailpit (dev inbox, :8025) + firebase-auth (Auth emulator, :9099)
 npm run db:migrate      # apply packages/db/drizzle migrations (a fresh database starts from 0000_baseline)
 npm run db:generate -- --name <what_changed>   # after editing packages/db/src/schema.ts: writes the next migration; review the SQL, commit it with the schema change
