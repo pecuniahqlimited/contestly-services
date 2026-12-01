@@ -103,6 +103,11 @@ Every round is three beats on a server clock: question, reveal, standings. Chat 
 | 4.16 | As a player, I want a rematch with the same people in one tap | New party cloned, everyone invited, chat seeded | Party service, invites |
 | 4.17 | As a player who dropped off, I want to rejoin the round in progress | Reconnect token re-enters the room at the current beat | Realtime |
 | 4.18 | As a player, I want a party that doesn't fill to refund me | Under 2 players at start: cancelled, the host's prize and fee released (and any entries refunded) with idempotent ledger entries | Worker, ledger |
+| 4.19 | As a player or host, I want to know why a party was cancelled | Every cancel keeps a reason (too few players, with how many joined and were needed; the host; Contestly; questions not ready; something technical) and everyone seated, and the host unless they did it, gets a `party_cancelled` nudge. The cancelled screen words it by reason and by viewer with real numbers and names. Players: Find another party, Back to home, never a refund line. The host: their prize and fee are back (when there was a cash prize), Reschedule (a new party made from this one, same questions), Back to home | Party lifecycle, nudges |
+| 4.20 | As a host, I want to start as soon as enough people are in | "Start now" in the lobby for the host's team, on once `minPlayers` are seated ("Needs 2 players to start · 1 in" until then) and the set is playable. The start moves to a short countdown (`startNowCountdownSeconds`, 60), the start job with it; players get "starting in 1 min" and the lobby counts down | API, worker, realtime |
+| 4.21 | As a host whose party isn't full near the start, I want options | At T−`fillPromptMinutes` (5) with seats empty: a nudge and a lobby card "3 of 5 players have joined" with Start with 3 (when the minimum is in), Extend 10 min, Change seats, Cancel party. Inside the 2-minute lock only start and cancel ("Too late to change: it starts in under 2 min"). Doing nothing starts or cancels at the start time as before | Worker nudges, lobby |
+| 4.22 | As a player, I want to hear when the start time moves | The host moves the start (Seats & start, Extend): everyone seated gets `party_rescheduled` with the new time in their own zone, plus the chat line. Quiet hours apply, except within the hour before the new start | API, nudges |
+| 4.23 | As anyone with a share link, I want it to open the party | `${PUBLIC_WEB_URL}/p/<id>` and `contestly://party/<id>` open the party page (the /p route replaces itself). Signed out: the invite flow (guest join for a free party, sign-up for a prize party, ending in it). A private party opens from its link. One that's over or cancelled says so plainly | App routing |
 
 ## 5. The Climb
 
@@ -206,6 +211,9 @@ Every nudge is a worker-emitted event delivered as push when the app is closed a
 | 9.13 | As a follower, I want to know when a corner I follow posts or goes live | Host post, or a party in that corner opens or starts | Per-corner bell; max 1 per corner per day for posts |
 | 9.14 | As a host, I want to know when my corner unlocks or I'm one step away | A threshold met, or the last one met | Once per threshold |
 | 9.15 | As a corner host, I want to know when followers reply to my post | Reply to my post | Batched per post |
+| 9.16 | As a player or host, I want to know a party I was in was cancelled, and why | Any cancel (`party_cancelled`) | Once per party; to seated players and the host unless they did it; never a money word |
+| 9.17 | As a player, I want to know the start time moved | The host moves the start or starts now (`party_rescheduled`) | Once per new start; quiet hours apply except within the hour before it |
+| 9.18 | As a host, I want a nudge when my party isn't full near the start | T−`fillPromptMinutes`, seats empty, outside the leave lock (`party_fill_prompt`) | Once per start time; a live-party event |
 
 **Rules.** Opt-in is asked at the first concrete moment, never on launch. Per-category toggles. Global cap of 3 pushes a day outside live-party events. Quiet hours 23:00–07:00 local except T-5 and live for parties I joined. Every push carries a reason and a deep link. No push leads with money. Send, open and dismiss are logged per nudge.
 
