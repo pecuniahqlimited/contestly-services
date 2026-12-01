@@ -1,8 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, asc, count } from "drizzle-orm";
 import { assertBrandCan, db, users, parties, partyPlayers, partyPrizes, publicHostId, ledger, getPartyConfig, hostCancelParty, leaveSeat, takeSeat, isHostTeam, joinPartyThread, messagesPage, partyCardLine, partyThreadId, prospectiveHost, canOfferNonCashPrize, curateHostType, systemLine, crewMembers, simVisibleTo, cornerReach } from "@contestly/db";
-import { type ChatMessage, type LeavePartyResponse, type PartyCancelledEvent, type SeatsChangedEvent, hostCancelMessage, hostCancelSchema, partiesTabOrder, MAX_INVITES_PER_PARTY, SIGN_UP_REQUIRED, SPLIT_IDS, SPLITS, isStaked, createPartySchema, rematchSchema, partyLimitsResponseSchema, inviteToPartySchema, isGoods, questionDisclosure, visibleLimits, postsToCorner } from "@contestly/shared";
-import { notifyQueue, PARTY_EVENTS_CHANNEL } from "@contestly/queue";
+import { type ChatMessage, type LeavePartyResponse, type PartyCancelledEvent, type SeatsChangedEvent, type PartyEditedEvent, editPartySchema, hostCancelMessage, hostCancelSchema, partiesTabOrder, MAX_INVITES_PER_PARTY, SIGN_UP_REQUIRED, SPLIT_IDS, SPLITS, isStaked, createPartySchema, rematchSchema, partyLimitsResponseSchema, inviteToPartySchema, isGoods, questionDisclosure, visibleLimits, postsToCorner } from "@contestly/shared";
+import { notifyQueue, partyQueue, PARTY_EVENTS_CHANNEL } from "@contestly/queue";
 import { requireSession, requireUser, uuidParam } from "../auth.js";
 import { actor } from "../acting.js";
 import { barredFromPlaying } from "../partyQuestions.js";
@@ -11,6 +11,7 @@ import { potKobo } from "../places.js";
 import { publishLine } from "../chats.js";
 import { valkey } from "../redis.js";
 import { createParty } from "../partyCreate.js";
+import { editParty } from "../partyEdit.js";
 import { currentHostRules, withTemplate } from "../partyTemplates.js";
 import { acceptInvite, dismissInvite, inviteToParty, partyLinks, pendingInviter } from "../invites.js";
 import { followedCornerIds, hostCornerOf } from "../corners.js";
@@ -196,6 +197,21 @@ export async function partiesRoutes(app: FastifyInstance) {
   });
 
   /**
+   * The host's team changes the seats or the start of a party that's open, before the leave lock (shared's
+   * partyEdit.ts). A moved start moves the start job; the chat and the lobby room hear it.
+   */
+  app.patch("/parties/:id", async (req) => {
+    const me = requireUser(req);
+    const id = uuidParam(req);
+    const out = await editParty(me.id, id, editPartySchema.parse(req.body ?? {}));
+    if (out.startsAt) await rescheduleStart(id, out.startsAt);
+    if (out.line) await publishLine(out.line);
+    await publishPartyEvent({ partyId: id, status: "edited", seats: out.seats } satisfies PartyEditedEvent);
+    req.log.info({ partyId: id, userId: me.id, ...out.result }, "party edited by host");
+    return out.result;
+  });
+
+  /**
    * The host cancels their own party (CLAUDE.md, Parties): while it's open, inside the leave lock too, until
    * it goes live. Every seat refunded the way it was paid through the one cancel path, with the row locked;
    * a retry answers the same. The room is told over party:events; the nudge (row 9) is queued.
@@ -218,4 +234,13 @@ export async function partiesRoutes(app: FastifyInstance) {
 }
 
 /** API → realtime, over Valkey (never a direct call). */
-const publishPartyEvent = (ev: SeatsChangedEvent | PartyCancelledEvent) => valkey().publish(PARTY_EVENTS_CHANNEL, JSON.stringify(ev));
+const publishPartyEvent = (ev: SeatsChangedEvent | PartyCancelledEvent | PartyEditedEvent) => valkey().publish(PARTY_EVENTS_CHANNEL, JSON.stringify(ev));
+
+const startJobs = partyQueue();
+/** The start job (jobId start-<party>, made at creation) moves to the new start: the delayed one goes, a new one is queued. */
+async function rescheduleStart(partyId: string, startsAt: Date) {
+  const jobId = `start-${partyId}`;
+  const job = await startJobs.getJob(jobId);
+  if (job) await job.remove();
+  await startJobs.add("start", { kind: "start", partyId }, { delay: Math.max(0, startsAt.getTime() - Date.now()), jobId });
+}

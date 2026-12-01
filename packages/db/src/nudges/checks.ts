@@ -14,6 +14,7 @@ export interface CheckDeps {
 }
 type Verdict = "withdraw" | NudgeSkipReason | null;
 type Check = (row: NudgeRow, deps: CheckDeps) => Promise<Verdict>;
+const MINUTE_MS = 60_000;
 
 const partyOf = async (id: string): Promise<Party | undefined> => (await db.select().from(parties).where(eq(parties.id, id)))[0];
 const seated = async (partyId: string, userId: string) =>
@@ -40,6 +41,8 @@ export const nudgeChecks: Partial<Record<NudgeKind, Check>> = {
     const { partyId } = dataOf<"party_starting">(row);
     const p = await partyOf(partyId);
     if (!p || p.status !== "open") return "withdraw";
+    // Made for a start the host has since moved (PATCH /parties/:id): the new start gets its own.
+    if (row.dueAt.getTime() !== p.startsAt.getTime() - dataOf<"party_starting">(row).minutes * MINUTE_MS) return "withdraw";
     if (p.createdByUserId !== row.userId && !(await seated(partyId, row.userId))) return "withdraw";
     return (await deps.inPartyRoom(partyId, row.userId)) ? "not_needed" : null;
   },

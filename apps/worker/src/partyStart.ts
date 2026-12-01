@@ -96,6 +96,8 @@ export async function startOrCancel(deps: StartDeps, partyId: string): Promise<S
       return { outcome: "replayed", status: "cancelled", line: await partyLineByKey(tx, partyId, "cancelled") };
     }
     if (p.status !== "open") return { outcome: "skipped" };
+    // The host moved the start later (PATCH /parties/:id): this job is the old one; the new one starts it.
+    if (p.startsAt.getTime() - Date.now() > EARLY_JOB_SLACK_MS) return { outcome: "skipped" };
     const [{ n }] = await tx.select({ n: count() }).from(partyPlayers).where(eq(partyPlayers.partyId, partyId));
     if (Number(n) < cfg.minPlayers) return cancel(tx, p, "Not enough players joined. Everyone has been refunded.", `${n} player(s), fewer than ${cfg.minPlayers}`);
     if (!(await setPlayable(tx, p))) return cancel(tx, p, TOO_FEW_QUESTIONS_MESSAGE, "set not playable at start");
@@ -117,6 +119,9 @@ export async function startOrCancel(deps: StartDeps, partyId: string): Promise<S
   await deps.queueWatchdog(partyId, startJobIds.watchdog(partyId));
   return decided.outcome;
 }
+
+/** A start job can fire a moment early; one further ahead than this is for a start that has since moved. */
+export const EARLY_JOB_SLACK_MS = 5_000;
 
 /** A start job normally fires on time; the sweep leaves a party this long so it only picks up what was missed. */
 export const SWEEP_GRACE_MS = 30_000;

@@ -16,7 +16,7 @@ import { and, asc, eq, notInArray } from "drizzle-orm";
 import { db, isHostTeam, markRoundProgress, parties, partyPlayers, partyQuestions, partyAnswers, partyQuestionEvents, getPartyConfig, getQuestionsConfig, joinThread, partyThreadId, queueQuestionForReview, threadById, type ChatSender, type ChatThread, type Party } from "@contestly/db";
 import { assertNotBanned, refuseNewGuests, resolveUser } from "@contestly/auth";
 import { PARTY_EVENTS_CHANNEL, partyQueue } from "@contestly/queue";
-import { HOST_CANCELLED_CLOSE_CODE, LEFT_PARTY, MSG, PARTY_LEFT_CLOSE_CODE, type PartyCancelledEvent, type SeatsChangedEvent, chatSendSchema, chatThreadChannel, flagSchema, partyChatOpenIn, partyRoomKey, partyHereKey, questionDisclosure, type PartyConfig, type QuestionsConfig } from "@contestly/shared";
+import { HOST_CANCELLED_CLOSE_CODE, LEFT_PARTY, MSG, PARTY_LEFT_CLOSE_CODE, type PartyCancelledEvent, type PartyEditedEvent, type SeatsChangedEvent, chatSendSchema, chatThreadChannel, flagSchema, partyChatOpenIn, partyRoomKey, partyHereKey, questionDisclosure, type PartyConfig, type QuestionsConfig } from "@contestly/shared";
 import { Match, flagThreshold, type MatchQuestion, type QuestionFormat, type Reveal } from "@contestly/game";
 
 interface Member extends ChatSender {
@@ -162,6 +162,8 @@ export class PartyRoom extends SafeRoom {
       if (ev.partyId !== this.partyId) return;
       if (ev.status === "player_left") return this.run("player left", () => this.onPlayerLeft(ev as SeatsChangedEvent));
       if (ev.status === "player_joined") return this.run("player joined", () => this.broadcastSeats(ev as SeatsChangedEvent));
+      // The host changed the seats or the start: read the party again (its start) and show the seats.
+      if (ev.status === "edited") return this.run("party edited", async () => { await this.refreshParty(); this.broadcastSeats(ev as PartyEditedEvent); });
       // The host wrote the set before publishing, so "live" finds it ready and the round starts at once.
       if (ev.status === "live") this.run("round: live", () => this.onLive());
       if (ev.status === "cancelled") this.run("cancelled", () => this.onCancelled(ev as PartyCancelledEvent));
@@ -460,7 +462,7 @@ export class PartyRoom extends SafeRoom {
   }
 
   /** The lobby's seat count, live both ways (joins and leaves come from the API over party:events). */
-  private broadcastSeats(ev: SeatsChangedEvent) {
+  private broadcastSeats(ev: Pick<SeatsChangedEvent, "seats">) {
     this.broadcast(MSG.seats, { partyId: this.partyId, ...ev.seats });
   }
 

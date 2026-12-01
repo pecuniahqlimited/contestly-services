@@ -15,6 +15,7 @@ export * from "./chat.js";
 export * from "./social.js";
 export * from "./corners.js";
 export * from "./partyLeave.js";
+export * from "./partyEdit.js";
 export * from "./rateLimits.js";
 export * from "./payments.js";
 export * from "./nudges.js";

@@ -50,7 +50,7 @@ export async function emitPartyStarting(now = new Date()): Promise<number> {
       for (const userId of await seatsAndHost(db, p)) {
         const r = await nudge(db, {
           userId, kind: "party_starting", data: { partyId: p.id, title: p.title, minutes }, ref: { type: "party", id: p.id },
-          dedupeKey: `party_starting:${minutes}:${p.id}`, dueAt: new Date(p.startsAt.getTime() - minutes * MINUTE),
+          dedupeKey: `party_starting:${minutes}:${p.id}:${p.startsAt.getTime()}`, dueAt: new Date(p.startsAt.getTime() - minutes * MINUTE),
         }, now);
         if (r === "recorded") n++;
       }
