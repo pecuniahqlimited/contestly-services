@@ -273,7 +273,6 @@ export type ClimbJob = { kind: "day_start" } | { kind: "week_close" } | { kind: 
 /** A public party opened: its host's corner followers with alerts on hear about it (the corner_party nudge). */
 export type NotifyFollowersJob = { kind: "party_created"; partyId: string; hostId: string };
 export type NotifyInviteJob = { kind: "party_invite"; partyId: string; fromUserId: string; toUserIds: string[] };
-/** The host's question set couldn't be built; they can retry or edit the brief. */
 /** People were @-mentioned in a chat line (only real members of the thread; never the author): the mention nudge, batched per thread. */
 export type NotifyMentionJob = { kind: "chat_mention"; threadId: string; messageId: string; fromUserId: string; toUserIds: string[] };
 /**
@@ -519,8 +518,6 @@ export const partyDetailSchema = partySummarySchema.extend({
   invitedBy: personSchema.nullable(),
   /** The host's corner, if they have one: the lobby's "Follow corner". */
   hostCorner: hostCornerSchema.nullable(),
-  /** The host's own brief, so their team can fix a failed set; null for everyone else (it can give the answers away). */
-  brief: z.string().nullable(),
   questions: questionDisclosureSchema,
   players: z.array(partyPlayerSchema),
   joined: z.boolean(),
