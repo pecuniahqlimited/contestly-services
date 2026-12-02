@@ -67,6 +67,7 @@ export class PartyRoom extends SafeRoom {
     if (!where.startsWith("round")) return;
     this.pending?.clear();
     this.heartbeat?.clear();
+    this.closeWhenEmpty();
     this.run("heartbeat: stop", () => this.presence.del(partyRoomKey(this.partyId)));
   }
 
@@ -272,6 +273,7 @@ export class PartyRoom extends SafeRoom {
       return;
     }
     this.starting = true;
+    this.stayOpenWhileLive();
     try {
       // Heartbeat before anything else: the party is live, so the watchdog must see this room.
       this.startHeartbeat();
@@ -397,6 +399,21 @@ export class PartyRoom extends SafeRoom {
     await partyJobs.add("settle", { kind: "settle", partyId: this.partyId }, { jobId: `settle-${this.partyId}` });
     this.remember(MSG.finalStandings, { rows: final });
     this.broadcast(MSG.finalStandings, { rows: final });
+    this.closeWhenEmpty();
+  }
+
+  /**
+   * A live party's round runs on the server whether or not anyone is connected (they can come back, or arrive
+   * late, mid-round), so the room stays open with nobody in it until the match ends. The room may have been
+   * opened for nobody at all: liveRooms.ts opens one when a party goes live and no process has its room.
+   */
+  private stayOpenWhileLive() {
+    this.autoDispose = false;
+  }
+
+  /** The match is over (or can't go on): Colyseus closes the room once its last client has gone. */
+  private closeWhenEmpty() {
+    this.autoDispose = true;
   }
 
   private async persistQuestionResults(reveal: Reveal) {

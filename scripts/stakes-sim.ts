@@ -12,10 +12,10 @@
  */
 import { Client } from "colyseus.js";
 import { and, eq } from "drizzle-orm";
-import { adminAlerts, db, heldPrizes, ledgerEntries, parties, partyPlayers, prizeFulfilments, sql, users } from "@contestly/db";
+import { adminAlerts, db, heldPrizes, ledgerEntries, parties, partyPlayers, partyQuestions, prizeFulfilments, sql, users } from "@contestly/db";
 import { closeQueues, partyQueue } from "@contestly/queue";
 import { LEFT_PARTY, MSG, PARTY_ROOM, kobo, platformFeeKobo, type PartyLimitsResponse } from "@contestly/shared";
-import { putBack, RT, SIM_ADMIN, api, call, failureCount, hostCashPrize, makeContacts, ok, partyBody, partyNetKobo, setPartyLimits, waitFor } from "./sim-lib.js";
+import { putBack, RT, SIM_ADMIN, api, call, failureCount, hostCashPrize, makeContacts, ok, partyBody, partyNetKobo, promoteStart, setPartyLimits, waitFor } from "./sim-lib.js";
 
 const RUN = Date.now().toString(36).slice(-5);
 const pooled = partyBody("Stakes sim pooled", { funding: "pooled", entryKobo: kobo(750), maxPlayers: 8, split: "70_30" });
@@ -222,6 +222,22 @@ console.log("\n==== start now: the host starts early once enough are in ====");
   ok((await call("ada.o", "POST", `/parties/${sn.id}/start-now`)).status === 403, "a player can't start it");
   ok((await api("tunde", "POST", `/parties/${sn.id}/start-now`)).replayed === true, "a second tap is the same start");
   await api("tunde", "POST", `/parties/${sn.id}/cancel`, {}); // inside the lock the host can still cancel: leave nothing running
+}
+
+console.log("\n==== nobody has the room open at the start: the round still runs ====");
+{
+  // Ops testing, Dec 2026: rooms were only made by a join, so this party had no room and was refunded as "technical".
+  const empty = await api("tunde", "POST", "/parties", free);
+  for (const h of ["ada.o", "kemz"]) await api(h, "POST", `/parties/${empty.id}/join`);
+  await promoteStart(empty.id);
+  // Every question runs its full clock with nobody answering (three questions, a little under 30 s each), then settles.
+  const ended = await waitFor(async () => {
+    const [p] = await db.select({ status: parties.status, code: parties.cancelCode }).from(parties).where(eq(parties.id, empty.id));
+    return p && (p.status === "finished" || p.status === "cancelled") ? p : null;
+  }, { tries: 300 });
+  ok(ended?.status === "finished", `it played out and settled with nobody connected (${JSON.stringify(ended)})`);
+  const played = await db.select({ status: partyQuestions.status }).from(partyQuestions).where(eq(partyQuestions.partyId, empty.id));
+  ok(played.length === 3 && played.every((q) => q.status === "played"), `every question was played (${played.map((q) => q.status).join(", ")})`);
 }
 
 } catch (e) {

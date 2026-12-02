@@ -18,6 +18,8 @@ export interface RoomClaims {
   refresh(key: string, owner: string, ttlMs: number): Promise<boolean>;
   /** Frees the claim if `owner` holds it; never someone else's. */
   release(key: string, owner: string): Promise<void>;
+  /** Is there a room holding `key` on any process? */
+  held(key: string): Promise<boolean>;
 }
 
 const IF_OWNER_PEXPIRE = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("pexpire", KEYS[1], ARGV[2]) else return 0 end`;
@@ -29,6 +31,7 @@ export function redisClaims(redis: ReturnType<typeof makeRedis>): RoomClaims {
     claim: async (key, owner, ttlMs) => (await redis.set(key, owner, "PX", ttlMs, "NX")) === "OK",
     refresh: async (key, owner, ttlMs) => Number(await redis.eval(IF_OWNER_PEXPIRE, 1, key, owner, String(ttlMs))) === 1,
     release: async (key, owner) => void (await redis.eval(IF_OWNER_DEL, 1, key, owner)),
+    held: async (key) => (await redis.exists(key)) === 1,
   };
 }
 
@@ -39,6 +42,7 @@ export function memoryClaims(): RoomClaims {
     claim: async (key, owner) => (held.has(key) ? false : (held.set(key, owner), true)),
     refresh: async (key, owner) => held.get(key) === owner,
     release: async (key, owner) => void (held.get(key) === owner && held.delete(key)),
+    held: async (key) => held.has(key),
   };
 }
 
