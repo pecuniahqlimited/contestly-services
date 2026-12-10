@@ -89,6 +89,9 @@ try {
   };
   const unsafe = await call(HOST, "POST", "/parties", { ...body, questions: questions.map((q, i) => (i === 2 ? { ...q, options: ["1957", "1960", "shit", "1966"] } : q)) });
   ok(unsafe.status === 422 && unsafe.body.error === "question_text_unsafe" && unsafe.body.details?.index === 2, `a profane option is refused, naming the question (${unsafe.status} ${JSON.stringify(unsafe.body)})`);
+  const unfilled = await call(HOST, "POST", "/parties", { ...body, questions: questions.map((q, i) => (i === 3 ? { ...q, question: mine.questions[3].question } : q)) });
+  ok(unfilled.status === 422 && unfilled.body.error === "placeholder_left" && unfilled.body.details?.index === 3 && unfilled.body.details?.placeholder === "[name]",
+    `a question still holding the template's [name] is refused, naming it (${unfilled.status} ${JSON.stringify(unfilled.body)})`);
   const tooFew = await call(HOST, "POST", "/parties", { ...body, questions: questions.slice(0, 2) });
   ok(tooFew.status === 400, "fewer than three questions is refused");
   const sameOptions = await call(HOST, "POST", "/parties", { ...body, questions: questions.map((q, i) => (i === 0 ? { ...q, options: ["Lagos", "Lagos", "Kano", "Ibadan"] } : q)) });
@@ -115,6 +118,8 @@ try {
   ok((await call(HOST, "PUT", `/parties/${partyId}/questions/${q3.id}`, { ...questions[3], question: "Who sang the 2016 hit 'Fall' (Davido or …)?" })).status === 204, "the host edits a question");
   const badEdit = await call(HOST, "PUT", `/parties/${partyId}/questions/${q3.id}`, { ...questions[3], explanation: "it's shit" });
   ok(badEdit.status === 422 && badEdit.body.error === "question_text_unsafe", "an edit goes through the word list too");
+  const unfilledEdit = await call(HOST, "PUT", `/parties/${partyId}/questions/${q3.id}`, { ...questions[3], question: "Who is [name]'s favourite musician?" });
+  ok(unfilledEdit.status === 422 && unfilledEdit.body.error === "placeholder_left", "an edit can't put a placeholder back");
   const added = await call(HOST, "POST", `/parties/${partyId}/questions`, { question: "Which ocean is off Nigeria's coast?", options: ["Atlantic", "Indian", "Pacific", "Arctic"], correctIndex: 0 });
   ok(added.status === 201 && added.body.idx === 4, "adds one at the end");
   ok((await call(HOST, "DELETE", `/parties/${partyId}/questions/${added.body.id}`)).status === 204, "and deletes it");

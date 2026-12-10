@@ -3,20 +3,25 @@
  * edited, deleted and reordered by the host's team while the party is open. Each change locks the party row; the
  * set always holds between MIN_PARTY_QUESTIONS and MAX_PARTY_QUESTIONS, in play order 0…n-1, and parties.question_count
  * follows it. Every word goes through the chat word list first (422 question_text_unsafe, naming the question by
- * index). Reading the set marks the reader as having seen it, so they can't play the party; the host's team never can.
+ * index), and none may still hold a template placeholder (422 placeholder_left, with the index and the placeholder). Reading the set marks the reader as having seen it, so they can't play the party; the host's team never can.
  */
 import { and, eq, inArray } from "drizzle-orm";
 import { db, hasSeenSet, insertPartyQuestions, isHostTeam, markSetSeen, parties, partyPlayers, partyQuestionEvents, partyQuestionRows, partyQuestions, type Party, type Tx, type User } from "@contestly/db";
 import { payloadSchemas } from "@contestly/game";
 import {
-  MAX_PARTY_QUESTIONS, MIN_PARTY_QUESTIONS, QUESTION_TEXT_UNSAFE, firstUnsafeQuestion, partyQuestionFromPayload, partyQuestionPayload, type HostViewQuestion, type PartyQuestion,
+  MAX_PARTY_QUESTIONS, MIN_PARTY_QUESTIONS, PLACEHOLDER_LEFT, QUESTION_TEXT_UNSAFE, firstPlaceholderLeft, firstUnsafeQuestion, partyQuestionFromPayload, partyQuestionPayload, type HostViewQuestion, type PartyQuestion,
 } from "@contestly/shared";
 import { httpError } from "./httpError.js";
 
-/** Refused with the index of the first question the word list catches (0-based, `offset` added for a single one). */
+/**
+ * Refused with the index of the first question the word list catches (0-based, `offset` added for a single one),
+ * then of the first that still holds a template placeholder ([name]), with the placeholder.
+ */
 export function assertQuestionsClean(qs: PartyQuestion[], offset = 0) {
   const at = firstUnsafeQuestion(qs);
   if (at >= 0) throw httpError(422, QUESTION_TEXT_UNSAFE, { index: offset + at });
+  const left = firstPlaceholderLeft(qs);
+  if (left) throw httpError(422, PLACEHOLDER_LEFT, { index: offset + left.index, placeholder: left.placeholder });
 }
 
 /** At creation, in its transaction: the host's questions become the party's set. */

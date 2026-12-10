@@ -139,6 +139,25 @@ export const QUESTION_TEXT_UNSAFE = "question_text_unsafe";
 /** The first unsafe question's index, or -1. */
 export const firstUnsafeQuestion = (qs: PartyQuestionInput[]) => qs.findIndex(questionTextUnsafe);
 
+/**
+ * A placeholder a template leaves for the host to fill in: a word or a few in square brackets, letters first
+ * ([name], [bride], [groom], [grandma]). A party can't be published while one is left (ADR 0020 as built, 0074).
+ */
+export const PLACEHOLDER_PATTERN = /\[[A-Za-z][A-Za-z0-9 _'-]{0,29}\]/g;
+/** Every placeholder in a text, in order ("[name]", …). */
+export const placeholdersIn = (text: string): string[] => text.match(PLACEHOLDER_PATTERN) ?? [];
+
+/** Refused with this, and `details: { index, placeholder }`: the first question (0-based) that still has a placeholder. */
+export const PLACEHOLDER_LEFT = "placeholder_left";
+/** The first question still holding a placeholder, and that placeholder; null when every one is filled in. */
+export function firstPlaceholderLeft(qs: PartyQuestionInput[]): { index: number; placeholder: string } | null {
+  for (const [index, q] of qs.entries()) {
+    const placeholder = questionTexts(q).flatMap(placeholdersIn)[0];
+    if (placeholder) return { index, placeholder };
+  }
+  return null;
+}
+
 /** A template's id (and an occasion's): lowercase letters, digits, _ or -. */
 export const templateIdSchema = z.string().trim().regex(/^[a-z0-9_-]{1,40}$/, "lowercase letters, digits, _ or -");
 

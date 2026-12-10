@@ -106,6 +106,10 @@ describe("publishing a party with its own questions", () => {
     dirty[1] = { ...dirty[1], options: ["Right", "shit", "Wrong", "Other"] };
     const refused = await create(host, free({ questions: dirty }));
     expect([refused.statusCode, refused.json().error, refused.json().details]).toEqual([422, "question_text_unsafe", { index: 1 }]);
+    const unfilled = hostQuestions(3);
+    unfilled[2] = { ...unfilled[2], question: "What is [name]'s go-to order?" };
+    const left = await create(host, free({ questions: unfilled }));
+    expect([left.statusCode, left.json().error, left.json().details]).toEqual([422, "placeholder_left", { index: 2, placeholder: "[name]" }]);
 
     const res = await create(host, free({ questions: hostQuestions(4) }));
     expect(res.statusCode, res.body).toBe(201);
@@ -193,6 +197,10 @@ describe("the questions API, for the host's team while the party is open", () =>
 
     const edited = await app.inject({ method: "PUT", url: `${url}/${first[0].id}`, headers: as(host), payload: { question: "Where did we meet?", options: ["Church", "Office", "Gym", "Wedding"], correctIndex: 3 } });
     expect(edited.statusCode).toBe(204);
+    const unfilled = await app.inject({ method: "PUT", url: `${url}/${first[1].id}`, headers: as(host), payload: { question: "Where did [bride] grow up?", options: ["Lagos", "Abuja", "Enugu", "Kano"], correctIndex: 0 } });
+    expect([unfilled.statusCode, unfilled.json().error, unfilled.json().details]).toEqual([422, "placeholder_left", { index: 1, placeholder: "[bride]" }]);
+    const addedUnfilled = await app.inject({ method: "POST", url, headers: as(host), payload: { question: "Who is older?", options: ["[groom]", "B", "C", "D"], correctIndex: 0 } });
+    expect([addedUnfilled.statusCode, addedUnfilled.json().error]).toEqual([422, "placeholder_left"]);
     expect((await read())[0]).toMatchObject({ question: "Where did we meet?", correctIndex: 3 });
     const [log] = await db.select().from(partyQuestionEvents).where(and(eq(partyQuestionEvents.questionId, first[0].id), eq(partyQuestionEvents.kind, "edit")));
     expect(log.detail).toMatchObject({ before: { payload: { question: "Question 1?" } } });

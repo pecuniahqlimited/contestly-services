@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_HOST_WRITTEN_RULES, DEFAULT_PARTY_TEMPLATES, SAMPLE_PARTY_TEMPLATES, checkPrizeCaps, firstUnsafeQuestion, hasProfanity, kobo, partyQuestionPayload,
+  DEFAULT_HOST_WRITTEN_RULES, DEFAULT_PARTY_TEMPLATES, SAMPLE_PARTY_TEMPLATES, checkPrizeCaps, firstPlaceholderLeft, firstUnsafeQuestion, placeholdersIn, hasProfanity, kobo, partyQuestionPayload,
   partyQuestionSchema, partyTemplatesConfigSchema, templatePrefill, templateProblems, type PartyQuestion,
 } from "../src/index.js";
 
@@ -33,6 +33,22 @@ describe("party templates", () => {
     const t = { ...SAMPLE_PARTY_TEMPLATES[0], questions: [{ question: "What the shit?", options: [] }, { question: "Which?", options: ["a", "A", "b", "c"] }] };
     expect(templateProblems(t, hasProfanity)).toHaveLength(3);
     expect(templateProblems(SAMPLE_PARTY_TEMPLATES[0], hasProfanity)).toEqual([]);
+  });
+});
+
+describe("placeholders", () => {
+  it("are words in square brackets, letters first", () => {
+    expect(placeholdersIn("Where did [bride] and [groom] meet? Ask [Grandma's sister]")).toEqual(["[bride]", "[groom]", "[Grandma's sister]"]);
+    expect(placeholdersIn("Pick one: [1] or [ ] or []")).toEqual([]);
+    expect(placeholdersIn("No brackets here")).toEqual([]);
+  });
+
+  it("name the first question still holding one, in its question, options or explanation", () => {
+    expect(firstPlaceholderLeft([q, q])).toBeNull();
+    expect(firstPlaceholderLeft([q, { ...q, question: "What is [name]'s go-to order?" }])).toEqual({ index: 1, placeholder: "[name]" });
+    expect(firstPlaceholderLeft([{ ...q, options: ["[groom]", "b", "c", "d"] }])).toEqual({ index: 0, placeholder: "[groom]" });
+    expect(firstPlaceholderLeft([q, q, { ...q, explanation: "Ask [grandma]" }])).toEqual({ index: 2, placeholder: "[grandma]" });
+    expect(firstPlaceholderLeft([{ format: "match", question: "Match them", pairs: [{ left: "[name]", right: "x" }, { left: "a", right: "y" }] } as PartyQuestion])).toEqual({ index: 0, placeholder: "[name]" });
   });
 });
 
