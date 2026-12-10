@@ -208,12 +208,16 @@ export const aboutConfigs = pgTable("about_configs", {
 
 /**
  * Party templates (ADR 0020): one immutable row per admin save of the whole config (templates and the
- * host-written rules); the highest version is current. A party keeps its own copy of the template it used.
+ * host-written rules); the highest version is current, with who saved it and why. A party keeps its own copy of the
+ * template it used.
  */
 export const partyTemplateConfigs = pgTable("party_template_configs", {
   version: integer("version").primaryKey(),
   config: jsonb("config").$type<PartyTemplatesConfig>().notNull(),
+  /** Who saved it; null: the system (a migration, the dev seed). */
   createdByUserId: uuid("created_by_user_id").references(() => users.id),
+  /** Why: an admin's reason (also in admin_actions), or the system's (0074: "Launch templates"). Null before 0074. */
+  reason: text("reason"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

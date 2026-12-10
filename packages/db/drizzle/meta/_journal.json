@@ -519,6 +519,13 @@
       "when": 1796129212468,
       "tag": "0073_party_cancel_reasons",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1796909100849,
+      "tag": "0074_launch_templates",
+      "breakpoints": true
     }
   ]
 }

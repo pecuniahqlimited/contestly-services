@@ -242,8 +242,9 @@ export const heldPrizeDecisionSchema = z.object({ reason: z.string().trim().min(
 export const heldPrizeDecisionResponseSchema = z.object({ prize: adminHeldPrizeSchema, replayed: z.boolean() });
 
 // ---- the starting set ------------------------------------------------------------------------------
-// Production starts with no templates (ADR 0020, row 2b): the team writes them in the console. The dev seed adds
-// the samples below (marked `sample`, never offered in production).
+// Version 1 has no templates; migration 0074 adds the launch set (packages/db/seed/launch-templates.json), in
+// production and dev alike, and the team edits it in the console. The samples below are test fixtures (marked
+// `sample`, never offered in production).
 
 export const DEFAULT_PARTY_TEMPLATES: PartyTemplatesConfig = { rules: DEFAULT_HOST_WRITTEN_RULES, templates: [] };
 

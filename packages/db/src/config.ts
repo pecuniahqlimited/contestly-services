@@ -2,7 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import type { z } from "zod";
 import { challengeConfigSchema, DEFAULT_CHALLENGE_CONFIG, signInConfigSchema, DEFAULT_SIGN_IN_CONFIG,
   DEFAULT_ABOUT, DEFAULT_ACCOUNTS_CONFIG, DEFAULT_CHAT_CONFIG, DEFAULT_PAYMENTS_CONFIG, DEFAULT_CLIMB_SETTINGS, DEFAULT_SOCIAL_CONFIG, DEFAULT_PARTY_CONFIG, DEFAULT_QUESTIONS_CONFIG, DEFAULT_NUDGE_CONFIG, nudgeConfigSchema, DEFAULT_SAFETY_CONFIG, safetyConfigSchema,
-  DEFAULT_PARTY_TEMPLATES, SAMPLE_PARTY_TEMPLATES, partyTemplatesConfigSchema, type PartyTemplatesConfig,
+  DEFAULT_PARTY_TEMPLATES, partyTemplatesConfigSchema, type PartyTemplatesConfig,
   aboutConfigSchemaFor, accountsConfigSchema, chatConfigSchema, paymentsConfigSchema, climbSettingsSchema, socialConfigSchema, partyConfigSchema, questionsConfigSchema,
   type AboutAudience, type AboutConfig,
 } from "@contestly/shared";
@@ -129,7 +129,7 @@ const templatesRow = (r: typeof partyTemplateConfigs.$inferSelect): PartyTemplat
 
 /**
  * Party templates and the prize rules (ADR 0020): the newest version is current. Version 1 comes from migration 0050
- * (and db:seed), and 0070 starts the host-written shape, so a missing config is a broken database: an error, never a write here.
+ * (and db:seed), 0070 starts the host-written shape and 0074 adds the launch set, so a missing config is a broken database: an error, never a write here.
  */
 export async function currentPartyTemplates(conn: Conn = db): Promise<PartyTemplatesRow> {
   const [row] = await conn.select().from(partyTemplateConfigs).orderBy(desc(partyTemplateConfigs.version)).limit(1);
@@ -147,25 +147,18 @@ export async function partyTemplatesVersion(version: number, conn: Conn = db): P
   return row && parsed?.success ? { version: row.version, config: parsed.data, createdAt: row.createdAt } : null;
 }
 
-/** Save a new version (the next number). Rows are never changed; two saves at once: the second fails on the key. */
-export async function savePartyTemplates(tx: Tx, config: unknown, byUserId: string | null): Promise<PartyTemplatesRow> {
+/**
+ * Save a new version (the next number), with who saved it (null: the system) and why. Rows are never changed; two
+ * saves at once: the second fails on the key.
+ */
+export async function savePartyTemplates(tx: Tx, config: unknown, byUserId: string | null, reason: string | null = null): Promise<PartyTemplatesRow> {
   const parsed = partyTemplatesConfigSchema.parse(config);
   const current = await currentPartyTemplates(tx);
-  const [row] = await tx.insert(partyTemplateConfigs).values({ version: current.version + 1, config: parsed, createdByUserId: byUserId }).returning();
+  const [row] = await tx.insert(partyTemplateConfigs).values({ version: current.version + 1, config: parsed, createdByUserId: byUserId, reason }).returning();
   return templatesRow(row);
 }
 
-/** The seed: version 1 (DEFAULT_PARTY_TEMPLATES, no templates), if there's no config at all yet. */
+/** The seed: version 1 (DEFAULT_PARTY_TEMPLATES, no templates), if there's no config at all yet (db:migrate already wrote it, and 0074 the launch set). */
 export async function seedPartyTemplates(conn: Conn = db) {
   await conn.insert(partyTemplateConfigs).values({ version: 1, config: partyTemplatesConfigSchema.parse(DEFAULT_PARTY_TEMPLATES) }).onConflictDoNothing();
-}
-
-/**
- * The dev seed's sample templates (ADR 0020: production starts with none): a new version with them, only while the
- * current one has no templates at all, so an admin's own are never replaced. Marked `sample`, never offered in production.
- */
-export async function seedSampleTemplates(tx: Tx) {
-  const current = await currentPartyTemplates(tx);
-  if (current.config.templates.length) return;
-  await savePartyTemplates(tx, { ...current.config, templates: SAMPLE_PARTY_TEMPLATES }, null);
 }

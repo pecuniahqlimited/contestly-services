@@ -26,7 +26,7 @@ export async function adminPartyTemplatesRoutes(app: FastifyInstance) {
     const { config, reason } = adminPartyTemplatesBodySchema.parse(req.body);
     const saved = await db.transaction(async (tx) => {
       const before = await currentPartyTemplates(tx);
-      const row = await savePartyTemplates(tx, config, admin.id);
+      const row = await savePartyTemplates(tx, config, admin.id, reason);
       await recordAdminAction(tx, { adminUserId: admin.id, action: "config.party_templates", targetType: "config", targetId: "party_templates", reason, before: { version: before.version, config: before.config }, after: { version: row.version, config: row.config } });
       return row;
     });
