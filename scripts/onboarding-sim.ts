@@ -4,8 +4,8 @@
  * the same row, now an account, with the lanes and archetype its picks gave; editing About you from Me;
  * an admin saves a new version, an existing user's answers stay as they were and a new sign-up answers
  * the new one; no coins anywhere; the primary email provider fails and the backup delivers; a guest is refused on a prize party;
- * an approved Climb award is paid on sign-up; Google and Apple through the one-time-code exchange (stub
- * provider), a reused, expired or wrong-session code refused; an existing account is signed into, not
+ * an approved Climb award is paid on sign-up; Google and Apple refused while off (the launch setting), then
+ * switched on (and put back after) through the one-time-code exchange (stub provider), a reused, expired or wrong-session code refused; an existing account is signed into, not
  * merged; with no anonymous session at all (Firebase busy), the email code still signs up or in; phone
  * check and contact matching by hash.
  *
@@ -17,7 +17,7 @@ import { eq, desc } from "drizzle-orm";
 import { climbAwards, db, emailSends, sql, users } from "@contestly/db";
 import { makeRedis } from "@contestly/queue";
 import { SIGN_UP_REQUIRED, aboutVersionSchema, kobo, phoneHash, type AboutConfig, type AboutVersion } from "@contestly/shared";
-import { API, api, simHeaders, failureCount, hostCashPrize, ok, partyBody, putBack, putBackLater, sleep } from "./sim-lib.js";
+import { API, api, call, simHeaders, failureCount, hostCashPrize, ok, partyBody, putBack, putBackLater, sleep } from "./sim-lib.js";
 
 const EMULATOR = process.env.FIREBASE_AUTH_EMULATOR_HOST;
 const PROJECT = process.env.FIREBASE_PROJECT_ID ?? "demo-contestly";
@@ -277,9 +277,21 @@ try {
   const [paid] = await db.select().from(climbAwards).where(eq(climbAwards.id, award.id));
   ok(paid.status === "paid" && (await me(fola)).wallet.cashKobo === kobo(2_000), "the approved award was paid to cash at sign-up");
 
-  console.log("\n==== Google and Apple: system browser → deep link → one-time code ====");
+  console.log("\n==== Google and Apple: off at launch, then switched on: system browser → deep link → one-time code ====");
   const gina = await anonymous();
   const ginaEmail = `sim${tag}gina@gmail.com`;
+  const methodsAsFound = (await api("tunde", "GET", "/admin/sign-in-methods")).methods as { google: boolean; apple: boolean };
+  putBackLater(`the sign-in methods (google ${methodsAsFound.google}, apple ${methodsAsFound.apple})`, () =>
+    api("tunde", "PUT", "/admin/sign-in-methods", { methods: methodsAsFound, reason: "sim:onboarding putting the sign-in methods back" }));
+  await api("tunde", "PUT", "/admin/sign-in-methods", { methods: { google: false, apple: false }, reason: "sim:onboarding: the launch setting" });
+  ok(JSON.stringify((await http(null, "GET", "/config")).body.signInMethods) === JSON.stringify({ google: false, apple: false }), "GET /config: Google and Apple off (the launch setting)");
+  const offStart = await http(gina, "POST", "/auth/oauth/start", { provider: "google", returnTo: "contestly://auth", challenge: pkce().challenge });
+  ok(offStart.status === 403 && offStart.body.error === "sign_in_method_off", `Google start refused while off (${offStart.status} ${offStart.body.error})`);
+  ok((await http(gina, "POST", "/auth/oauth/start", { provider: "apple", returnTo: "contestly://auth", challenge: pkce().challenge })).body.error === "sign_in_method_off", "Apple start refused while off");
+  const half = await call("tunde", "PUT", "/admin/sign-in-methods", { methods: { google: true, apple: false }, reason: "sim: google without apple" });
+  ok(half.status === 400 && half.body.error === "apple_required_with_google", "Google on with Apple off is refused (App Store 4.8)");
+  await api("tunde", "PUT", "/admin/sign-in-methods", { methods: { google: true, apple: true }, reason: "sim:onboarding: the Google and Apple step" });
+  ok(JSON.stringify((await http(null, "GET", "/config")).body.signInMethods) === JSON.stringify({ google: true, apple: true }), "switched on: GET /config says so");
   const g = await providerRoundTrip(gina, "google", ginaEmail);
   const gCode = g.deepLink.searchParams.get("code")!;
   ok(g.deepLink.protocol === "contestly:" && !!gCode, `the browser comes back to the app with a code (${g.deepLink.protocol}//${g.deepLink.host})`);
