@@ -1,11 +1,12 @@
 import type { FastifyInstance } from "fastify";
-import { currentAboutConfig, currentEmailConfig, db, getAccountsConfig, getPartyConfig, recentEmailSends, recordAdminAction, saveAboutConfig, saveEmailConfig, setAccountsConfig, setPartyConfig } from "@contestly/db";
+import { currentAboutConfig, currentEmailConfig, db, getAccountsConfig, getPartyConfig, getSignInConfig, setSignInConfig, recentEmailSends, recordAdminAction, saveAboutConfig, saveEmailConfig, setAccountsConfig, setPartyConfig } from "@contestly/db";
 import {
   EMAIL_PROVIDERS, PAYMENT_PERMISSIONS, aboutAudienceSchema, adminAccountsConfigBodySchema, aboutConfigSchemaFor, adminAboutBodySchema, adminAboutPreviewResponseSchema, adminAboutPreviewSchema, adminActionsQuerySchema,
-  adminActionsResponseSchema, adminEmailSchema, adminPartyConfigBodySchema, adminPartyConfigSchema, adminPartyLimitsSchema, adminSessionSchema, answerProblems, backupOf, deriveAbout,
+  adminActionsResponseSchema, adminEmailSchema, adminSignInMethodsUpdateSchema, signInMethodsProblem, type AdminSignInMethodsView, type SignInConfig, adminPartyConfigBodySchema, adminPartyConfigSchema, adminPartyLimitsSchema, adminSessionSchema, answerProblems, backupOf, deriveAbout,
 } from "@contestly/shared";
 import { z } from "zod";
 import { requireAdmin } from "../auth.js";
+import { httpError } from "../httpError.js";
 import { actionsView } from "../adminViews.js";
 import { toPerson } from "../people.js";
 import { senders } from "../email.js";
@@ -134,4 +135,26 @@ export async function adminRoutes(app: FastifyInstance) {
     await recordAdminAction(db, { adminUserId: admin.id, action: "config.email", targetType: "config", targetId: "email", before: { primary: before.primary }, after: { primary } });
     return emailView();
   });
+
+  /** Which of Google and Apple the app offers (ADR 0018 §4). The email code is always on. */
+  app.get("/admin/sign-in-methods", async (req): Promise<AdminSignInMethodsView> => {
+    requireAdmin(req);
+    return signInView(await getSignInConfig());
+  });
+
+  /** A new version, logged with the reason. Google on with Apple off: 400 `apple_required_with_google` (App Store rule 4.8). */
+  app.put("/admin/sign-in-methods", async (req): Promise<AdminSignInMethodsView> => {
+    const admin = requireAdmin(req);
+    const { methods, reason } = adminSignInMethodsUpdateSchema.parse(req.body);
+    const problem = signInMethodsProblem(methods);
+    if (problem) throw httpError(400, problem);
+    return db.transaction(async (tx) => {
+      const before = await getSignInConfig(tx);
+      const after = await setSignInConfig({ ...methods, version: before.version + 1 }, tx);
+      await recordAdminAction(tx, { adminUserId: admin.id, action: "config.sign_in_methods", targetType: "config", targetId: "sign_in", reason, before, after });
+      return signInView(after);
+    });
+  });
 }
+
+const signInView = ({ google, apple, version }: SignInConfig): AdminSignInMethodsView => ({ methods: { google, apple }, version });

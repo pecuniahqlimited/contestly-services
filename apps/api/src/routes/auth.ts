@@ -16,7 +16,7 @@ const stubQuery = z.object({ provider: z.enum(OAUTH_PROVIDERS), state: z.string(
 const page = (reply: FastifyReply, text: string, status = 400) =>
   reply.code(status).type("text/html; charset=utf-8").send(`<!doctype html><meta name="viewport" content="width=device-width"><title>Contestly</title><p style="font-family:system-ui;padding:24px">${text}</p>`);
 
-const finish = (reply: FastifyReply, r: CallbackResult) => ("redirect" in r ? reply.redirect(r.redirect, 302) : page(reply, r.page));
+const finish = (reply: FastifyReply, r: CallbackResult) => ("redirect" in r ? reply.redirect(r.redirect, 302) : page(reply, r.page, r.status));
 
 /** Sign-in is email-first and nobody leaves the app (ADR 0006). Every route works from a web client. */
 export async function authRoutes(app: FastifyInstance) {
@@ -44,14 +44,15 @@ export async function authRoutes(app: FastifyInstance) {
     return withSessionToken(await signIn(session, { email }));
   });
 
-  /** Google or Apple: where to open the system browser. */
+  /** Google or Apple: where to open the system browser. 403 `sign_in_method_off` while the admin has that method off. */
   app.post("/auth/oauth/start", async (req) => {
     const session = requireSession(req);
     await limit("oauth-start:ip", req.clientIp, app.limits.oauthPerIpPer10Min, 600);
     return startOAuth(session, oauthStartSchema.parse(req.body));
   });
 
-  // The provider sends the browser back here: Google with a GET, Apple with a form POST.
+  // The provider sends the browser back here: Google with a GET, Apple with a form POST. A method switched off
+  // since the browser left gets a 403 page and no code.
   const callback = async (provider: OAuthProvider, params: unknown, reply: FastifyReply) => finish(reply, await oauthCallback(provider, callbackQuery.parse(params)));
   app.get("/auth/oauth/:provider/callback", (req, reply) => callback(providerParam.parse(req.params).provider, req.query, reply));
   app.post("/auth/oauth/:provider/callback", (req, reply) => callback(providerParam.parse(req.params).provider, req.body, reply));

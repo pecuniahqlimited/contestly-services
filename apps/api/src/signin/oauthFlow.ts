@@ -13,6 +13,7 @@ import { httpError } from "../httpError.js";
 import { randomToken, s256, sha256 } from "./secrets.js";
 import { signIn, withSessionToken, type VerifiedSignIn } from "./account.js";
 import { apiPublicUrl, oauthClientsFromEnv } from "./oauth/index.js";
+import { assertMethodOn, isMethodOn } from "./methods.js";
 
 export const oauthClients = oauthClientsFromEnv(process.env);
 
@@ -33,6 +34,7 @@ const allowedReturns = () => new Set((process.env.AUTH_RETURN_URLS ?? "contestly
  * re-verification account deletion asks for). Where it lands is signIn()'s rule, the same as the email code.
  */
 export async function startOAuth(session: User, p: { provider: OAuthProvider; returnTo: string; challenge: string }): Promise<{ url: string }> {
+  await assertMethodOn(p.provider);
   const client = oauthClients[p.provider];
   if (!client) throw httpError(503, "provider_unavailable");
   if (!allowedReturns().has(p.returnTo)) throw httpError(400, "return_url_not_allowed");
@@ -48,10 +50,17 @@ const backTo = (returnTo: string, params: Record<string, string>) => {
   return url.toString();
 };
 
-export type CallbackResult = { redirect: string } | { page: string };
+export type CallbackResult = { redirect: string } | { page: string; status?: number };
+
+/** The callback's answer when its method was switched off after the browser left: a page, since a browser shows it. */
+export const methodOffPage = (provider: OAuthProvider): CallbackResult => ({
+  status: 403,
+  page: `Signing in with ${provider === "google" ? "Google" : "Apple"} is switched off (sign_in_method_off). Go back to Contestly and sign in with your email.`,
+});
 
 /** The provider came back. Returns where to send the browser: the app with a one-time code, or with an error. */
 export async function oauthCallback(provider: OAuthProvider, q: { code?: string; state?: string; error?: string }): Promise<CallbackResult> {
+  if (!(await isMethodOn(provider))) return methodOffPage(provider);
   const raw = q.state ? await valkey().getdel(stateKey(q.state)) : null;
   if (!raw) return { page: "This sign-in has expired. Go back to Contestly and try again." };
   const st = JSON.parse(raw) as PendingOAuth;
@@ -77,5 +86,7 @@ export async function exchangeCode(session: User, p: { code: string; verifier: s
   const x = JSON.parse(raw) as PendingExchange;
   if (x.sessionUserId !== session.id) throw httpError(403, "wrong_session");
   if (s256(p.verifier) !== x.challenge) throw httpError(400, "invalid_verifier");
+  // A code from a method switched off since it was issued: the code is spent, and the session stays as it was.
+  if (x.signIn.identity) await assertMethodOn(x.signIn.identity.provider);
   return withSessionToken(await signIn(session, x.signIn));
 }

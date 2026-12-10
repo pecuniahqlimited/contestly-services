@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
-  coins, coinsFromKobo, handleSchema, isStaked, normaliseEmail, normalisePhone, phoneHash,
+  APPLE_REQUIRED_WITH_GOOGLE, DEFAULT_SIGN_IN_METHODS, coins, coinsFromKobo, handleSchema, isStaked, normaliseEmail, normalisePhone, phoneHash, signInMethodsProblem,
 } from "../src/index.js";
 
 describe("normaliseEmail (one key per mailbox)", () => {
@@ -50,4 +50,14 @@ describe("isStaked (guests can't join these)", () => {
   it("an entry fee", () => expect(isStaked({ ...free, entryKobo: 10_000 })).toBe(true));
   it("a host's cash prize", () => expect(isStaked({ ...free, funding: "host", hostPoolKobo: 500_000 })).toBe(true));
   it("goods aren't cash: guests may play, but can't win", () => expect(isStaked({ ...free, funding: "host", prizeKind: "product", hostPoolKobo: 0 })).toBe(false));
+});
+
+describe("signInMethodsProblem: Google needs Apple (App Store 4.8)", () => {
+  it("refuses only Google on with Apple off", () => {
+    expect(signInMethodsProblem({ google: true, apple: false })).toBe(APPLE_REQUIRED_WITH_GOOGLE);
+    expect(signInMethodsProblem({ google: false, apple: false })).toBeNull();
+    expect(signInMethodsProblem({ google: false, apple: true })).toBeNull();
+    expect(signInMethodsProblem({ google: true, apple: true })).toBeNull();
+    expect(DEFAULT_SIGN_IN_METHODS).toEqual({ google: false, apple: false });
+  });
 });

@@ -7,7 +7,7 @@ import { z } from "zod";
 import { PAYMENT_PERMISSIONS } from "./payments.js";
 import { personSchema } from "./person.js";
 import { cancellationSchema } from "./partyLeave.js";
-import { accountsConfigSchema } from "./accounts.js";
+import { accountsConfigSchema, signInMethodsSchema } from "./accounts.js";
 
 const iso = z.string();
 const isoOrNull = iso.nullable();
@@ -185,3 +185,9 @@ export const adminAlertTestResponseSchema = z.object({ alert: adminAlertSchema, 
 export const adminAlertAckResponseSchema = z.object({ alert: adminAlertSchema, replayed: z.boolean() });
 export const adminAlertsSummarySchema = z.object({ open: z.object({ info: z.number().int(), warning: z.number().int(), critical: z.number().int() }) });
 
+
+/** PUT /admin/sign-in-methods { methods, reason }: a new version, logged with the reason. Google on with Apple off is refused (`apple_required_with_google`). */
+export const adminSignInMethodsUpdateSchema = z.object({ methods: signInMethodsSchema, reason: reasonSchema });
+/** GET and PUT /admin/sign-in-methods: the switches and their version (0 = never saved: the defaults, both off). */
+export const adminSignInMethodsViewSchema = z.object({ methods: signInMethodsSchema, version: z.number().int() });
+export type AdminSignInMethodsView = z.infer<typeof adminSignInMethodsViewSchema>;

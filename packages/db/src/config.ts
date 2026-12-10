@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { z } from "zod";
-import { challengeConfigSchema, DEFAULT_CHALLENGE_CONFIG,
+import { challengeConfigSchema, DEFAULT_CHALLENGE_CONFIG, signInConfigSchema, DEFAULT_SIGN_IN_CONFIG,
   DEFAULT_ABOUT, DEFAULT_ACCOUNTS_CONFIG, DEFAULT_CHAT_CONFIG, DEFAULT_PAYMENTS_CONFIG, DEFAULT_CLIMB_SETTINGS, DEFAULT_SOCIAL_CONFIG, DEFAULT_PARTY_CONFIG, DEFAULT_QUESTIONS_CONFIG, DEFAULT_NUDGE_CONFIG, nudgeConfigSchema, DEFAULT_SAFETY_CONFIG, safetyConfigSchema,
   DEFAULT_PARTY_TEMPLATES, SAMPLE_PARTY_TEMPLATES, partyTemplatesConfigSchema, type PartyTemplatesConfig,
   aboutConfigSchemaFor, accountsConfigSchema, chatConfigSchema, paymentsConfigSchema, climbSettingsSchema, socialConfigSchema, partyConfigSchema, questionsConfigSchema,
@@ -71,6 +71,11 @@ export const setSocialConfig = social.set;
 const challenges = configEntry("challenges", challengeConfigSchema, DEFAULT_CHALLENGE_CONFIG);
 export const getChallengeConfig = challenges.get;
 export const setChallengeConfig = challenges.set;
+
+/** Sign-in (ADR 0018 §4): which of Google and Apple are on; the email code always is. Both off until an admin turns them on. */
+const signIn = configEntry("sign_in", signInConfigSchema, DEFAULT_SIGN_IN_CONFIG);
+export const getSignInConfig = signIn.get;
+export const setSignInConfig = signIn.set;
 
 /** Nudges (row 9): the daily push cap, quiet hours, batching gaps and each kind's knobs. */
 const nudgeCfg = configEntry("nudges", nudgeConfigSchema, DEFAULT_NUDGE_CONFIG);

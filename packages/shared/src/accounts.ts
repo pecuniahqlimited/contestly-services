@@ -105,6 +105,26 @@ export const authExchangeSchema = z.object({ code: base64url, verifier: base64ur
 /** POST /auth/oauth/start: where to open the system browser. */
 export const oauthStartResponseSchema = z.object({ url: z.string().url() });
 
+/**
+ * app_config "sign_in": which of Google and Apple the app offers. The email code is always on and isn't a
+ * switch. Both off by default and at launch (decided 10 Dec 2026, ADR 0018 §4); the routes refuse a method
+ * that's off (`sign_in_method_off`), so hiding the buttons is never the only guard.
+ */
+export const signInMethodsSchema = z.object({ google: z.boolean(), apple: z.boolean() });
+export type SignInMethods = z.infer<typeof signInMethodsSchema>;
+export const DEFAULT_SIGN_IN_METHODS: SignInMethods = { google: false, apple: false };
+/** 403 from /auth/oauth/* and /auth/exchange: that provider is switched off. details: { provider }. */
+export const SIGN_IN_METHOD_OFF = "sign_in_method_off";
+/** 400 from PUT /admin/sign-in-methods: Google on needs Apple on (App Store Review Guideline 4.8). */
+export const APPLE_REQUIRED_WITH_GOOGLE = "apple_required_with_google";
+/** Why these methods can't be saved, or null. The one place the 4.8 rule lives; the console uses it to explain. */
+export const signInMethodsProblem = (m: SignInMethods): typeof APPLE_REQUIRED_WITH_GOOGLE | null =>
+  m.google && !m.apple ? APPLE_REQUIRED_WITH_GOOGLE : null;
+/** The stored document: the methods and a version, one more on every save (each save is in the admin log with its reason). */
+export const signInConfigSchema = signInMethodsSchema.extend({ version: z.number().int().min(0) });
+export type SignInConfig = z.infer<typeof signInConfigSchema>;
+export const DEFAULT_SIGN_IN_CONFIG: SignInConfig = { ...DEFAULT_SIGN_IN_METHODS, version: 0 };
+
 // ---------------------------------------------------------------- onboarding
 
 /** Who's playing: a person, or a brand. Picks which About you set they answer. */
@@ -302,10 +322,13 @@ export type PublicEnvConfig = z.infer<typeof publicEnvConfigSchema>;
 /**
  * GET /config: what the app needs before anyone signs in or posts. `social` is the admin's current social
  * config, read per request: the post length cap (check before sending; the server enforces it) and the
- * "your people" window in days (for copy like "played together in the last 30 days").
+ * "your people" window in days (for copy like "played together in the last 30 days"). `signInMethods` is
+ * the admin's sign-in switches, also per request.
  */
 export const publicConfigSchema = publicEnvConfigSchema.extend({
   social: z.object({ cornerPostMaxChars: z.number().int(), yourPeopleDays: z.number().int() }),
+  /** Which of Google and Apple to show (Apple only on iOS); the email code is always offered. */
+  signInMethods: signInMethodsSchema,
 });
 export type PublicConfig = z.infer<typeof publicConfigSchema>;
 
