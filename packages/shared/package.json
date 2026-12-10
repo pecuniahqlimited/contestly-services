@@ -30,6 +30,11 @@
       "import": "./dist/brands.js",
       "default": "./dist/brands.js"
     },
+    "./placeholders": {
+      "types": "./dist/placeholders.d.ts",
+      "import": "./dist/placeholders.js",
+      "default": "./dist/placeholders.js"
+    },
     "./images": {
       "types": "./dist/images.d.ts",
       "import": "./dist/images.js",

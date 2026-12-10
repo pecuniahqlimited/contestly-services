@@ -9,8 +9,9 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db, hasSeenSet, insertPartyQuestions, isHostTeam, markSetSeen, parties, partyPlayers, partyQuestionEvents, partyQuestionRows, partyQuestions, type Party, type Tx, type User } from "@contestly/db";
 import { payloadSchemas } from "@contestly/game";
 import {
-  MAX_PARTY_QUESTIONS, MIN_PARTY_QUESTIONS, PLACEHOLDER_LEFT, QUESTION_TEXT_UNSAFE, firstPlaceholderLeft, firstUnsafeQuestion, partyQuestionFromPayload, partyQuestionPayload, type HostViewQuestion, type PartyQuestion,
+  MAX_PARTY_QUESTIONS, MIN_PARTY_QUESTIONS, QUESTION_TEXT_UNSAFE, firstUnsafeQuestion, partyQuestionFromPayload, partyQuestionPayload, type HostViewQuestion, type PartyQuestion,
 } from "@contestly/shared";
+import { PLACEHOLDER_LEFT, firstPlaceholderLeft } from "@contestly/shared/placeholders";
 import { httpError } from "./httpError.js";
 
 /**

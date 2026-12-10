@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_HOST_WRITTEN_RULES, DEFAULT_PARTY_TEMPLATES, SAMPLE_PARTY_TEMPLATES, checkPrizeCaps, firstPlaceholderLeft, firstUnsafeQuestion, placeholdersIn, hasProfanity, kobo, partyQuestionPayload,
+  DEFAULT_HOST_WRITTEN_RULES, DEFAULT_PARTY_TEMPLATES, SAMPLE_PARTY_TEMPLATES, checkPrizeCaps, firstUnsafeQuestion, hasProfanity, kobo, partyQuestionPayload,
   partyQuestionSchema, partyTemplatesConfigSchema, templatePrefill, templateProblems, type PartyQuestion,
 } from "../src/index.js";
+import { firstPlaceholderLeft, placeholdersIn } from "../src/placeholders.js";
 
 const q: PartyQuestion = { question: "Where did Tolu and Femi first meet?", options: ["At church", "At school", "At work", "Online"], correctIndex: 2 };
 
