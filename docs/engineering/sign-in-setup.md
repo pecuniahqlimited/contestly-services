@@ -16,11 +16,17 @@ The design is ADR 0006; the env variables are in `.env.example`. Secrets go in t
 - [ ] Don't change: the account-linking setting, the Identity Platform upgrade or anonymous auto-delete, Cloud Messaging / APNs, existing apps, blocking functions.
 - [ ] Firebase **App Check** for the web app (row 12) once the build is on the real domain.
 
-## Google sign-in
+## Google sign-in (for later)
+
+Not needed at launch: sign-in is the email code only, and Google and Apple are switched off in the admin console (Sign-in methods, `GET/PUT /admin/sign-in-methods`; ADR 0018 §4). Do this section and the next only before switching them on, and turn Google on only together with Apple (App Store rule 4.8): the API refuses Google alone.
+
 - [ ] Google Cloud: OAuth consent screen (scopes `openid email`); OAuth client of type Web application with redirect URI `https://<api-domain>/auth/oauth/google/callback`.
 - [ ] `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`.
 
-## Sign in with Apple (team 9J8XA5L83J)
+## Sign in with Apple (team 9J8XA5L83J; for later)
+
+Not needed at launch (see Google above).
+
 - [ ] App ID `com.contestlyapp.contestly` has the Sign in with Apple capability.
 - [ ] A **Services ID** with the API's domain and return URL `https://<api-domain>/auth/oauth/apple/callback` (Apple needs public HTTPS, so staging needs a real domain).
 - [ ] A Sign in with Apple **key** (.p8).
@@ -32,6 +38,11 @@ The design is ADR 0006; the env variables are in `.env.example`. Secrets go in t
 - [ ] Brevo: Senders & Domains → add the domain; publish its verification and DKIM records; `BREVO_API_KEY`. Brevo can block API calls from unknown IPs: add the droplet's IP or turn that off.
 - [ ] DNS: **one** SPF record with both providers' includes exactly as their consoles show them; DMARC starting at `v=DMARC1; p=none`.
 - [ ] Unset `EMAIL_TRANSPORT` (Mailpit is dev only; it's refused in production).
+
+## Apple's Private Email Relay (before cutover, needed at launch)
+Imported Apple users who hid their email have a `@privaterelay.appleid.com` address, and the relay drops mail from senders it doesn't know, so their sign-in codes never arrive without this (ADR 0018 §4).
+- [ ] In the **Pecunia** Apple Developer account: Certificates, Identifiers & Profiles → Services → Sign in with Apple for Email Communication → register the ZeptoMail and Brevo sending addresses (`EMAIL_FROM_ADDRESS`) and their domain.
+- [ ] Publish the SPF the relay checks (the single SPF record above already covers both providers), then send a test code to a relay address from each provider (switch the primary in the admin Email page).
 
 ## API environment
 - [ ] `EMAIL_CODE_SECRET`, `PHONE_HASH_SECRET`: 32+ random bytes each. **`PHONE_HASH_SECRET` never changes** (contact matching depends on it).

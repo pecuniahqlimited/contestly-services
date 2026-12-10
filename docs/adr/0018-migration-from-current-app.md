@@ -50,6 +50,8 @@ Every imported account gets its Firebase user created ahead of cutover with the 
 - Without a valid session, people sign in with the email code or Google/Apple and land on their imported account by verified email or provider id. Passwords aren't carried.
 - The exchange stays open for **60 days**, then the endpoint is switched off and Supabase auth is retired.
 
+**Sign-in at launch is the email code only** (decided 10 Dec 2026). Google and Apple stay built but are switched off by admin config (`signInMethods`); turning Google on requires Apple on too (App Store rule 4.8). Every imported account has a confirmed email, so the code reaches everyone, Google users included. Apple users who hid their email have a `@privaterelay.appleid.com` address: our sending addresses (ZeptoMail and Brevo) are registered with Apple's Private Email Relay in the Pecunia developer account before cutover, or their codes never arrive, and the email screen tells them to use their Apple email if they signed up with Apple. Importing Google and Apple identities needs no Google or Apple credentials; it copies the provider ids from Supabase, ready for when those buttons come back.
+
 ### 5. What's in flight at the switch
 
 Cleared **in the old app, with its own functions, before the snapshot**, so the snapshot is final:
