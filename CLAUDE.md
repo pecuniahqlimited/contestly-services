@@ -180,6 +180,8 @@ npm run db:seed         # demo users (tunde, ada.o, kemz, segunola, zee + 2 bran
 npm run db:dev-admins   # dev only, idempotent: DEV_ADMIN_HANDLES become admins with every payments permission, without a reseed
 npm run payments:break-glass -- --grant-config <handle> --reason "…" [--force]   # server only: payments.config when the console is stuck (<2 holders; ADR 0013);
                         # in production: docker compose -f docker-compose.prod.yml exec api npm run payments:break-glass -- … (deploy-notes)
+npm run migrate:legacy [-- --commit] [--attach-existing]   # row 11b: the old app's accounts and cash from a restored copy (LEGACY_DATABASE_URL) into DATABASE_URL,
+                        # one transaction, reconciled to the kobo; a dry run (rolled back) unless --commit; a re-run changes nothing
 npm run dev             # api, realtime, worker
 npm run build && npm run typecheck
 npm test                # unit tests (shared, game, email, payments, realtime, worker, apps/api); no infra needed
