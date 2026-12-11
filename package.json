@@ -42,7 +42,8 @@
     "sim:brands": "tsx --env-file=.env scripts/brands-sim.ts",
     "sim:challenges": "tsx --env-file=.env scripts/challenges-sim.ts",
     "paystack:check": "tsx --env-file=.env scripts/paystack-check.ts",
-    "payments:break-glass": "tsx --env-file-if-exists=.env scripts/payments-break-glass.ts"
+    "payments:break-glass": "tsx --env-file-if-exists=.env scripts/payments-break-glass.ts",
+    "migrate:legacy": "tsx --env-file-if-exists=.env scripts/migrate-legacy.ts"
   },
   "devDependencies": {
     "colyseus.js": "^0.15.0",

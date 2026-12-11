@@ -12,7 +12,7 @@ RUN npm ci --include=dev
 COPY apps/${APP} ./apps/${APP}
 # Server-only operations, run inside a container (docs/engineering/deploy-notes.md), e.g.
 #   docker compose -f docker-compose.prod.yml exec api npm run payments:break-glass -- --grant-config <handle> --reason "…"
-COPY scripts/payments-break-glass.ts ./scripts/
+COPY scripts/payments-break-glass.ts scripts/migrate-legacy.ts ./scripts/
 RUN npm run build -w apps/${APP}   # npm ci already built the packages (the root prepare script)
 
 FROM node:22-alpine
