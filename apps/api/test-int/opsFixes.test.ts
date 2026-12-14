@@ -289,3 +289,24 @@ describe("a party's share link (audit #4)", () => {
     expect(unknown.body).toContain('<meta property="og:title" content="Contestly">');
   });
 });
+
+describe("the didn't-start count and the party page count the same seats (audit, open question 5)", () => {
+  const detailOf = async (u: User, id: string) => (await app.inject({ method: "GET", url: `/parties/${id}`, headers: as(u) })).json();
+
+  it("a guest's seat counts on both, the host has none, and a player who left counts on neither", async () => {
+    const { minPlayers } = await getPartyConfig();
+    const [host, sammie, guest] = [await person(), await person(), await person({ isGuest: true, email: null, emailVerifiedAt: null })];
+    const p = await party(host, { players: [sammie, guest], startsAt: inMinutes(10) });
+    expect((await detailOf(host, p.id)).playerCount).toBe(2);
+
+    // Sammie leaves before the lock; the page that loaded earlier said 2, the server now says 1 everywhere.
+    expect((await app.inject({ method: "POST", url: `/parties/${p.id}/leave`, headers: as(sammie) })).statusCode).toBe(200);
+    expect((await detailOf(host, p.id)).playerCount).toBe(1);
+
+    await db.update(parties).set({ startsAt: new Date(Date.now() - 1000) }).where(eq(parties.id, p.id));
+    expect(await startOrCancel(startDeps, p.id)).toBe("cancelled");
+    const after = await detailOf(host, p.id);
+    expect(after.cancellation).toMatchObject({ reason: "not_enough_players", joined: 1, needed: minPlayers });
+    expect(after.playerCount).toBe(after.cancellation.joined);
+  });
+});
