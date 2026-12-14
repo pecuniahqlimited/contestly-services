@@ -617,6 +617,8 @@ export const myPartiesResponseSchema = z.object({
   live: z.array(myPartySchema),
   upcoming: z.array(myPartySchema),
   recent: z.array(myPartySchema),
+  /** The server's clock when it answered: Home's party card counts down in server time. */
+  serverNow: z.string().datetime(),
 });
 
 /** Invites per party, from everyone in it together. */
