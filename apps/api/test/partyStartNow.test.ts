@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { hostLobby } from "../src/partyStartNow.js";
 
 const cfg = { minPlayers: 2, startNowCountdownSeconds: 60, fillPromptMinutes: 5 };
-const party = { startsAt: new Date("2026-12-05T18:30:00.000Z"), maxPlayers: 5 };
+const party = { startsAt: new Date("2026-12-05T18:30:00.000Z"), maxPlayers: 5, startNowAt: null };
 
 describe("the host's lobby", () => {
   it("allows start now once the minimum is seated and the set is playable, and says why not otherwise", () => {
@@ -16,5 +16,10 @@ describe("the host's lobby", () => {
     expect(l.fillPromptAt).toBe("2026-12-05T18:25:00.000Z");
     expect(l.changesCloseAt).toBe("2026-12-05T18:28:00.000Z");
     expect(hostLobby(party, 5, cfg, true).fillPromptAt).toBeNull();
+  });
+  it("closes changes the moment Start now ran, ahead of the leave lock", () => {
+    const started = { ...party, startNowAt: new Date("2026-12-05T18:10:00.000Z"), startsAt: new Date("2026-12-05T18:11:00.000Z") };
+    expect(hostLobby(started, 3, cfg, true).changesCloseAt).toBe("2026-12-05T18:09:00.000Z");
+    expect(hostLobby({ ...party, startNowAt: new Date("2026-12-05T18:10:00.000Z") }, 3, cfg, true).changesCloseAt).toBe("2026-12-05T18:10:00.000Z");
   });
 });
