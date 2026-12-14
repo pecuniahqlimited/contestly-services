@@ -7,11 +7,10 @@ import { and, count, eq, inArray, or, sql } from "drizzle-orm";
 import { contactMatches, crewMembers, crews, db, liveUser, notBlockedWith, partyInvites, partyPlayers, playedWith, users, isHostTeam, type Party, type Tx, type User } from "@contestly/db";
 import { APP_LINK_SCHEME, MAX_INVITES_PER_PARTY, type PartyLinks } from "@contestly/shared";
 import { personColumns } from "./people.js";
+import { publicWebUrl } from "./publicWebUrl.js";
 
-/** Until deploy (roadmap step 11) there's no web page behind it; the app link works today. */
-const PUBLIC_WEB_URL = (process.env.PUBLIC_WEB_URL ?? "https://contestly.invalid").replace(/\/+$/, "");
-
-export const partyLinks = (partyId: string): PartyLinks => ({ app: `${APP_LINK_SCHEME}://party/${partyId}`, web: `${PUBLIC_WEB_URL}/p/${partyId}` });
+/** The app's own link, and the web link (absolute, from PUBLIC_WEB_URL): its page carries the link preview (sharePage.ts). */
+export const partyLinks = (partyId: string): PartyLinks => ({ app: `${APP_LINK_SCHEME}://party/${partyId}`, web: `${publicWebUrl()}/p/${partyId}` });
 
 const httpError = (statusCode: number, message: string) => Object.assign(new Error(message), { statusCode });
 

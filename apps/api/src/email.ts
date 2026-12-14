@@ -6,6 +6,7 @@ import { currentEmailConfig, logEmailSend } from "@contestly/db";
 import { EMAIL_CODE_TTL_SECONDS } from "@contestly/shared";
 import { brandInviteEmail, businessEmailCodeEmail, sendersFromEnv, sendWithFallback, signInCodeEmail, type EmailMessage, type SendOutcome } from "@contestly/email";
 import { valkey } from "./redis.js";
+import { publicWebUrl } from "./publicWebUrl.js";
 
 /** Dev only (Mailpit transport): the sim sets this key to make one provider fail. */
 export const devEmailFailKey = (provider: string) => `dev:email:fail:${provider}`;
@@ -30,6 +31,6 @@ export const sendBusinessEmailCode = (to: string, code: string, brandName: strin
   send("brand_email_code", businessEmailCodeEmail(to, code, EMAIL_CODE_TTL_SECONDS / 60, brandName));
 
 /** Where an emailed invite sends people: the web app (the store links live there). */
-const appUrl = () => process.env.PUBLIC_WEB_URL ?? "https://play.contestlyapp.com";
+const appUrl = () => publicWebUrl();
 export const sendBrandInvite = (to: string, brandName: string, inviterName: string, role: string) =>
   send("brand_invite", brandInviteEmail(to, brandName, inviterName, role, appUrl()));

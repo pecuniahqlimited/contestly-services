@@ -269,3 +269,23 @@ function quietZoneNow(): string {
   const offset = ((1 - utcHour + 36) % 24) - 12; // −12..+11
   return offset === 0 ? "Etc/UTC" : `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`; // Etc/GMT signs are inverted
 }
+
+describe("a party's share link (audit #4)", () => {
+  it("is absolute, and its page carries the party's name for link previews, with no session needed", async () => {
+    const host = await person();
+    const p = await party(host);
+    const detail = (await app.inject({ method: "GET", url: `/parties/${p.id}`, headers: as(host) })).json();
+    expect(detail.invite.web).toMatch(new RegExp(`^https://[^/]+/p/${p.id}$`));
+
+    const page = await app.inject({ method: "GET", url: `/p/${p.id}` });
+    expect(page.statusCode).toBe(200);
+    expect(page.headers["content-type"]).toMatch(/^text\/html/);
+    expect(page.body).toContain(`<meta property="og:title" content="${p.title}">`);
+    expect(page.body).toContain(`<meta property="og:url" content="${detail.invite.web}">`);
+    expect(page.body).toContain('<meta property="og:description" content="Play on Contestly">');
+
+    const unknown = await app.inject({ method: "GET", url: "/p/not-a-party" });
+    expect(unknown.statusCode).toBe(200);
+    expect(unknown.body).toContain('<meta property="og:title" content="Contestly">');
+  });
+});

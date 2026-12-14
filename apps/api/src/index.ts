@@ -2,10 +2,12 @@ import { assertAuthConfig } from "@contestly/auth";
 import { grantConfiguredAdmins } from "@contestly/db";
 import { QUEUE_PREFIX, startHeartbeat } from "@contestly/queue";
 import { buildApp } from "./app.js";
+import { assertPublicWebUrl } from "./publicWebUrl.js";
 import { valkey } from "./redis.js";
 
-// Refuses AUTH_MODE=dev in production, and production without its sign-in secrets.
+// Refuses AUTH_MODE=dev in production, and production without its sign-in secrets or a real web address for links.
 assertAuthConfig();
+assertPublicWebUrl();
 
 const app = await buildApp();
 const admins = await grantConfiguredAdmins();
