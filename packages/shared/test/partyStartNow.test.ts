@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cancellationOf, changesCloseAt, changesLocked, fillCardState } from "../src/index.js";
+import { cancellationOf, fillCardState } from "../src/index.js";
+import { changesCloseAt, changesLocked } from "../src/partyLock.js";
 
 const at = (iso: string) => new Date(iso);
 

@@ -30,6 +30,11 @@
       "import": "./dist/brands.js",
       "default": "./dist/brands.js"
     },
+    "./partyLock": {
+      "types": "./dist/partyLock.d.ts",
+      "import": "./dist/partyLock.js",
+      "default": "./dist/partyLock.js"
+    },
     "./placeholders": {
       "types": "./dist/placeholders.d.ts",
       "import": "./dist/placeholders.js",

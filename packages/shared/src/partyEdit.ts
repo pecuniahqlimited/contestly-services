@@ -5,7 +5,6 @@
  * The start stays inside the usual window. The questions have their own endpoints (partyQuestions.ts).
  */
 import { z } from "zod";
-import { PARTY_LEAVE_LOCK_SECONDS } from "./partyLeave.js";
 
 export const editPartySchema = z.object({
   maxPlayers: z.number().int().positive().optional(),
@@ -18,26 +17,10 @@ export const partyEditedSchema = z.object({ maxPlayers: z.number().int(), starts
 export type PartyEdited = z.infer<typeof partyEditedSchema>;
 
 /**
- * Why an edit is refused. 409 party_not_open (live, over or cancelled); 409 party_starting (inside the leave lock, or once Start now has run: changesLocked());
+ * Why an edit is refused. 409 party_not_open (live, over or cancelled); 409 party_starting (inside the leave lock, or once Start now has run: changesLocked() in ./partyLock);
  * 422 seats_out_of_range (details { min, max }), seats_below_players (details { players }), split_needs_seats
  * (details { seats }), start_out_of_range (details { minMinutes, maxDays }). 403 host_team_only.
  */
-export const PARTY_STARTING = "party_starting";
-
-/**
- * Whether the host's team can still change an open party (its questions, seats and start): not inside the leave lock,
- * and not once Start now has run. Cancel isn't a change and is never locked here. One rule for the server and the app.
- */
-export function changesLocked(p: { startsAt: Date | string; startNowAt?: Date | string | null }, now: Date = new Date()): boolean {
-  return now.getTime() >= changesCloseAt(p).getTime();
-}
-
-/** When changes close: the leave lock before the start, or the moment Start now ran, whichever came first. */
-export function changesCloseAt(p: { startsAt: Date | string; startNowAt?: Date | string | null }): Date {
-  const lock = new Date(p.startsAt).getTime() - PARTY_LEAVE_LOCK_SECONDS * 1000;
-  return new Date(p.startNowAt ? Math.min(lock, new Date(p.startNowAt).getTime()) : lock);
-}
-
 export const PARTY_EDIT_ERRORS = ["party_not_open", "party_starting", "seats_out_of_range", "seats_below_players", "split_needs_seats", "start_out_of_range", "host_team_only"] as const;
 export type PartyEditError = (typeof PARTY_EDIT_ERRORS)[number];
 

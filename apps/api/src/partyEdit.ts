@@ -6,7 +6,8 @@
  */
 import { count, eq } from "drizzle-orm";
 import { db, getPartyConfig, isHostTeam, nudgeRescheduled, parties, partyPlayers, systemLine } from "@contestly/db";
-import { MAX_START_LEAD_DAYS, MIN_START_LEAD_MINUTES, PARTY_STARTING, changesLocked, isFreeParty, partyEditedLine, startWindowHolds, type ChatMessage, type EditPartyInput, type PartyEdited } from "@contestly/shared";
+import { MAX_START_LEAD_DAYS, MIN_START_LEAD_MINUTES, isFreeParty, partyEditedLine, startWindowHolds, type ChatMessage, type EditPartyInput, type PartyEdited } from "@contestly/shared";
+import { PARTY_STARTING, changesLocked } from "@contestly/shared/partyLock";
 import { httpError } from "./httpError.js";
 
 

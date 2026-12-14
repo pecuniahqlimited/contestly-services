@@ -5,8 +5,9 @@
  * route moves the start job, tells the room and posts the chat line.
  */
 import { db, getPartyConfig, isHostTeam, nudgeRescheduled, parties, seatedCount, setPlayable, systemLine, type Party } from "@contestly/db";
-import { FILL_PROMPT_EXTEND_MINUTES, MIN_PARTY_QUESTIONS, changesCloseAt, type ChatMessage, type HostLobby, type PartyConfig, type StartNowResponse } from "@contestly/shared";
+import { FILL_PROMPT_EXTEND_MINUTES, MIN_PARTY_QUESTIONS, type ChatMessage, type HostLobby, type PartyConfig, type StartNowResponse } from "@contestly/shared";
 import { eq } from "drizzle-orm";
+import { changesCloseAt } from "@contestly/shared/partyLock";
 import { httpError } from "./httpError.js";
 
 const SECOND_MS = 1000;
