@@ -540,6 +540,8 @@ export const partyDetailSchema = partySummarySchema.extend({
   chat: z.array(chatMessageSchema),
   /** The host's lobby tools (start now, the fill card), for the host's team while it's open; null for everyone else. */
   hostLobby: hostLobbySchema.nullable(),
+  /** The server's clock when it answered: the app counts down from server time (serverOffsetMs), so every phone shows the same number. */
+  serverNow: z.string().datetime(),
 });
 
 /** POST /parties/:id/join. A replayed join (already seated) charges nothing and carries no `paid`. */
@@ -849,9 +851,18 @@ export const roomPhaseSchema = z.object({
   /** On "cancelled" by the host: who, and the line to show (hostCancelMessage); the room then closes with HOST_CANCELLED_CLOSE_CODE. */
   by: z.enum(CANCELLED_BY).optional(),
   message: z.string().optional(),
+  /** On join: the start and the server's clock, so the lobby counts down in server time. */
+  startsAt: z.string().datetime().optional(),
+  serverNow: z.string().datetime().optional(),
 });
-/** MSG.seats: the lobby's seat count, sent whenever someone joins or leaves or the host edits; with the start, so a moved start resets the countdown. */
-export const roomSeatsSchema = z.object({ partyId: z.string().uuid(), taken: z.number().int().nonnegative(), max: z.number().int().positive(), startsAt: z.string().datetime().optional() });
+/**
+ * MSG.seats: the lobby's seat count, sent whenever someone joins or leaves or the host edits; with the start, so a moved
+ * start resets the countdown, and the server's clock, so every phone counts to the same second.
+ */
+export const roomSeatsSchema = z.object({
+  partyId: z.string().uuid(), taken: z.number().int().nonnegative(), max: z.number().int().positive(),
+  startsAt: z.string().datetime().optional(), serverNow: z.string().datetime().optional(),
+});
 
 /** Someone actually connected to the room right now. `plays` is false for a curate host, who watches. */
 export const roomMemberSchema = z.object({ id: z.string().uuid(), handle: z.string(), displayName: z.string(), avatarEmoji: z.string(), plays: z.boolean() });

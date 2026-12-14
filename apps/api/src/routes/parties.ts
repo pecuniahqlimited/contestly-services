@@ -71,7 +71,7 @@ export async function partiesRoutes(app: FastifyInstance) {
     const threadId = await partyThreadId(db, p.id);
     const { messages } = await messagesPage(threadId, { limit: PARTY_DETAIL_CHAT_LINES, viewerId: me?.id });
     const hostLobby = await hostLobbyFor(p, me?.id, players.length);
-    return { ...summary, questions: questionDisclosure(p), invite: partyLinks(p.id), invitedBy, hostCorner, players, joined: !!me && players.some((x) => x.id === me.id), threadId, chat: messages, hostLobby };
+    return { ...summary, questions: questionDisclosure(p), invite: partyLinks(p.id), invitedBy, hostCorner, players, joined: !!me && players.some((x) => x.id === me.id), threadId, chat: messages, hostLobby, serverNow: new Date().toISOString() };
   });
 
   /**

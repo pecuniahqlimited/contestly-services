@@ -167,7 +167,10 @@ describe("start now", () => {
     const asHost = hostLobbySchema.parse((await app.inject({ method: "GET", url: `/parties/${p.id}`, headers: as(host) })).json().hostLobby);
     expect(asHost).toMatchObject({ joined: 1, maxPlayers: 5, startNow: { allowed: false, refusal: "not_enough_players" } });
     expect(new Date(asHost.fillPromptAt!).getTime()).toBe(p.startsAt.getTime() - (await getPartyConfig()).fillPromptMinutes * MIN);
-    expect((await app.inject({ method: "GET", url: `/parties/${p.id}`, headers: as(ada) })).json().hostLobby).toBeNull();
+    const forAda = (await app.inject({ method: "GET", url: `/parties/${p.id}`, headers: as(ada) })).json();
+    expect(forAda.hostLobby).toBeNull();
+    // The server's clock rides along, so the app counts down in server time.
+    expect(Math.abs(Date.parse(forAda.serverNow) - Date.now())).toBeLessThan(5_000);
     await db.transaction((tx) => takeSeat(tx, p, kemi.id, 0));
     expect((await app.inject({ method: "GET", url: `/parties/${p.id}`, headers: as(host) })).json().hostLobby.startNow).toEqual({ allowed: true, refusal: null });
   });
