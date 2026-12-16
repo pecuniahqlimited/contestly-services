@@ -84,14 +84,17 @@ async function readLegacy(l: postgres.TransactionSql) {
   const au = await columns(l, "auth", "users"), ai = await columns(l, "auth", "identities"), pr = await columns(l, "public", "profiles");
   requireColumns(au, "auth.users", ["id", "email", "created_at"]);
   requireColumns(ai, "auth.identities", ["user_id", "provider"]);
-  requireColumns(pr, "public.profiles", ["id", "username", "withdrawable_points", "status"]);
+  requireColumns(pr, "public.profiles", ["id", "username", "withdrawable_points"]);
+  // The old app's status column (active | restricted | deactivated): account_status in the export, status in older notes.
+  const statusCol = ["account_status", "status"].find((c) => pr.has(c));
+  if (!statusCol) throw new Stop(`public.profiles has no account_status or status column`);
   const opt = (cols: Set<string>, alias: string, col: string, as: string) => (cols.has(col) ? `${alias}.${col} as ${as}` : `null as ${as}`);
   const live = [au.has("deleted_at") ? "u.deleted_at is null" : "true", au.has("is_anonymous") ? "not coalesce(u.is_anonymous, false)" : "true"].join(" and ");
 
   const rows = await l.unsafe(`
     select u.id::text as id, u.email, ${opt(au, "u", "email_confirmed_at", "confirmed_at")}, u.created_at, u.raw_user_meta_data as meta,
            ${opt(au, "u", "banned_until", "banned_until")}, (${live}) as live,
-           p.id is not null as has_profile, p.username, p.status::text as status, ${opt(pr, "p", "chat_banned_until", "chat_banned_until")},
+           p.id is not null as has_profile, p.username, p.${statusCol}::text as status, ${opt(pr, "p", "chat_banned_until", "chat_banned_until")},
            ${opt(pr, "p", "display_name", "display_name")},
            (coalesce(p.withdrawable_points, 0) * 100)::text as cash_kobo
     from auth.users u left join public.profiles p on p.id = u.id
@@ -206,7 +209,7 @@ async function run(legacy: Awaited<ReturnType<typeof readLegacy>>) {
 
 async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { provider: string; subject: string }[]>): Promise<string> {
   // What's here already: handles, emails, live identities.
-  const existing = await tx.select({ id: users.id, handle: users.handle, email: users.email, isBrand: users.isBrand, isSystem: users.isSystem, isGuest: users.isGuest }).from(users);
+  const existing = await tx.select({ id: users.id, handle: users.handle, email: users.email, isBrand: users.isBrand, isSystem: users.isSystem, isGuest: users.isGuest, isAdmin: users.isAdmin }).from(users);
   const taken = new Set(existing.map((u) => u.handle));
   const userByEmail = new Map(existing.filter((u) => u.email).map((u) => [u.email!, u]));
   const idents = await tx.select({ provider: userIdentities.provider, externalId: userIdentities.externalId, userId: userIdentities.userId })
@@ -217,7 +220,23 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
   const target = new Map<string, string>(); // old id → user id here
   const newRows: (typeof users.$inferInsert)[] = [];
   const counts = { alreadyHere: 0, attached: 0, created: 0, banned: 0, suspended: 0, frozen: 0, chatTimeout: 0, renamed: 0 };
-  const clash: string[] = [];
+  const clash: string[] = [], adminBans: string[] = [];
+  const attachedStanding: { id: string; set: Partial<typeof users.$inferInsert> }[] = [];
+  /** The old account's standing here: deactivated → banned, an active Supabase ban → suspended, restricted → withdrawals frozen, a running chat ban → a chat timeout. */
+  const standingOf = (r: Legacy) => {
+    const deactivated = r.status === "deactivated";
+    const suspended = !deactivated && !!r.bannedUntil && r.bannedUntil > now;
+    const chatTimeout = r.chatBannedUntil && r.chatBannedUntil > now ? r.chatBannedUntil : null;
+    if (deactivated) counts.banned++;
+    if (suspended) counts.suspended++;
+    if (r.status === "restricted") counts.frozen++;
+    if (chatTimeout) counts.chatTimeout++;
+    return {
+      bannedAt: deactivated || suspended ? now : null, bannedUntil: suspended ? r.bannedUntil : null,
+      banReason: deactivated ? "Deactivated in the old app (migration)" : suspended ? "Suspended in the old app (migration)" : null,
+      withdrawalsFrozenAt: r.status === "restricted" ? now : null, chatTimeoutUntil: chatTimeout,
+    };
+  };
 
   for (const r of toImport) {
     const already = identOwner.get(`${LEGACY_PROVIDER}:${r.id}`);
@@ -225,30 +244,26 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
     const same = userByEmail.get(r.email!);
     if (same) {
       if (!ATTACH_EXISTING || same.isBrand || same.isSystem || same.isGuest) { clash.push(r.id); continue; }
+      // Joined to an account here: the old standing comes along too, adding to what's there, never clearing it.
+      const st = standingOf(r);
+      if (st.bannedAt && same.isAdmin) adminBans.push(r.id);
+      const set = Object.fromEntries(Object.entries(st).filter(([, v]) => v !== null));
+      if (Object.keys(set).length) attachedStanding.push({ id: same.id, set });
       target.set(r.id, same.id); counts.attached++; continue;
     }
     const base = baseHandle(r.username, r.email), handle = uniqueHandle(base, taken);
     taken.add(handle);
     if (handle !== (r.username ?? "").toLowerCase()) counts.renamed++;
     const id = randomUUID();
-    const deactivated = r.status === "deactivated";
-    const suspended = !deactivated && r.bannedUntil && r.bannedUntil > now;
-    if (deactivated) counts.banned++;
-    if (suspended) counts.suspended++;
-    if (r.status === "restricted") counts.frozen++;
-    const chatTimeout = r.chatBannedUntil && r.chatBannedUntil > now ? r.chatBannedUntil : null;
-    if (chatTimeout) counts.chatTimeout++;
-    newRows.push({
-      id, handle, displayName: displayName(r, handle), email: r.email, emailVerifiedAt: r.confirmedAt ?? now, createdAt: r.createdAt,
-      bannedAt: deactivated || suspended ? now : null, bannedUntil: suspended ? r.bannedUntil : null,
-      banReason: deactivated ? "Deactivated in the old app (migration)" : suspended ? "Suspended in the old app (migration)" : null,
-      withdrawalsFrozenAt: r.status === "restricted" ? now : null, chatTimeoutUntil: chatTimeout,
-    });
+    newRows.push({ id, handle, displayName: displayName(r, handle), email: r.email, emailVerifiedAt: r.confirmedAt ?? now, createdAt: r.createdAt, ...standingOf(r) });
     target.set(r.id, id); counts.created++;
   }
   if (clash.length) throw new Stop(`${clash.length} old account(s) have an email that already has an account here (rerun with --attach-existing to join them, if those are the same people; never a brand, guest or system account): ${sample(clash)}`);
 
+  if (adminBans.length) throw new Stop(`${adminBans.length} old account(s) were deactivated or banned, and their email belongs to an admin here; the import won't ban an admin. Sort these out by hand first: ${sample(adminBans)}`);
+
   for (let i = 0; i < newRows.length; i += CHUNK) await tx.insert(users).values(newRows.slice(i, i + CHUNK));
+  for (const a of attachedStanding) await tx.update(users).set(a.set).where(eq(users.id, a.id));
 
   // Identities: the old id, then Google/Apple. A subject already live on another account stops the run.
   const identRows: (typeof userIdentities.$inferInsert)[] = [];
