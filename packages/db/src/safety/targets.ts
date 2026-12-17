@@ -11,6 +11,7 @@ import { canReadThread } from "../chat.js";
 import { cornerShown } from "../corners.js";
 import { liveUser } from "../accounts.js";
 import { isHostTeam, publicHostId } from "../host.js";
+import { removeFromBankByPartyQuestion } from "../hostBank.js";
 
 const notFound = () => Object.assign(new Error("not_found"), { statusCode: 404 });
 
@@ -135,8 +136,11 @@ const KINDS: Record<ModerationKind, KindDef> = {
     hide: async (tx, refId) => { await tx.update(cornerPostReplies).set({ hiddenAt: new Date() }).where(eq(cornerPostReplies.id, refId)); return []; },
     show: async (tx, refId) => { await tx.update(cornerPostReplies).set({ hiddenAt: null }).where(eq(cornerPostReplies.id, refId)); return []; },
   },
-  /** A party's question, flagged inappropriate or voided by flags: nothing to hide (a void already took it out of play). */
-  party_question: {},
+  /**
+   * A party's question, flagged inappropriate or voided by flags: a void already took it out of play; removing it
+   * also takes it out of its host's question bank (ADR 0021). Nothing to show again: a bank entry isn't restored.
+   */
+  party_question: { hide: async (tx, refId) => { await removeFromBankByPartyQuestion(tx, refId); return []; } },
   party: {
     hide: async (tx, refId) => { await tx.update(parties).set({ title: HIDDEN_PARTY_TITLE, ...HIDDEN_PARTY_COVER }).where(eq(parties.id, refId)); return []; },
     show: async (tx, refId, snap) => {

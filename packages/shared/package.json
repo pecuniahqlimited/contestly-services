@@ -35,6 +35,11 @@
       "import": "./dist/partyLock.js",
       "default": "./dist/partyLock.js"
     },
+    "./hostBank": {
+      "types": "./dist/hostBank.d.ts",
+      "import": "./dist/hostBank.js",
+      "default": "./dist/hostBank.js"
+    },
     "./placeholders": {
       "types": "./dist/placeholders.d.ts",
       "import": "./dist/placeholders.js",

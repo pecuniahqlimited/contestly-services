@@ -302,6 +302,8 @@ export const parties = pgTable("parties", {
   startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
   /** When the host's team pressed Start now: from then on the questions, seats and start are locked (party_starting). */
   startNowAt: timestamp("start_now_at", { withTimezone: true }),
+  /** Minutes the host's team added with quick extend (ADR 0021), capped by the party config's extendCapMinutes. */
+  extendedMinutes: integer("extended_minutes").notNull().default(0),
   /** When the party went live; the stall sweep counts from here until the first question opens. */
   liveAt: timestamp("live_at", { withTimezone: true }),
   /** When it finished or was cancelled; the source sweep counts its retention window from here. */
@@ -414,6 +416,47 @@ export const partyDraftViews = pgTable("party_draft_views", {
   userId: uuid("user_id").notNull().references(() => users.id),
   firstViewedAt: timestamp("first_viewed_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.partyId, t.userId] })]);
+
+/**
+ * A host's question bank (ADR 0021): every distinct question in the sets of parties the owner publicly hosts
+ * (publicHostId: a person, or a brand's account), as written, answer included. Private to the owner; synced from the
+ * party's set by syncQuestionBank(). `contentKey` is a hash of the written question, so a question reused is one entry.
+ */
+export const questionBank = pgTable("question_bank", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id),
+  contentKey: text("content_key").notNull(),
+  format: questionFormat("format").notNull(),
+  /** The question as the host wrote it (a PartyQuestion). */
+  question: jsonb("question").notNull(),
+  /** Lowercased question and answer text, for search. */
+  searchText: text("search_text").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("question_bank_owner_key").on(t.ownerId, t.contentKey), index("question_bank_owner_idx").on(t.ownerId, t.createdAt)]);
+
+/** Which parties a bank entry is in (one row per entry and party), and which of the party's questions it is. */
+export const questionBankUses = pgTable("question_bank_uses", {
+  entryId: uuid("entry_id").notNull().references(() => questionBank.id, { onDelete: "cascade" }),
+  partyId: uuid("party_id").notNull().references(() => parties.id, { onDelete: "cascade" }),
+  partyQuestionId: uuid("party_question_id").notNull().references(() => partyQuestions.id, { onDelete: "cascade" }),
+}, (t) => [primaryKey({ columns: [t.entryId, t.partyId] }), index("question_bank_uses_party_idx").on(t.partyId), index("question_bank_uses_question_idx").on(t.partyQuestionId)]);
+
+/** A host's own templates (ADR 0021): a saved set with its answers, private to the owner (a person or a brand's account). */
+export const hostTemplates = pgTable("host_templates", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id),
+  createdByUserId: uuid("created_by_user_id").notNull().references(() => users.id),
+  name: text("name").notNull(),
+  /** One of the occasions of Contestly's current templates. */
+  occasion: text("occasion").notNull(),
+  coverColor: text("cover_color").notNull(),
+  coverEmoji: text("cover_emoji").notNull(),
+  secondsPerQuestion: integer("seconds_per_question").notNull(),
+  /** PartyQuestion[], as written. */
+  questions: jsonb("questions").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("host_templates_owner_idx").on(t.ownerId, t.updatedAt)]);
 
 /**
  * One row per (question, player): the submitted answer, server-measured time, and the grade.

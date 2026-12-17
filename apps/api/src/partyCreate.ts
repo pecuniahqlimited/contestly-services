@@ -7,7 +7,7 @@
 import { and, eq, isNull, ne } from "drizzle-orm";
 import { cleanName,
   canOfferNonCashPrize, curateHostType, crewMembers, crews, db, getPartyConfig, joinPartyThread, ledger, parties, partyCardLine,
-  partyPrizes, prospectiveHost, systemLine, crewThreadId, type Acting, type Party, type Tx, type User,
+  partyPrizes, prospectiveHost, syncQuestionBank, systemLine, crewThreadId, type Acting, type Party, type Tx, type User,
 } from "@contestly/db";
 import { notifyQueue, partyQueue } from "@contestly/queue";
 import { BRAND_NOT_VERIFIED, BRAND_ROLE_FORBIDDEN, SPLITS, checkPrizeCaps, checkStakes, isFreeParty, isGoods, platformFeeKobo, postsToCorner, startsAtFor, type ChatMessage, type CreatePartyInput, type PartyTemplateCopy } from "@contestly/shared";
@@ -77,6 +77,8 @@ export async function createParty(me: User, input: CreatePartyInput, opts: Creat
     if (isGoods(body.prizeKind)) await tx.insert(partyPrizes).values(body.places.map((g, i) => ({ partyId: p.id, place: i + 1, text: g.text, valueKobo: g.valueKobo ?? null })));
     // The host wrote the set, so they host and never play (ADR 0020 §4): nobody is seated for hosting it.
     await writePartyQuestions(tx, p, body.questions, me.id);
+    // Saved to the public host's question bank too (ADR 0021): a brand's for a brand party.
+    await syncQuestionBank(tx, p);
     // The host's team is in the party's chat whether or not they play.
     await joinPartyThread(tx, p.id, me.id);
     await systemLine(tx, p.id, body.visibility === "public" ? "Party is open." : "Private party. Share the link to fill seats.");

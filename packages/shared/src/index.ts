@@ -86,13 +86,17 @@ export const partyConfigSchema = z.object({
   startNowCountdownSeconds: z.number().int().min(10).max(600).default(60),
   /** The host's fill prompt (nudge and lobby card) this many minutes before the start, when seats aren't full. */
   fillPromptMinutes: z.number().int().min(3).max(60).default(5),
+  /** Quick extend (ADR 0021): the most minutes the host's team can add to a party's start, all taps together. */
+  extendCapMinutes: z.number().int().min(0).max(120).default(15),
+  /** My templates (ADR 0021): how many a host (a person, or a brand) may keep. */
+  hostTemplatesMax: z.number().int().min(0).max(200).default(20),
 });
 export type PartyConfig = z.infer<typeof partyConfigSchema>;
 
 /**
  * GET/PUT /admin/party-config: the party config other than its limits (those are /admin/party-limits): the minimum
  * players, the round's timings, the rake, coins for hosting, start now's countdown and the fill prompt. A PUT sends
- * the keys it changes and a reason; logged with before and after.
+ * the keys it changes and a reason; logged with before and after. Also quick extend's cap and how many own templates a host may keep (ADR 0021).
  */
 export const adminPartyConfigSchema = partyConfigSchema.omit({ limits: true });
 export type AdminPartyConfig = z.infer<typeof adminPartyConfigSchema>;
@@ -123,6 +127,8 @@ export const DEFAULT_PARTY_CONFIG: PartyConfig = {
   hostingCoinsPerDay: 3,
   startNowCountdownSeconds: 60,
   fillPromptMinutes: 5,
+  extendCapMinutes: 15,
+  hostTemplatesMax: 20,
 };
 
 /**

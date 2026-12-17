@@ -17,6 +17,7 @@ import { publiclyHostedBy } from "./host.js";
 import { leaveBrandsOnDelete } from "./brands/team.js";
 import { heldPrizeKobo } from "./templates/heldPrizes.js";
 import { removeDevicesOf } from "./nudges/devices.js";
+import { deleteHostContent } from "./hostBank.js";
 import { isConfigHolderAtFloor, recordAdminAction, systemActorId } from "./admin.js";
 
 type Conn = Tx | typeof db;
@@ -107,6 +108,8 @@ export async function archiveAccount(tx: Tx, user: User, reason: string | null, 
   await archiveCrewInvites(tx, user.id, now);
   await tx.update(partyInvites).set({ status: "dismissed", respondedAt: now }).where(and(eq(partyInvites.inviteeId, user.id), eq(partyInvites.status, "pending")));
   await leaveBrandsOnDelete(tx, user.id, now);
+  // The question bank and own templates are the host's private working copies (ADR 0021): they go with the account.
+  await deleteHostContent(tx, user.id);
   await voidUnpaidAwards(tx, user.id);
   await tx.update(climbRuns).set({ status: "abandoned", endedAt: now }).where(and(eq(climbRuns.userId, user.id), eq(climbRuns.status, "active")));
   // No more pushes to the account's devices; nudges still pending are withdrawn.

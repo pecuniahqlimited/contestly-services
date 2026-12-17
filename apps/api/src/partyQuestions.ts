@@ -6,7 +6,7 @@
  * index), none may still hold a template placeholder (422 placeholder_left, with the index and the placeholder), and nothing changes inside the leave lock or once Start now ran (409 party_starting). Reading the set marks the reader as having seen it, so they can't play the party; the host's team never can.
  */
 import { and, eq, inArray } from "drizzle-orm";
-import { db, hasSeenSet, insertPartyQuestions, isHostTeam, markSetSeen, parties, partyPlayers, partyQuestionEvents, partyQuestionRows, partyQuestions, type Party, type Tx, type User } from "@contestly/db";
+import { db, syncQuestionBank, hasSeenSet, insertPartyQuestions, isHostTeam, markSetSeen, parties, partyPlayers, partyQuestionEvents, partyQuestionRows, partyQuestions, type Party, type Tx, type User } from "@contestly/db";
 import { payloadSchemas } from "@contestly/game";
 import {
   MAX_PARTY_QUESTIONS, MIN_PARTY_QUESTIONS, QUESTION_TEXT_UNSAFE, firstUnsafeQuestion, partyQuestionFromPayload, partyQuestionPayload, type HostViewQuestion, type PartyQuestion,
@@ -77,6 +77,7 @@ export async function addPartyQuestion(partyId: string, user: User, q: PartyQues
     const [row] = await insertPartyQuestions(tx, p, [q], p.questionCount, user.id);
     await setCount(tx, partyId, p.questionCount + 1);
     await markSetSeen(tx, partyId, user.id);
+    await syncQuestionBank(tx, p);
     return { id: row.id, idx: row.idx };
   });
 }
@@ -92,11 +93,12 @@ export async function editPartyQuestion(partyId: string, questionId: string, use
   const p0 = await db.select({ id: partyQuestions.id, idx: partyQuestions.idx }).from(partyQuestions).where(and(eq(partyQuestions.id, questionId), eq(partyQuestions.partyId, partyId)));
   assertQuestionsClean([q], p0[0]?.idx ?? 0);
   await db.transaction(async (tx) => {
-    await lockForEditing(tx, partyId, user);
+    const p = await lockForEditing(tx, partyId, user);
     const row = await editableRow(tx, partyId, questionId);
     await tx.update(partyQuestions).set({ ...partyQuestionPayload(q), explanation: q.explanation ?? null }).where(eq(partyQuestions.id, row.id));
     await tx.insert(partyQuestionEvents).values({ partyId, questionId: row.id, kind: "edit", userId: user.id, detail: { before: { payload: row.payload, explanation: row.explanation } } });
     await markSetSeen(tx, partyId, user.id);
+    await syncQuestionBank(tx, p);
   });
 }
 
@@ -109,6 +111,7 @@ export async function removePartyQuestion(partyId: string, questionId: string, u
     await tx.delete(partyQuestions).where(eq(partyQuestions.id, row.id));
     await renumber(tx, (await partyQuestionRows(tx, partyId)).map((r) => r.id));
     await setCount(tx, partyId, p.questionCount - 1);
+    await syncQuestionBank(tx, p);
   });
 }
 

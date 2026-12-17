@@ -27,6 +27,7 @@ export * from "./safety/index.js";
 export * from "./peopleSearch.js";
 export * from "./templates/index.js";
 export * from "./partyQuestions.js";
+export * from "./hostBank.js";
 export * from "./hostingCoins.js";
 export * from "./brands/index.js";
 export * from "./runChallenges.js";
