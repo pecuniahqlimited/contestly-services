@@ -294,7 +294,7 @@ const kinds: { [K in NudgeKind]: NudgeKindDef<K> } = {
   rival: {
     category: "people", perDay: { max: 1 },
     render: (d) => d.by === "head_to_head"
-      ? { title: `${d.rivalName} took the lead on you`, body: `Head to head: ${d.them}–${d.you}. Time for a rematch?`, deepLink: DEEP_LINKS.profile(d.rivalHandle), reason: "Your rival" }
+      ? { title: `${d.rivalName} took the lead on you`, body: `Head to head: ${d.them}–${d.you}. Time to win it back?`, deepLink: DEEP_LINKS.profile(d.rivalHandle), reason: "Your rival" }
       : { title: `${d.rivalName} climbed past your best`, body: `They reached stage ${d.stage}. Can you beat it?`, deepLink: DEEP_LINKS.climb(), reason: "One of your people" },
   },
   streak_risk: {

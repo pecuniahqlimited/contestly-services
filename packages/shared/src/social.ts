@@ -1,8 +1,7 @@
 /**
  * The social layer (row 6b; ADR 0012 for who your people are): profiles from real results, the friends and
- * crew boards (Climb points plus party points, ADR 0008), the feed of what your people did, crews, Challenge
- * and rematch. Nothing here
- * leads with money: boards and feeds count play, never prizes.
+ * crew boards (Climb points plus party points, ADR 0008), the feed of what your people did, crews and Challenge.
+ * Nothing here leads with money: boards and feeds count play, never prizes.
  */
 import { z } from "zod";
 import { personSchema } from "./person.js";
@@ -130,8 +129,6 @@ export const profileSocialSchema = z.object({
   mutedByYou: z.boolean(),
 });
 
-/** POST /parties/:id/rematch → the rematch everyone from that party lands in (`created`: this call made it). Joining is a separate POST /parties/:id/join. */
-export const rematchResponseSchema = z.object({ partyId: z.string().uuid(), created: z.boolean() });
 
 // ---- crews -----------------------------------------------------------------------------
 

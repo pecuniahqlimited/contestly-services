@@ -1,7 +1,7 @@
 /**
  * Social (row 6b) against the real database: crews (invites only from people you're connected to, roles,
  * hand-over, archive, privacy, the cap), party points (bragging-rights parties only, the daily cap), the
- * friends board, the feed's privacy, Challenge and Rematch.
+ * friends board, the feed's privacy and Challenge.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
@@ -167,21 +167,11 @@ describe("the feed", () => {
   });
 });
 
-describe("rematch", () => {
-  it("is one party everyone lands in, started by the host's team with new questions", async () => {
+describe("rematch (removed, ADR 0021)", () => {
+  it("is gone: the host makes a new party instead", async () => {
     const p = await finishedParty(ada, [[kemi, 1], [tunde, 2]], { title: "Friday night" });
-    const rematch = (u: User, payload?: object) => app.inject({ method: "POST", url: `/parties/${p.id}/rematch`, headers: as(u), ...(payload ? { payload } : {}) });
-    expect((await rematch(zee, { questions: hostQuestions() })).json().error).toBe("host_team_only");
-    expect((await rematch(kemi, { questions: hostQuestions() })).json().error).toBe("host_team_only"); // a player never starts one
-    expect((await rematch(ada, { questions: hostQuestions(2) })).statusCode).toBe(400); // at least three
-    const first = await rematch(ada, { questions: hostQuestions() });
-    expect(first.statusCode).toBe(201);
-    const again = await rematch(ada, { questions: hostQuestions() });
-    expect(again.json()).toEqual({ partyId: first.json().partyId, created: false });
-    const [r] = await db.select().from(parties).where(eq(parties.id, first.json().partyId));
-    expect(r).toMatchObject({ title: "Rematch: Friday night", rematchOf: p.id, funding: "pooled", questionCount: 3 });
-    const invited = await db.select({ id: partyInvites.inviteeId }).from(partyInvites).where(eq(partyInvites.partyId, r.id));
-    expect(invited.map((i) => i.id).sort()).toEqual([kemi.id, tunde.id].sort());
+    const res = await app.inject({ method: "POST", url: `/parties/${p.id}/rematch`, headers: as(ada), payload: { questions: hostQuestions() } });
+    expect(res.statusCode).toBe(404);
   });
 });
 

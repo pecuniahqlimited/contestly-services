@@ -24,6 +24,12 @@ New env with this release (ADR 0013): `PAYSTACK_SECRET_KEY` (a `sk_test_…` key
 `PAYMENTS_RETURN_URL`, optionally `PAYMENTS_WEBHOOK_IP_ALLOWLIST`. Staging and production leave
 `PAYMENTS_DEV_TOOLS` unset (and set `NODE_ENV=production` in production).
 
+## 0076 (rematch removed) — stop, migrate, start
+
+0076 drops `parties.rematch_of` (ADR 0021). An old API or worker reads every party column by name, so it fails
+on any party read once the column is gone. Stop the API, realtime and worker instances, run `npm run db:migrate`
+(0076 and 0077 with it), and start them on the new code. Nothing else is lost: a rematch was an ordinary party.
+
 ## 0067 (challenges become Climb head-to-heads) — stop, migrate, start
 
 0067 drops `party_challenges` and `party_challenge_invitees` (ADR 0020 decision 13, roadmap row 2c). An old API

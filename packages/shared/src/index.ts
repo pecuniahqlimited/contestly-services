@@ -213,8 +213,6 @@ export const createPartySchema = z.object({
   .refine((p) => p.prizeKind === "cash" ? p.places.length === 0 : p.hostPoolKobo === 0, { message: "a cash prize has no goods places, and goods carry no cash prize" })
   .refine((p) => p.startsAt === undefined || startWindowHolds(new Date(p.startsAt)), { message: `a party starts between ${MIN_START_LEAD_MINUTES} minute and ${MAX_START_LEAD_DAYS} days from now`, path: ["startsAt"] });
 
-/** POST /parties/:id/rematch: the host's new questions (the old ones have been seen by everyone who played). */
-export const rematchSchema = z.object({ questions: z.array(partyQuestionSchema).min(MIN_PARTY_QUESTIONS).max(MAX_PARTY_QUESTIONS) });
 
 /** Colyseus room + message names — one source of truth for client and realtime service. */
 export const PARTY_ROOM = "party";

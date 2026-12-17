@@ -229,7 +229,7 @@ export async function lineDeliveries(message: ChatMessage): Promise<{ channel: s
   return out;
 }
 
-/** A party card (a crew party, a rematch) posted into a thread by someone, or by the system. */
+/** A party card (a crew party) posted into a thread by someone, or by the system. */
 export async function partyCardLine(q: Conn, threadId: string, partyId: string, userId: string | null, text: string): Promise<ChatMessage> {
   return insertLine(q, { threadId, kind: "party_card", userId, text, cardPartyId: partyId });
 }

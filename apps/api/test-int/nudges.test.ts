@@ -342,7 +342,7 @@ describe("rivals", () => {
     const ahead = await finished([[b, 1], [a, 2]]); // Kemi 2–1
     await db.transaction((tx) => emitHeadToHeadRivals(tx, ahead.id));
     const r = await one(a, "rival");
-    expect([r.title, r.body]).toEqual(["Kemi took the lead on you", "Head to head: 2–1. Time for a rematch?"]);
+    expect([r.title, r.body]).toEqual(["Kemi took the lead on you", "Head to head: 2–1. Time to win it back?"]);
     expect(await rowsOf(b)).toHaveLength(0);
   });
 

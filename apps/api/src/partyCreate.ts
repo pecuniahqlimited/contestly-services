@@ -1,5 +1,5 @@
 /**
- * Making a party: the one path for the builder (POST /parties), a Rematch and a crew party. Stakes are checked
+ * Making a party: the one path for the builder (POST /parties) and a crew party. Stakes are checked
  * against the current limits and the host type's caps, a host's cash prize is held, the host's questions become the
  * party's set (ADR 0020: the host writes every one and never plays), the party's chat opens and invites go out. A
  * party made from a template keeps a copy of its name and occasion.
@@ -20,10 +20,6 @@ const notify = notifyQueue();
 const partyJobs = partyQueue();
 
 export interface CreateOptions {
-  /** This party is the rematch of that one. */
-  rematchOf?: string;
-  /** A rematch's players, beyond the builder's own short list: they just played the inviter's party, so no other tie is needed (blocks still apply). */
-  alsoInvite?: string[];
   /** The party's copy of the template the body was prefilled from (withTemplate in partyTemplates.ts). */
   template?: PartyTemplateCopy | null;
   /** Created as this brand (ADR 0017): it publicly hosts the party and funds its prize; the creator isn't seated. */
@@ -74,7 +70,7 @@ export async function createParty(me: User, input: CreatePartyInput, opts: Creat
   const lines: ChatMessage[] = [];
   const { party, invited } = await db.transaction(async (tx) => {
     const crew = body.crewId ? await crewForParty(tx, body.crewId, me.id) : null;
-    const [p] = await tx.insert(parties).values({ createdByUserId: me.id, brandId, title: body.title, category: body.category, entryKobo: body.entryKobo, maxPlayers: body.maxPlayers, questionCount: body.questions.length, questionSeconds: body.secondsPerQuestion, funding: body.funding, hostPoolKobo: body.hostPoolKobo, feeKobo, prizeKind: body.prizeKind, split: [...SPLITS[body.split].shares], limits: cfg.limits, visibility: body.visibility, coverColor: body.coverColor, coverEmoji: body.coverEmoji, startsAt, crewId: crew?.id, rematchOf: opts.rematchOf, isSim: me.isSim, template, hostRules }).returning();
+    const [p] = await tx.insert(parties).values({ createdByUserId: me.id, brandId, title: body.title, category: body.category, entryKobo: body.entryKobo, maxPlayers: body.maxPlayers, questionCount: body.questions.length, questionSeconds: body.secondsPerQuestion, funding: body.funding, hostPoolKobo: body.hostPoolKobo, feeKobo, prizeKind: body.prizeKind, split: [...SPLITS[body.split].shares], limits: cfg.limits, visibility: body.visibility, coverColor: body.coverColor, coverEmoji: body.coverEmoji, startsAt, crewId: crew?.id, isSim: me.isSim, template, hostRules }).returning();
     // The host's cash prize and its fee are held now, so they can't be spent elsewhere: the prize paid out by place and
     // the fee taken at settlement, both released if cancelled. Goods move no money: one fulfilment record per winning place.
     if (body.funding === "host" && body.prizeKind === "cash") await ledger.hold(tx, { userId: funder, amountKobo: body.hostPoolKobo + feeKobo, type: "party_fund", refType: "party", refId: p.id, idempotencyKey: `party_fund:${p.id}` });
@@ -84,14 +80,13 @@ export async function createParty(me: User, input: CreatePartyInput, opts: Creat
     // The host's team is in the party's chat whether or not they play.
     await joinPartyThread(tx, p.id, me.id);
     await systemLine(tx, p.id, body.visibility === "public" ? "Party is open." : "Private party. Share the link to fill seats.");
-    if (opts.rematchOf) await systemLine(tx, p.id, "Rematch! Same people, new questions from the host.");
     // A crew party asks the whole crew (crewmates count as connected) and lands in the crew's chat.
     const crewmates = crew ? (await tx.select({ id: crewMembers.userId }).from(crewMembers).where(and(eq(crewMembers.crewId, crew.id), ne(crewMembers.userId, me.id)))).map((m) => m.id) : [];
     if (crew) {
       lines.push(await partyCardLine(tx, await crewThreadId(tx, crew.id), p.id, me.id, `${me.displayName} started a crew party: ${p.title}`));
     }
     // Same guards as inviting later; a refused invite refuses the whole party, so nothing is half made.
-    const invited = await inviteToParty(tx, p, me, [...body.inviteUserIds, ...crewmates, ...(opts.alsoInvite ?? [])], { playedForInviter: opts.alsoInvite });
+    const invited = await inviteToParty(tx, p, me, [...body.inviteUserIds, ...crewmates]);
     return { party: p, invited };
   });
   // A public party goes up on the host's corner and pings its followers; a private one does neither (postsToCorner).

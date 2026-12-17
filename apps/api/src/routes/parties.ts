@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, asc, count } from "drizzle-orm";
-import { assertBrandCan, db, users, parties, partyPlayers, partyPrizes, publicHostId, ledger, getPartyConfig, hostCancelParty, leaveSeat, takeSeat, isHostTeam, joinPartyThread, messagesPage, partyCardLine, partyThreadId, prospectiveHost, canOfferNonCashPrize, curateHostType, systemLine, crewMembers, simVisibleTo, cornerReach } from "@contestly/db";
-import { type ChatMessage, type LeavePartyResponse, type PartyCancelledEvent, type SeatsChangedEvent, type PartyEditedEvent, editPartySchema, hostCancelMessage, hostCancelSchema, partiesTabOrder, MAX_INVITES_PER_PARTY, SIGN_UP_REQUIRED, SPLIT_IDS, SPLITS, isStaked, createPartySchema, rematchSchema, partyLimitsResponseSchema, inviteToPartySchema, isGoods, questionDisclosure, visibleLimits, postsToCorner } from "@contestly/shared";
+import { db, users, parties, partyPlayers, publicHostId, getPartyConfig, hostCancelParty, leaveSeat, takeSeat, joinPartyThread, messagesPage, partyThreadId, prospectiveHost, canOfferNonCashPrize, curateHostType, systemLine, simVisibleTo, cornerReach } from "@contestly/db";
+import { type ChatMessage, type LeavePartyResponse, type PartyCancelledEvent, type SeatsChangedEvent, type PartyEditedEvent, editPartySchema, hostCancelMessage, hostCancelSchema, partiesTabOrder, SIGN_UP_REQUIRED, isStaked, createPartySchema, partyLimitsResponseSchema, inviteToPartySchema, questionDisclosure, visibleLimits, postsToCorner } from "@contestly/shared";
 import { notifyQueue, partyQueue, PARTY_EVENTS_CHANNEL } from "@contestly/queue";
 import { requireSession, requireUser, uuidParam } from "../auth.js";
 import { actor } from "../acting.js";
@@ -20,7 +20,6 @@ import { followedCornerIds, hostCornerOf } from "../corners.js";
 const notify = notifyQueue();
 /** Party detail carries the latest lines; older ones page in from GET /chats/:threadId/messages. */
 const PARTY_DETAIL_CHAT_LINES = 50;
-const REMATCH_PREFIX = "Rematch: ";
 
 export async function partiesRoutes(app: FastifyInstance) {
   /**
@@ -72,51 +71,6 @@ export async function partiesRoutes(app: FastifyInstance) {
     const { messages } = await messagesPage(threadId, { limit: PARTY_DETAIL_CHAT_LINES, viewerId: me?.id });
     const hostLobby = await hostLobbyFor(p, me?.id, players.length);
     return { ...summary, questions: questionDisclosure(p), invite: partyLinks(p.id), invitedBy, hostCorner, players, joined: !!me && players.some((x) => x.id === me.id), threadId, chat: messages, hostLobby, serverNow: new Date().toISOString() };
-  });
-
-  /**
-   * Rematch from a finished party, by its host's team (ADR 0020: the host writes the questions and never plays, so a
-   * player can't start one). One per party: the first tap makes it and a second answers with it. Same title, lane,
-   * pace, seats, stakes and cover; no questions are copied (everyone has seen them): the host writes new ones, at
-   * least MIN_PARTY_QUESTIONS, sent with the tap. Everyone who played is invited; joining is POST /parties/:id/join.
-   */
-  app.post("/parties/:id/rematch", async (req, reply) => {
-    const me = requireUser(req);
-    const id = uuidParam(req);
-    const existing = async () => (await db.select({ id: parties.id }).from(parties).where(eq(parties.rematchOf, id)))[0];
-    const [p] = await db.select().from(parties).where(eq(parties.id, id));
-    if (!p) return reply.code(404).send({ error: "not_found" });
-    if (p.status !== "finished") return reply.code(409).send({ error: "party_not_finished" });
-    if (!(await isHostTeam(p, me.id))) return reply.code(403).send({ error: "host_team_only" });
-    const already = await existing();
-    if (already) return { partyId: already.id, created: false };
-    const { questions } = rematchSchema.parse(req.body);
-
-    // A brand's party rematched by its team is the brand's again, under the team member's role (ADR 0017).
-    const brand = p.brandId ? await assertBrandCan(db, p.brandId, me, "parties.host") : null;
-    const goods = isGoods(p.prizeKind) ? await db.select().from(partyPrizes).where(eq(partyPrizes.partyId, id)).orderBy(asc(partyPrizes.place)) : [];
-    const split = SPLIT_IDS.find((sid) => SPLITS[sid].shares.join() === p.split.join()) ?? SPLIT_IDS[0];
-    const inCrew = p.crewId ? (await db.select().from(crewMembers).where(and(eq(crewMembers.crewId, p.crewId), eq(crewMembers.userId, me.id)))).length > 0 : false;
-    const seats = await db.select({ userId: partyPlayers.userId }).from(partyPlayers).innerJoin(users, eq(users.id, partyPlayers.userId))
-      .where(and(eq(partyPlayers.partyId, id), eq(users.isGuest, false)));
-    const body = createPartySchema.parse({
-      title: (p.title.startsWith(REMATCH_PREFIX) ? p.title : `${REMATCH_PREFIX}${p.title}`).slice(0, 60), category: p.category, questions,
-      secondsPerQuestion: p.questionSeconds, maxPlayers: p.maxPlayers, entryKobo: p.entryKobo, funding: p.funding, hostPoolKobo: p.hostPoolKobo, prizeKind: p.prizeKind,
-      places: goods.map((g) => ({ text: g.text, valueKobo: g.valueKobo ?? undefined })), split,
-      visibility: p.visibility, coverColor: p.coverColor, coverEmoji: p.coverEmoji, crewId: inCrew ? p.crewId : undefined,
-    });
-    let party;
-    try {
-      const alsoInvite = seats.map((s) => s.userId).slice(0, MAX_INVITES_PER_PARTY - 1);
-      ({ party } = await createParty(me, body, { rematchOf: id, brand, alsoInvite }));
-    } catch (e) {
-      const lost = (e as { code?: string }).code === "23505" ? await existing() : undefined; // someone else's tap made it first
-      if (lost) return { partyId: lost.id, created: false };
-      throw e;
-    }
-    // The old party's chat points everyone at it.
-    await publishLine(await partyCardLine(db, await partyThreadId(db, id), party.id, me.id, `${me.displayName} started a rematch`));
-    return reply.code(201).send({ partyId: party.id, created: true });
   });
 
   /** Invite people I'm connected to. Players and the host's team, while the party is open (invites.ts has the guards). */

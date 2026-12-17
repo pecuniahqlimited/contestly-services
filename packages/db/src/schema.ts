@@ -296,8 +296,6 @@ export const parties = pgTable("parties", {
   coverEmoji: text("cover_emoji").notNull().default("🎉"),
   /** A crew party: started from a crew, its members invited; its wins are the crew's "most crew-party wins". */
   crewId: uuid("crew_id").references((): AnyPgColumn => crews.id, { onDelete: "set null" }),
-  /** The party this one is a rematch of. One rematch per party: everyone who taps Rematch lands in it. */
-  rematchOf: uuid("rematch_of").unique().references((): AnyPgColumn => parties.id, { onDelete: "set null" }),
   /** Created by a sim user (users.is_sim): kept out of the Parties tab and suggestions for real people. */
   isSim: boolean("is_sim").notNull().default(false),
   status: partyStatus("status").notNull().default("open"),

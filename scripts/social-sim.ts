@@ -4,8 +4,8 @@
  * 1. A bragging-rights party played to the end: party points for everyone, finishes in the feed, profiles
  *    with real stats, head-to-head and the DM rule opened by playing together.
  * 2. The friends board (Climb + party points) from your people (ADR 0012).
- * 3. Rematch: the host's, with new questions, one party however often it's tapped, everyone who played invited. Challenge: a Climb run dared, the card in their DM, played
- *    (sim:challenges goes further).
+ * 3. Challenge: a Climb run dared, the card in their DM, played (sim:challenges goes further). Rematch is gone
+ *    (ADR 0021): the host makes a new party.
  * 4. A crew: create, invite, accept, crew chat live in the inbox, the crew board, a crew party that invites
  *    the crew, a Climb run that sets a crew record, roles, and the creator leaving.
  * 5. Week close: last week's crew champion wears the crown.
@@ -81,28 +81,16 @@ ok([A, B, C].every((h) => handlesOnBoard.includes(h)), "you and your people (pla
 ok(board.rows.every((r: any) => r.total === r.climb + r.parties) && board.me?.isMe, "each total is Climb plus party points, your row marked");
 ok((await api(B, "GET", "/leaderboards/friends?period=all")).period === "all", "and all time");
 
-// ---- 3. rematch and challenge --------------------------------------------------------------
+// ---- 3. challenge ---------------------------------------------------------------------------
 
-console.log("\n3. Rematch and challenge");
-const byPlayer = await call(B, "POST", `/parties/${party.id}/rematch`, { questions: simQuestions(3, "Rematch") });
-ok(byPlayer.status === 403 && byPlayer.body.error === "host_team_only", "a player can't start a rematch: the host writes its questions");
-ok((await call(HOST, "POST", `/parties/${party.id}/rematch`, {})).status === 400, "the host's rematch needs new questions");
-// The host never played, so they share no tie with the players; the rematch still invites everyone who played.
-const first = await call(HOST, "POST", `/parties/${party.id}/rematch`, { questions: simQuestions(3, "Rematch") });
-ok(first.status === 201, `the host's rematch is made, everyone who played invited, ties or not (${first.status} ${first.body.error ?? ""})`);
-const rematch = first.body;
-const again = await api(HOST, "POST", `/parties/${party.id}/rematch`, { questions: simQuestions(3, "Rematch") });
-ok(rematch.created && !again.created && again.partyId === rematch.partyId, "the host's Rematch makes one party, however often it's tapped");
-const aParties = await api(A, "GET", "/me/parties");
-ok(aParties.invited.some((p: any) => p.id === rematch.partyId), "everyone who played is invited to it");
-const oldChat = await api(A, "GET", `/parties/${party.id}`);
-ok(oldChat.chat.some((m: any) => m.kind === "party_card" && m.partyId === rematch.partyId), "the old party's chat points at it");
+console.log("\n3. Challenge");
+ok((await call(HOST, "POST", `/parties/${party.id}/rematch`, { questions: simQuestions(3, "Again") })).status === 404, "there's no rematch: the host makes a new party (ADR 0021)");
 
-const sent = await sendChallenge(C, [id(A)], { extra: { message: "Rematch me, ada" } });
+const sent = await sendChallenge(C, [id(A)], { extra: { message: "Beat this, ada" } });
 ok(sent.status === 201 && sent.body.state === "pending", "chi dares ada to beat a Climb run they just played");
 const challengeId = sent.body.id;
 const dms = [...await api(A, "GET", "/chats"), ...await api(A, "GET", "/chats/requests")];
-ok(dms.some((t: any) => t.lastMessage?.kind === "challenge_card" && t.lastMessage?.text === "Rematch me, ada"), "it lands in ada's DM as a challenge card, with the message");
+ok(dms.some((t: any) => t.lastMessage?.kind === "challenge_card" && t.lastMessage?.text === "Beat this, ada"), "it lands in ada's DM as a challenge card, with the message");
 ok((await api(A, "GET", `/challenges/${challengeId}`)).state === "pending", "the card is pending, with time left");
 await playClimbRun(A, await api(A, "POST", `/challenges/${challengeId}/play`));
 ok((await api(A, "GET", `/challenges/${challengeId}`)).state === "finished", "ada plays the same run: the card says finished");
