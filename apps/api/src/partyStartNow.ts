@@ -56,8 +56,11 @@ export async function hostLobbyFor(p: Party, viewerId: string | undefined, joine
   return hostLobby(p, joined, cfg, await setPlayable(db, p));
 }
 
+/** Minutes quick extend can still add to this party (ADR 0021). */
+export const extendLeftMinutes = (p: Pick<Party, "extendedMinutes">, cfg: Pick<PartyConfig, "extendCapMinutes">) => Math.max(0, cfg.extendCapMinutes - p.extendedMinutes);
+
 /** The lobby's tools, from the party, its seats and the config. Pure, so it's tested on its own. */
-export function hostLobby(p: Pick<Party, "startsAt" | "maxPlayers" | "startNowAt">, joined: number, cfg: Pick<PartyConfig, "minPlayers" | "startNowCountdownSeconds" | "fillPromptMinutes">, playable: boolean): HostLobby {
+export function hostLobby(p: Pick<Party, "startsAt" | "maxPlayers" | "startNowAt" | "extendedMinutes">, joined: number, cfg: Pick<PartyConfig, "minPlayers" | "startNowCountdownSeconds" | "fillPromptMinutes" | "extendCapMinutes">, playable: boolean): HostLobby {
   const refusal = joined < cfg.minPlayers ? "not_enough_players" : !playable ? "unplayable_set" : null;
   return {
     joined, needed: cfg.minPlayers, maxPlayers: p.maxPlayers,
@@ -66,5 +69,6 @@ export function hostLobby(p: Pick<Party, "startsAt" | "maxPlayers" | "startNowAt
     fillPromptAt: joined >= p.maxPlayers ? null : new Date(p.startsAt.getTime() - cfg.fillPromptMinutes * MINUTE_MS).toISOString(),
     changesCloseAt: changesCloseAt(p).toISOString(),
     extendMinutes: FILL_PROMPT_EXTEND_MINUTES,
+    extendLeftMinutes: extendLeftMinutes(p, cfg),
   };
 }

@@ -6,9 +6,12 @@
  */
 import { count, eq } from "drizzle-orm";
 import { db, getPartyConfig, isHostTeam, nudgeRescheduled, parties, partyPlayers, systemLine } from "@contestly/db";
-import { MAX_START_LEAD_DAYS, MIN_START_LEAD_MINUTES, isFreeParty, partyEditedLine, startWindowHolds, type ChatMessage, type EditPartyInput, type PartyEdited } from "@contestly/shared";
+import { EXTEND_CAP_REACHED, MAX_START_LEAD_DAYS, MIN_START_LEAD_MINUTES, isFreeParty, partyEditedLine, startWindowHolds, type ChatMessage, type EditPartyInput, type PartyEdited } from "@contestly/shared";
 import { PARTY_STARTING, changesLocked } from "@contestly/shared/partyLock";
 import { httpError } from "./httpError.js";
+
+const MINUTE_MS = 60_000;
+import { extendLeftMinutes } from "./partyStartNow.js";
 
 
 export interface EditedParty {
@@ -41,13 +44,17 @@ export async function editParty(userId: string, partyId: string, edit: EditParty
       const needed = p.split.length + 1;
       if (!isFreeParty(p) && seats < needed) throw httpError(422, "split_needs_seats", { seats: needed });
     }
-    const startsAt = edit.startsAt !== undefined ? new Date(edit.startsAt) : null;
+    // Quick extend: later from where the start stands, inside the cap (a chosen time is a reschedule, not capped).
+    const left = extendLeftMinutes(p, cfg);
+    if (edit.extendMinutes !== undefined && edit.extendMinutes > left) throw httpError(409, EXTEND_CAP_REACHED, { leftMinutes: left });
+    const extended = edit.extendMinutes ?? 0;
+    const startsAt = edit.startsAt !== undefined ? new Date(edit.startsAt) : extended ? new Date(p.startsAt.getTime() + extended * MINUTE_MS) : null;
     if (startsAt && !startWindowHolds(startsAt, now.getTime())) throw httpError(422, "start_out_of_range", { minMinutes: MIN_START_LEAD_MINUTES, maxDays: MAX_START_LEAD_DAYS });
     const movedStart = startsAt !== null && startsAt.getTime() !== p.startsAt.getTime();
     const changedSeats = seats !== p.maxPlayers;
-    const [row] = await tx.update(parties).set({ maxPlayers: seats, ...(movedStart ? { startsAt } : {}) }).where(eq(parties.id, partyId)).returning();
-    const line = changedSeats || movedStart ? await systemLine(tx, partyId, partyEditedLine({ seats: changedSeats ? seats : null, start: movedStart })) : null;
+    const [row] = await tx.update(parties).set({ maxPlayers: seats, ...(movedStart ? { startsAt } : {}), ...(extended ? { extendedMinutes: p.extendedMinutes + extended } : {}) }).where(eq(parties.id, partyId)).returning();
+    const line = changedSeats || movedStart ? await systemLine(tx, partyId, partyEditedLine({ seats: changedSeats ? seats : null, start: movedStart, extendedMinutes: extended })) : null;
     if (movedStart) await nudgeRescheduled(tx, row, row.startsAt);
-    return { result: { maxPlayers: row.maxPlayers, startsAt: row.startsAt.toISOString() }, line, seats: { taken: players, max: row.maxPlayers }, startsAt: movedStart ? row.startsAt : null };
+    return { result: { maxPlayers: row.maxPlayers, startsAt: row.startsAt.toISOString(), extendLeftMinutes: extendLeftMinutes(row, cfg) }, line, seats: { taken: players, max: row.maxPlayers }, startsAt: movedStart ? row.startsAt : null };
   });
 }

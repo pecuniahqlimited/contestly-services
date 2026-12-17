@@ -6,22 +6,33 @@
  */
 import { z } from "zod";
 
+/** Quick extend's buttons on the host's party page and lobby (ADR 0021); the fill card's Extend is FILL_PROMPT_EXTEND_MINUTES. */
+export const QUICK_EXTEND_MINUTES = [2, 5] as const;
+/** Every step an extend may take. */
+export const EXTEND_STEPS = [2, 5, 10] as const;
+/** 409: the party has used its extendCapMinutes; details { leftMinutes }. */
+export const EXTEND_CAP_REACHED = "extend_cap_reached";
+
 export const editPartySchema = z.object({
   maxPlayers: z.number().int().positive().optional(),
+  /** A reschedule: the start moved to a chosen time (not capped). */
   startsAt: z.string().datetime({ offset: true }).optional(),
-}).refine((e) => e.maxPlayers !== undefined || e.startsAt !== undefined, { message: "change the seats, the start, or both" });
+  /** Quick extend (ADR 0021): the start moved this much later from where it stands, inside the party config's extendCapMinutes. */
+  extendMinutes: z.union([z.literal(EXTEND_STEPS[0]), z.literal(EXTEND_STEPS[1]), z.literal(EXTEND_STEPS[2])]).optional(),
+}).refine((e) => e.maxPlayers !== undefined || e.startsAt !== undefined || e.extendMinutes !== undefined, { message: "change the seats, the start, or both" })
+  .refine((e) => e.startsAt === undefined || e.extendMinutes === undefined, { message: "move the start or extend it, not both" });
 export type EditPartyInput = z.infer<typeof editPartySchema>;
 
-/** The party's seats and start as they now stand. */
-export const partyEditedSchema = z.object({ maxPlayers: z.number().int(), startsAt: z.string().datetime() });
+/** The party's seats and start as they now stand, and the minutes quick extend can still add. */
+export const partyEditedSchema = z.object({ maxPlayers: z.number().int(), startsAt: z.string().datetime(), extendLeftMinutes: z.number().int() });
 export type PartyEdited = z.infer<typeof partyEditedSchema>;
 
 /**
  * Why an edit is refused. 409 party_not_open (live, over or cancelled); 409 party_starting (inside the leave lock, or once Start now has run: changesLocked() in ./partyLock);
  * 422 seats_out_of_range (details { min, max }), seats_below_players (details { players }), split_needs_seats
- * (details { seats }), start_out_of_range (details { minMinutes, maxDays }). 403 host_team_only.
+ * (details { seats }), start_out_of_range (details { minMinutes, maxDays }); 409 extend_cap_reached (details { leftMinutes }). 403 host_team_only.
  */
-export const PARTY_EDIT_ERRORS = ["party_not_open", "party_starting", "seats_out_of_range", "seats_below_players", "split_needs_seats", "start_out_of_range", "host_team_only"] as const;
+export const PARTY_EDIT_ERRORS = ["party_not_open", "party_starting", "seats_out_of_range", "seats_below_players", "split_needs_seats", "start_out_of_range", "extend_cap_reached", "host_team_only"] as const;
 export type PartyEditError = (typeof PARTY_EDIT_ERRORS)[number];
 
 /**
@@ -31,7 +42,8 @@ export type PartyEditError = (typeof PARTY_EDIT_ERRORS)[number];
 export interface PartyEditedEvent { partyId: string; status: "edited"; seats: { taken: number; max: number } }
 
 /** The party chat's line for an edit, so everyone in it hears; no clock time (each phone shows its own). */
-export function partyEditedLine(changed: { seats: number | null; start: boolean }): string {
+export function partyEditedLine(changed: { seats: number | null; start: boolean; extendedMinutes?: number }): string {
+  if (changed.extendedMinutes) return `The host added ${changed.extendedMinutes} min.`;
   if (changed.seats !== null && changed.start) return `The host changed the start time and the seats (now ${changed.seats}).`;
   if (changed.start) return "The host changed the start time.";
   return `The host changed the seats: now ${changed.seats}.`;
@@ -66,8 +78,10 @@ export const hostLobbySchema = z.object({
   countdownSeconds: z.number().int().positive(),
   fillPromptAt: z.string().datetime().nullable(),
   changesCloseAt: z.string().datetime(),
-  /** How far Extend moves the start. */
+  /** How far the fill card's Extend moves the start. */
   extendMinutes: z.number().int().positive(),
+  /** Minutes quick extend and the fill card can still add (the party config's extendCapMinutes, less what's been added). */
+  extendLeftMinutes: z.number().int().nonnegative(),
 });
 export type HostLobby = z.infer<typeof hostLobbySchema>;
 

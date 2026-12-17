@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { hostLobby } from "../src/partyStartNow.js";
 
-const cfg = { minPlayers: 2, startNowCountdownSeconds: 60, fillPromptMinutes: 5 };
-const party = { startsAt: new Date("2026-12-05T18:30:00.000Z"), maxPlayers: 5, startNowAt: null };
+const cfg = { minPlayers: 2, startNowCountdownSeconds: 60, fillPromptMinutes: 5, extendCapMinutes: 15 };
+const party = { startsAt: new Date("2026-12-05T18:30:00.000Z"), maxPlayers: 5, startNowAt: null, extendedMinutes: 0 };
 
 describe("the host's lobby", () => {
   it("allows start now once the minimum is seated and the set is playable, and says why not otherwise", () => {
@@ -21,5 +21,10 @@ describe("the host's lobby", () => {
     const started = { ...party, startNowAt: new Date("2026-12-05T18:10:00.000Z"), startsAt: new Date("2026-12-05T18:11:00.000Z") };
     expect(hostLobby(started, 3, cfg, true).changesCloseAt).toBe("2026-12-05T18:09:00.000Z");
     expect(hostLobby({ ...party, startNowAt: new Date("2026-12-05T18:10:00.000Z") }, 3, cfg, true).changesCloseAt).toBe("2026-12-05T18:10:00.000Z");
+  });
+  it("says how many minutes quick extend can still add, never below zero", () => {
+    expect(hostLobby(party, 3, cfg, true).extendLeftMinutes).toBe(15);
+    expect(hostLobby({ ...party, extendedMinutes: 12 }, 3, cfg, true).extendLeftMinutes).toBe(3);
+    expect(hostLobby({ ...party, extendedMinutes: 20 }, 3, cfg, true).extendLeftMinutes).toBe(0);
   });
 });
