@@ -7,6 +7,8 @@
  *    party; a profane question is refused naming its index; the prize plus the fee is held from the host's cash.
  * 4. The set: the host's team reads, edits, adds, deletes and reorders it while the party is open; nobody else can read
  *    it, party detail never shows it, and the host can't join.
+ * 4b. My questions and my templates (ADR 0021): every published question is in the host's bank with how often it was
+ *    used, private to them; the party's set saves as their template, and a new party publishes from it.
  * 5. Play: three players in the room with the host watching; all three flag one question until it's voided for everyone
  *    (no replacement), which puts it in the moderation queue and in the admin's flagged questions.
  * 6. Settle: the prize paid by place, the fee to the treasury, nothing left in the pot.
@@ -135,6 +137,21 @@ try {
   const floor = await call(HOST, "DELETE", `/parties/${small.id}/questions/${smallSet.questions[0].id}`);
   ok(floor.status === 409 && floor.body.error === "too_few_questions", "a set of three can't lose one");
   await api(HOST, "POST", `/parties/${small.id}/cancel`, { reason: "sim: only here to test the floor" });
+
+  // ---- 4b. the host's bank and own templates (ADR 0021) -----------------------------------------------
+  console.log("\n==== 4b. my questions and my templates ====");
+  const bank = await api(HOST, "GET", "/me/question-bank");
+  const reused = bank.entries.filter((e: any) => e.uses === 2);
+  ok(bank.entries.length === 4 && reused.length === 3, `every published question is in the bank, the three used twice say so (${bank.entries.length}, ${reused.length})`);
+  ok((await api(HOST, "GET", `/me/question-bank?q=${encodeURIComponent("Fall")}`)).entries.length === 1, "the bank searches by text");
+  ok(!JSON.stringify(await api(PLAYERS[0], "GET", "/me/question-bank")).includes(questions[0].question), "nobody else sees it");
+  const myTemplate = await call(HOST, "POST", `/me/templates/from-party/${partyId}`, { name: `Sim set ${RUN}`, occasion: mine.occasion });
+  ok(myTemplate.status === 201 && myTemplate.body.questions.length === 4, `the party's set saves as the host's template (${myTemplate.status} ${myTemplate.body.error ?? ""})`);
+  const fromMine = await api(HOST, "POST", "/parties", { ...body, template: undefined, title: `Hosted sim from mine ${RUN}`, ...hostCashPrize(kobo(500)), questions: myTemplate.body.questions });
+  ok(!!fromMine.id, "a new party publishes straight from my template");
+  ok((await api(HOST, "GET", "/me/question-bank")).entries.length === 4, "reusing questions adds uses, not entries");
+  await api(HOST, "POST", `/parties/${fromMine.id}/cancel`, { reason: "sim: only here to reuse a template" });
+  ok((await call(HOST, "DELETE", `/me/templates/${myTemplate.body.id}`)).status === 204, "and the template deletes");
 
   const stranger = await call(PLAYERS[0], "GET", `/parties/${partyId}/questions`);
   ok(stranger.status === 403 && stranger.body.error === "host_team_only", "nobody off the host's team reads the set");
