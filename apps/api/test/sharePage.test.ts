@@ -11,7 +11,7 @@ describe("the share page", () => {
     expect(html).toContain(`<meta property="og:title" content="Tolu&#39;s 30th">`);
     expect(html).toContain(`<meta property="og:description" content="${SHARE_DESCRIPTION}">`);
     expect(html).toContain(`<meta property="og:url" content="${BASE}/p/${ID}">`);
-    expect(html).toContain(`<meta property="og:image" content="${BASE}/og-image.png">`);
+    expect(html).toContain(`<meta property="og:image" content="${BASE}/og-image.jpg">`);
     expect(html).toContain(`location.replace("${BASE}/party/${ID}")`);
   });
 

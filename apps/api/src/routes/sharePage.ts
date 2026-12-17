@@ -15,7 +15,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SITE = "Contestly";
 export const SHARE_DESCRIPTION = "Play on Contestly";
 /** In the web build's public folder (contestly-app). */
-const IMAGE_PATH = "/og-image.png";
+const IMAGE_PATH = "/og-image.jpg";
+/** 1200 × 630, the size every preview crops to. */
+const IMAGE_WIDTH = 1200;
+const IMAGE_HEIGHT = 630;
 /** Previews are cached by the apps that fetch them; a renamed party shows its new name within the hour. */
 const CACHE_SECONDS = 3600;
 
@@ -39,7 +42,10 @@ export function sharePageHtml(p: { title: string | null; id: string | null }, ba
 <meta property="og:description" content="${SHARE_DESCRIPTION}">
 <meta property="og:url" content="${page}">
 <meta property="og:image" content="${base}${IMAGE_PATH}">
-<meta name="twitter:card" content="summary">
+<meta property="og:image:width" content="${IMAGE_WIDTH}">
+<meta property="og:image:height" content="${IMAGE_HEIGHT}">
+<meta property="og:image:alt" content="Contestly">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="${title}">
 <meta name="twitter:description" content="${SHARE_DESCRIPTION}">
 <meta name="twitter:image" content="${base}${IMAGE_PATH}">

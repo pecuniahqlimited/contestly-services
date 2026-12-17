@@ -86,7 +86,7 @@ then. `--force` grants anyway; the `admin_actions` row and the alert both record
   address: the API refuses to start in production without one (`assertPublicWebUrl()`), since every share link
   and emailed invite is built from it. On the web host, Caddy sends `/p/*` to the API (`GET /p/:id`,
   `routes/sharePage.ts`): a small page with the Open Graph tags (the party's name, "Play on Contestly", the web
-  build's `/og-image.png`; never an amount) that moves a person on to `/party/<id>` in the web app. Everything
+  build's `/og-image.jpg`; never an amount) that moves a person on to `/party/<id>` in the web app. Everything
   else on that host stays the static web build. Check a link in WhatsApp and iMessage before launch: the preview
   is cached by them for a while, so test with a party you haven't shared before.
 - **Party templates (ADR 0015, superseded by ADR 0020; 0070–0072 reshape them).** Migrations 0050–0056 roll. 0050 writes template config version 1; 0052
