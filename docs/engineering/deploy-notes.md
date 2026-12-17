@@ -82,6 +82,13 @@ then. `--force` grants anyway; the `admin_actions` row and the alert both record
   reason, and the critical alert reached `ADMIN_ALERT_PAYMENTS_EMAILS` (and the general channels as a
   subject and console link). Then revoke the grant through the console. This proves the image, the
   container's database access and the alert path before anyone needs it for real.
+- **Share links and their previews (audit #4, Dec 2026).** Set `PUBLIC_WEB_URL` to the web app's real https
+  address: the API refuses to start in production without one (`assertPublicWebUrl()`), since every share link
+  and emailed invite is built from it. On the web host, Caddy sends `/p/*` to the API (`GET /p/:id`,
+  `routes/sharePage.ts`): a small page with the Open Graph tags (the party's name, "Play on Contestly", the web
+  build's `/og-image.jpg`; never an amount) that moves a person on to `/party/<id>` in the web app. Everything
+  else on that host stays the static web build. Check a link in WhatsApp and iMessage before launch: the preview
+  is cached by them for a while, so test with a party you haven't shared before.
 - **Party templates (ADR 0015, superseded by ADR 0020; 0070–0072 reshape them).** Migrations 0050–0056 roll. 0050 writes template config version 1; 0052
   adds the `prize_hold` account kind (an enum value, outside a transaction); 0053 adds
   `user_signals.last_seen_at` and backfills it from `first_seen_at` before it becomes NOT NULL (hand-edited:

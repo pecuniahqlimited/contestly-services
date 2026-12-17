@@ -6,10 +6,10 @@
  */
 import { count, eq } from "drizzle-orm";
 import { db, getPartyConfig, isHostTeam, nudgeRescheduled, parties, partyPlayers, systemLine } from "@contestly/db";
-import { MAX_START_LEAD_DAYS, MIN_START_LEAD_MINUTES, PARTY_LEAVE_LOCK_SECONDS, isFreeParty, partyEditedLine, startWindowHolds, type ChatMessage, type EditPartyInput, type PartyEdited } from "@contestly/shared";
+import { MAX_START_LEAD_DAYS, MIN_START_LEAD_MINUTES, isFreeParty, partyEditedLine, startWindowHolds, type ChatMessage, type EditPartyInput, type PartyEdited } from "@contestly/shared";
+import { PARTY_STARTING, changesLocked } from "@contestly/shared/partyLock";
 import { httpError } from "./httpError.js";
 
-const SECOND_MS = 1000;
 
 export interface EditedParty {
   result: PartyEdited;
@@ -27,8 +27,8 @@ export async function editParty(userId: string, partyId: string, edit: EditParty
     if (!p) throw httpError(404, "not_found");
     if (!(await isHostTeam(p, userId, tx))) throw httpError(403, "host_team_only");
     if (p.status !== "open") throw httpError(409, "party_not_open");
-    // Inside the leave lock players can't leave, so what they joined for stays as it is.
-    if (p.startsAt.getTime() - now.getTime() <= PARTY_LEAVE_LOCK_SECONDS * SECOND_MS) throw httpError(409, "party_starting");
+    // Inside the leave lock players can't leave, so what they joined for stays as it is; the same once Start now ran.
+    if (changesLocked(p, now)) throw httpError(409, PARTY_STARTING);
     const [{ n }] = await tx.select({ n: count() }).from(partyPlayers).where(eq(partyPlayers.partyId, partyId));
     const players = Number(n);
     const seats = edit.maxPlayers ?? p.maxPlayers;

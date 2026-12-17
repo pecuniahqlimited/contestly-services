@@ -3,7 +3,7 @@
  * edited, deleted and reordered by the host's team while the party is open. Each change locks the party row; the
  * set always holds between MIN_PARTY_QUESTIONS and MAX_PARTY_QUESTIONS, in play order 0…n-1, and parties.question_count
  * follows it. Every word goes through the chat word list first (422 question_text_unsafe, naming the question by
- * index), and none may still hold a template placeholder (422 placeholder_left, with the index and the placeholder). Reading the set marks the reader as having seen it, so they can't play the party; the host's team never can.
+ * index), none may still hold a template placeholder (422 placeholder_left, with the index and the placeholder), and nothing changes inside the leave lock or once Start now ran (409 party_starting). Reading the set marks the reader as having seen it, so they can't play the party; the host's team never can.
  */
 import { and, eq, inArray } from "drizzle-orm";
 import { db, hasSeenSet, insertPartyQuestions, isHostTeam, markSetSeen, parties, partyPlayers, partyQuestionEvents, partyQuestionRows, partyQuestions, type Party, type Tx, type User } from "@contestly/db";
@@ -12,6 +12,7 @@ import {
   MAX_PARTY_QUESTIONS, MIN_PARTY_QUESTIONS, QUESTION_TEXT_UNSAFE, firstUnsafeQuestion, partyQuestionFromPayload, partyQuestionPayload, type HostViewQuestion, type PartyQuestion,
 } from "@contestly/shared";
 import { PLACEHOLDER_LEFT, firstPlaceholderLeft } from "@contestly/shared/placeholders";
+import { PARTY_STARTING, changesLocked } from "@contestly/shared/partyLock";
 import { httpError } from "./httpError.js";
 
 /**
@@ -34,6 +35,8 @@ async function lockForEditing(tx: Tx, partyId: string, user: User): Promise<Part
   if (!p) throw httpError(404, "not_found");
   if (!(await isHostTeam(p, user.id))) throw httpError(403, "host_team_only");
   if (p.status !== "open") throw httpError(409, "party_not_open");
+  // Players can't leave inside the lock or once Start now ran, so the set they joined for stays as it is.
+  if (changesLocked(p)) throw httpError(409, PARTY_STARTING);
   return p;
 }
 

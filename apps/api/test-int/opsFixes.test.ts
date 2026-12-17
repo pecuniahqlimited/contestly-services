@@ -2,19 +2,19 @@
  * Ops fixes (Dec 2026) against the real database: why a party was cancelled reaches the party detail, the admin views
  * and a party_cancelled nudge for everyone seated (and the host when it wasn't theirs); a moved start tells everyone
  * seated (party_rescheduled), quiet hours aside within the hour; start now (allowed, each refusal, the start job moved,
- * a second tap the same); the host's lobby tools; the fill prompt once per start; the admin's party config.
+ * a second tap the same) and the lock after it (every change refused, cancel still allowed); the host's lobby tools; the fill prompt once per start; the admin's party config.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq } from "drizzle-orm";
 import {
-  adminActions, db, deliverDueNudges, emitFillPrompt, getPartyConfig, messagesPage, nudges, parties, partyThreadId, setPartyConfig, sql, takeSeat,
+  adminActions, db, deliverDueNudges, partyQuestions, emitFillPrompt, getPartyConfig, messagesPage, nudges, parties, partyThreadId, setPartyConfig, sql, takeSeat,
   type DeliveryDeps, type NudgeKind, type Party, type PushSender, type User,
 } from "@contestly/db";
 import { PARTY_EVENTS_CHANNEL, partyQueue } from "@contestly/queue";
 import { hostLobbySchema, startNowResponseSchema } from "@contestly/shared";
 import { startOrCancel, type StartDeps } from "../../worker/src/partyStart.js";
 import { valkey } from "../src/redis.js";
-import { as, giveSet, makeUser, testApp } from "./harness.js";
+import { as, giveSet, hostQuestions, makeUser, testApp } from "./harness.js";
 
 let app: Awaited<ReturnType<typeof testApp>>["app"];
 let n = 0;
@@ -167,9 +167,56 @@ describe("start now", () => {
     const asHost = hostLobbySchema.parse((await app.inject({ method: "GET", url: `/parties/${p.id}`, headers: as(host) })).json().hostLobby);
     expect(asHost).toMatchObject({ joined: 1, maxPlayers: 5, startNow: { allowed: false, refusal: "not_enough_players" } });
     expect(new Date(asHost.fillPromptAt!).getTime()).toBe(p.startsAt.getTime() - (await getPartyConfig()).fillPromptMinutes * MIN);
-    expect((await app.inject({ method: "GET", url: `/parties/${p.id}`, headers: as(ada) })).json().hostLobby).toBeNull();
+    const forAda = (await app.inject({ method: "GET", url: `/parties/${p.id}`, headers: as(ada) })).json();
+    expect(forAda.hostLobby).toBeNull();
+    // The server's clock rides along, so the app counts down in server time.
+    expect(Math.abs(Date.parse(forAda.serverNow) - Date.now())).toBeLessThan(5_000);
     await db.transaction((tx) => takeSeat(tx, p, kemi.id, 0));
     expect((await app.inject({ method: "GET", url: `/parties/${p.id}`, headers: as(host) })).json().hostLobby.startNow).toEqual({ allowed: true, refusal: null });
+  });
+});
+
+describe("locked once Start now ran, or inside the leave lock", () => {
+  /** Every change the host's team can make: each must answer 409 party_starting. */
+  async function changes(host: User, p: Party) {
+    const qs = await db.select({ id: partyQuestions.id }).from(partyQuestions).where(eq(partyQuestions.partyId, p.id)).orderBy(partyQuestions.idx);
+    const [q] = hostQuestions(1, "Late");
+    // The order lists the set as it stands (an add before it would leave one out): reorder, then add, edit, remove.
+    return {
+      reorder: await app.inject({ method: "PUT", url: `/parties/${p.id}/questions/order`, headers: as(host), payload: { ids: qs.map((x) => x.id).reverse() } }),
+      add: await app.inject({ method: "POST", url: `/parties/${p.id}/questions`, headers: as(host), payload: q }),
+      edit: await app.inject({ method: "PUT", url: `/parties/${p.id}/questions/${qs[0].id}`, headers: as(host), payload: q }),
+      remove: await app.inject({ method: "DELETE", url: `/parties/${p.id}/questions/${qs[0].id}`, headers: as(host) }),
+      seats: await app.inject({ method: "PATCH", url: `/parties/${p.id}`, headers: as(host), payload: { maxPlayers: 6 } }),
+      start: await app.inject({ method: "PATCH", url: `/parties/${p.id}`, headers: as(host), payload: { startsAt: inMinutes(120).toISOString() } }),
+    };
+  }
+  const refusals = (r: Record<string, { statusCode: number; json(): any }>) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, `${v.statusCode} ${v.json().error}`]));
+  const allStarting = { reorder: "409 party_starting", add: "409 party_starting", edit: "409 party_starting", remove: "409 party_starting", seats: "409 party_starting", start: "409 party_starting" };
+
+  it("after Start now: questions, seats and the start are refused; the lobby says changes are closed; cancel still works", async () => {
+    const [host, ada, kemi] = [await person(), await person(), await person()];
+    const p = await party(host, { players: [ada, kemi], set: false }).then((x) => giveSet(x, 4));
+    expect((await startNow(host, p.id)).statusCode).toBe(200);
+    expect((await rowOf(p.id)).startNowAt).toBeInstanceOf(Date);
+    expect(refusals(await changes(host, p))).toEqual(allStarting);
+    expect((await rowOf(p.id)).questionCount).toBe(4);
+    const lobby = (await app.inject({ method: "GET", url: `/parties/${p.id}`, headers: as(host) })).json().hostLobby;
+    expect(new Date(lobby.changesCloseAt).getTime()).toBeLessThanOrEqual(Date.now());
+    expect((await app.inject({ method: "POST", url: `/parties/${p.id}/cancel`, headers: as(host) })).statusCode).toBe(200);
+  });
+
+  it("inside the leave lock, without Start now: the same refusals", async () => {
+    const [host, ada] = [await person(), await person()];
+    const p = await party(host, { players: [ada], set: false, startsAt: inMinutes(1.5) }).then((x) => giveSet(x, 4));
+    expect(refusals(await changes(host, p))).toEqual(allStarting);
+  });
+
+  it("before either, every change goes through", async () => {
+    const [host, ada] = [await person(), await person()];
+    const p = await party(host, { players: [ada], set: false }).then((x) => giveSet(x, 4));
+    const ok = Object.values(await changes(host, p)).map((r) => r.statusCode);
+    expect(ok.every((c) => c >= 200 && c < 300), JSON.stringify(ok)).toBe(true);
   });
 });
 
@@ -222,3 +269,44 @@ function quietZoneNow(): string {
   const offset = ((1 - utcHour + 36) % 24) - 12; // −12..+11
   return offset === 0 ? "Etc/UTC" : `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`; // Etc/GMT signs are inverted
 }
+
+describe("a party's share link (audit #4)", () => {
+  it("is absolute, and its page carries the party's name for link previews, with no session needed", async () => {
+    const host = await person();
+    const p = await party(host);
+    const detail = (await app.inject({ method: "GET", url: `/parties/${p.id}`, headers: as(host) })).json();
+    expect(detail.invite.web).toMatch(new RegExp(`^https://[^/]+/p/${p.id}$`));
+
+    const page = await app.inject({ method: "GET", url: `/p/${p.id}` });
+    expect(page.statusCode).toBe(200);
+    expect(page.headers["content-type"]).toMatch(/^text\/html/);
+    expect(page.body).toContain(`<meta property="og:title" content="${p.title}">`);
+    expect(page.body).toContain(`<meta property="og:url" content="${detail.invite.web}">`);
+    expect(page.body).toContain('<meta property="og:description" content="Play on Contestly">');
+
+    const unknown = await app.inject({ method: "GET", url: "/p/not-a-party" });
+    expect(unknown.statusCode).toBe(200);
+    expect(unknown.body).toContain('<meta property="og:title" content="Contestly">');
+  });
+});
+
+describe("the didn't-start count and the party page count the same seats (audit, open question 5)", () => {
+  const detailOf = async (u: User, id: string) => (await app.inject({ method: "GET", url: `/parties/${id}`, headers: as(u) })).json();
+
+  it("a guest's seat counts on both, the host has none, and a player who left counts on neither", async () => {
+    const { minPlayers } = await getPartyConfig();
+    const [host, sammie, guest] = [await person(), await person(), await person({ isGuest: true, email: null, emailVerifiedAt: null })];
+    const p = await party(host, { players: [sammie, guest], startsAt: inMinutes(10) });
+    expect((await detailOf(host, p.id)).playerCount).toBe(2);
+
+    // Sammie leaves before the lock; the page that loaded earlier said 2, the server now says 1 everywhere.
+    expect((await app.inject({ method: "POST", url: `/parties/${p.id}/leave`, headers: as(sammie) })).statusCode).toBe(200);
+    expect((await detailOf(host, p.id)).playerCount).toBe(1);
+
+    await db.update(parties).set({ startsAt: new Date(Date.now() - 1000) }).where(eq(parties.id, p.id));
+    expect(await startOrCancel(startDeps, p.id)).toBe("cancelled");
+    const after = await detailOf(host, p.id);
+    expect(after.cancellation).toMatchObject({ reason: "not_enough_players", joined: 1, needed: minPlayers });
+    expect(after.playerCount).toBe(after.cancellation.joined);
+  });
+});

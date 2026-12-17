@@ -46,5 +46,5 @@ export async function myParties(me: User, now = new Date()) {
     const chat = threads.get(m.p.id);
     return { ...summaryOf.get(m.p.id)!, role: m.role, invite: partyLinks(m.p.id), threadId: chat?.threadId ?? null, lastLine: chat?.lastLine ?? null, unread: chat?.unread ?? 0, invitedBy: m.invitedBy, myRank: rankOf.get(m.p.id) ?? null };
   };
-  return { invited: groups.invited.map(view), live: groups.live.map(view), upcoming: groups.upcoming.map(view), recent: groups.recent.map(view) };
+  return { invited: groups.invited.map(view), live: groups.live.map(view), upcoming: groups.upcoming.map(view), recent: groups.recent.map(view), serverNow: new Date().toISOString() };
 }

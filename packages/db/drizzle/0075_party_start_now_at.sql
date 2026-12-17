@@ -1,0 +1,1 @@
+ALTER TABLE "parties" ADD COLUMN "start_now_at" timestamp with time zone;

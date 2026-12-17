@@ -11,6 +11,12 @@ describe("package exports", () => {
     }
   });
 
+  it("@contestly/shared/partyLock resolves by its subpath, and the root leaves it out (the app reads changesCloseAt instead)", async () => {
+    const lock = await import("@contestly/shared/partyLock");
+    expect(lock.changesLocked).toBeTypeOf("function");
+    expect(Object.keys(root)).not.toContain("changesLocked");
+  });
+
   it("@contestly/shared/templates resolves by its subpath to the same templates contract as the root", async () => {
     const templates = await import("@contestly/shared/templates");
     for (const name of ["partyQuestionSchema", "partyTemplateSchema", "partyTemplatesConfigSchema", "templatePrefill", "templateProblems", "checkPrizeCaps", "CURATE_HOST_TYPES", "templateRefSchema", "MAX_PARTY_QUESTIONS", "OPTION_COUNT"]) {

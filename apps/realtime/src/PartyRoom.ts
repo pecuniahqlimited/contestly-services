@@ -459,6 +459,9 @@ export class PartyRoom extends SafeRoom {
       partyStatus: this.party.status,
       // Always disclosed: host-written (ADR 0020 §11). Never content.
       questions: questionDisclosure(this.party),
+      // The lobby's countdown runs on server time.
+      startsAt: this.party.startsAt.toISOString(),
+      serverNow: new Date().toISOString(),
     });
     if (this.lastBroadcast && this.phase !== "lobby") client.send(this.lastBroadcast.type, this.lastBroadcast.payload);
   }
@@ -481,7 +484,7 @@ export class PartyRoom extends SafeRoom {
   /** The lobby's seat count, live both ways (joins and leaves come from the API over party:events). */
   private broadcastSeats(ev: Pick<SeatsChangedEvent, "seats">) {
     // The start rides along, so a moved start (an edit, start now) resets every lobby's countdown at once.
-    this.broadcast(MSG.seats, { partyId: this.partyId, ...ev.seats, startsAt: this.party.startsAt.toISOString() });
+    this.broadcast(MSG.seats, { partyId: this.partyId, ...ev.seats, startsAt: this.party.startsAt.toISOString(), serverNow: new Date().toISOString() });
   }
 
   /**

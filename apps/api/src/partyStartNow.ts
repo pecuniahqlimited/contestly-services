@@ -5,8 +5,9 @@
  * route moves the start job, tells the room and posts the chat line.
  */
 import { db, getPartyConfig, isHostTeam, nudgeRescheduled, parties, seatedCount, setPlayable, systemLine, type Party } from "@contestly/db";
-import { FILL_PROMPT_EXTEND_MINUTES, MIN_PARTY_QUESTIONS, PARTY_LEAVE_LOCK_SECONDS, type ChatMessage, type HostLobby, type PartyConfig, type StartNowResponse } from "@contestly/shared";
+import { FILL_PROMPT_EXTEND_MINUTES, MIN_PARTY_QUESTIONS, type ChatMessage, type HostLobby, type PartyConfig, type StartNowResponse } from "@contestly/shared";
 import { eq } from "drizzle-orm";
+import { changesCloseAt } from "@contestly/shared/partyLock";
 import { httpError } from "./httpError.js";
 
 const SECOND_MS = 1000;
@@ -40,7 +41,8 @@ export async function startPartyNow(userId: string, partyId: string, now = new D
     if (p.startsAt.getTime() <= startsAt.getTime()) {
       return { result: { startsAt: p.startsAt.toISOString(), replayed: true }, line: null, startsAt: p.startsAt, seats };
     }
-    await tx.update(parties).set({ startsAt }).where(eq(parties.id, p.id));
+    // From here the set, the seats and the start are locked (changesLocked); only cancel is left to the host.
+    await tx.update(parties).set({ startsAt, startNowAt: now }).where(eq(parties.id, p.id));
     const line = await systemLine(tx, p.id, startNowLine(cfg.startNowCountdownSeconds));
     await nudgeRescheduled(tx, p, startsAt, { minutes: Math.max(1, Math.round(cfg.startNowCountdownSeconds / 60)) });
     return { result: { startsAt: startsAt.toISOString(), replayed: false }, line, startsAt, seats };
@@ -55,14 +57,14 @@ export async function hostLobbyFor(p: Party, viewerId: string | undefined, joine
 }
 
 /** The lobby's tools, from the party, its seats and the config. Pure, so it's tested on its own. */
-export function hostLobby(p: Pick<Party, "startsAt" | "maxPlayers">, joined: number, cfg: Pick<PartyConfig, "minPlayers" | "startNowCountdownSeconds" | "fillPromptMinutes">, playable: boolean): HostLobby {
+export function hostLobby(p: Pick<Party, "startsAt" | "maxPlayers" | "startNowAt">, joined: number, cfg: Pick<PartyConfig, "minPlayers" | "startNowCountdownSeconds" | "fillPromptMinutes">, playable: boolean): HostLobby {
   const refusal = joined < cfg.minPlayers ? "not_enough_players" : !playable ? "unplayable_set" : null;
   return {
     joined, needed: cfg.minPlayers, maxPlayers: p.maxPlayers,
     startNow: { allowed: refusal === null, refusal },
     countdownSeconds: cfg.startNowCountdownSeconds,
     fillPromptAt: joined >= p.maxPlayers ? null : new Date(p.startsAt.getTime() - cfg.fillPromptMinutes * MINUTE_MS).toISOString(),
-    changesCloseAt: new Date(p.startsAt.getTime() - PARTY_LEAVE_LOCK_SECONDS * SECOND_MS).toISOString(),
+    changesCloseAt: changesCloseAt(p).toISOString(),
     extendMinutes: FILL_PROMPT_EXTEND_MINUTES,
   };
 }

@@ -17,7 +17,7 @@ export const partyEditedSchema = z.object({ maxPlayers: z.number().int(), starts
 export type PartyEdited = z.infer<typeof partyEditedSchema>;
 
 /**
- * Why an edit is refused. 409 party_not_open (live, over or cancelled); 409 party_starting (inside the leave lock);
+ * Why an edit is refused. 409 party_not_open (live, over or cancelled); 409 party_starting (inside the leave lock, or once Start now has run: changesLocked() in ./partyLock);
  * 422 seats_out_of_range (details { min, max }), seats_below_players (details { players }), split_needs_seats
  * (details { seats }), start_out_of_range (details { minMinutes, maxDays }). 403 host_team_only.
  */
@@ -56,7 +56,7 @@ export type StartNowResponse = z.infer<typeof startNowResponseSchema>;
  * GET /parties/:id's `hostLobby`, for the host's team only (null for everyone else and once it isn't open): what the
  * lobby's Start now button and the fill card need, decided by the server. `startNow.refusal` says why the button is
  * off (not_enough_players: "Needs 2 players to start · 1 in"). `fillPromptAt` is when the card shows (null when every
- * seat is taken); `changesCloseAt` is the leave lock, after which seats and the start can't change (PATCH refuses).
+ * seat is taken); `changesCloseAt` is the leave lock, or the moment Start now ran, after which the questions, seats and start can't change (409 party_starting).
  */
 export const hostLobbySchema = z.object({
   joined: z.number().int().nonnegative(),

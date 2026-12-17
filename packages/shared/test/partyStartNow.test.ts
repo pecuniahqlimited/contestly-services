@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cancellationOf, fillCardState } from "../src/index.js";
+import { changesCloseAt, changesLocked } from "../src/partyLock.js";
 
 const at = (iso: string) => new Date(iso);
 
@@ -24,5 +25,19 @@ describe("a party's cancellation", () => {
     expect(cancellationOf({ ...base, cancelledBy: "host", cancelCode: "host_cancelled", cancelCounts: null })).toEqual({ reason: "host_cancelled", by: "host", joined: null, needed: null });
     // Cancelled before the reason was kept.
     expect(cancellationOf({ ...base, cancelCode: null, cancelCounts: null }).reason).toBeNull();
+  });
+});
+
+describe("changes lock", () => {
+  const startsAt = "2026-12-05T18:30:00.000Z";
+  it("locks inside the leave lock and not before", () => {
+    expect(changesLocked({ startsAt }, new Date("2026-12-05T18:27:59.000Z"))).toBe(false);
+    expect(changesLocked({ startsAt }, new Date("2026-12-05T18:28:00.000Z"))).toBe(true);
+  });
+  it("locks from the moment Start now ran, whatever the start", () => {
+    const p = { startsAt, startNowAt: "2026-12-05T18:00:00.000Z" };
+    expect(changesLocked(p, new Date("2026-12-05T17:59:59.000Z"))).toBe(false);
+    expect(changesLocked(p, new Date("2026-12-05T18:00:00.000Z"))).toBe(true);
+    expect(changesCloseAt(p).toISOString()).toBe("2026-12-05T18:00:00.000Z");
   });
 });

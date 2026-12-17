@@ -302,6 +302,8 @@ export const parties = pgTable("parties", {
   isSim: boolean("is_sim").notNull().default(false),
   status: partyStatus("status").notNull().default("open"),
   startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+  /** When the host's team pressed Start now: from then on the questions, seats and start are locked (party_starting). */
+  startNowAt: timestamp("start_now_at", { withTimezone: true }),
   /** When the party went live; the stall sweep counts from here until the first question opens. */
   liveAt: timestamp("live_at", { withTimezone: true }),
   /** When it finished or was cancelled; the source sweep counts its retention window from here. */
