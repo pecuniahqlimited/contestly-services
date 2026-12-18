@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z, ZodError } from "zod";
 import { and, asc, count, desc, eq, gte, inArray } from "drizzle-orm";
 import {
-  activeWordEntries, activeWordsFor, approveAward, canBePaidCash, recordAdminAction, climbAwards, climbChallengeAttempts, climbChallenges, currentLadder, currentPrizes, db, getClimbSettings, prizesForWeek, rejectAward, saveLadder, savePrizes, setClimbSettings, users,
+  activeWordEntries, activeWordsFor, approveAward, canBePaidCash, cashAgeRefusal, recordAdminAction, climbAwards, climbChallengeAttempts, climbChallenges, currentLadder, currentPrizes, db, getClimbSettings, prizesForWeek, rejectAward, saveLadder, savePrizes, setClimbSettings, users,
   type ClimbAwardRow, type ClimbChallengeRow,
 } from "@contestly/db";
 import { generateRound, pickRoundType, roundReveal, roundView, wordGameOf, wordSupplyIssues, wordWarnings, type Rng } from "@contestly/game";
@@ -48,13 +48,14 @@ const adminChallenge = (c: ClimbChallengeRow, attempts: number) => ({ id: c.id, 
 
 async function awardsView(rows: ClimbAwardRow[]): Promise<ClimbAward[]> {
   if (!rows.length) return [];
-  const people = await db.select({ ...personColumns, isSystem: users.isSystem, isGuest: users.isGuest, emailVerifiedAt: users.emailVerifiedAt, deletedAt: users.deletedAt }).from(users).where(inArray(users.id, rows.map((r) => r.userId)));
+  const people = await db.select({ ...personColumns, isSystem: users.isSystem, isGuest: users.isGuest, emailVerifiedAt: users.emailVerifiedAt, deletedAt: users.deletedAt, dateOfBirth: users.dateOfBirth, birthYear: users.birthYear }).from(users).where(inArray(users.id, rows.map((r) => r.userId)));
   const byId = new Map(people.map((p) => [p.id, p]));
   return rows.map((a) => {
-    const { isSystem, isGuest, emailVerifiedAt, deletedAt, ...person } = byId.get(a.userId)!;
+    const { isSystem, isGuest, emailVerifiedAt, deletedAt, dateOfBirth, birthYear, ...person } = byId.get(a.userId)!;
     return {
       id: a.id, week: a.week, place: a.place, points: a.points, amountKobo: a.amountKobo, status: a.status, person,
-      canBePaid: canBePaidCash({ isSystem, isGuest, emailVerifiedAt, deletedAt }), decidedAt: a.decidedAt?.toISOString() ?? null, paidAt: a.paidAt?.toISOString() ?? null,
+      // Paid on approval only to an account that can take cash and is confirmed 18+ (ADR 0018 §9); else held.
+      canBePaid: canBePaidCash({ isSystem, isGuest, emailVerifiedAt, deletedAt }) && !cashAgeRefusal({ dateOfBirth, birthYear }), decidedAt: a.decidedAt?.toISOString() ?? null, paidAt: a.paidAt?.toISOString() ?? null,
     };
   });
 }

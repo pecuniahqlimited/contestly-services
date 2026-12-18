@@ -20,10 +20,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, asc, count, eq, gte, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
-import { db, hasPaymentIssue, linkedIssueClearances, moneyTransaction, type LinkedIssueClearance, getPaymentsConfig, ledger, payoutAccounts, payoutContradictions, payouts, recordAdminAction, users, withdrawBlockReason, isVerifiedBrand, ownerOf, type WithdrawContext, type Payout, type PayoutAccount, type Tx, type User, adminAlert } from "@contestly/db";
+import { db, hasPaymentIssue, linkedIssueClearances, moneyTransaction, type LinkedIssueClearance, getPaymentsConfig, ledger, payoutAccounts, payoutContradictions, payouts, recordAdminAction, users, withdrawBlockReason, cashAgeCheck, isVerifiedBrand, ownerOf, type WithdrawContext, type Payout, type PayoutAccount, type Tx, type User, adminAlert } from "@contestly/db";
 import {
-  ACCOUNT_UNRESOLVED, feeFromTiers, normaliseEmail, SECOND_ADMIN_REQUIRED, BELOW_MINIMUM, CURRENCY, LIMIT_REACHED, OWN_TRANSACTION, PAYMENTS_PAUSED, PAYOUT_FINAL_STATUSES, WITHDRAW_NOT_ALLOWED, type PayoutView,
+  ACCOUNT_UNRESOLVED, feeFromTiers, normaliseEmail, SECOND_ADMIN_REQUIRED, BELOW_MINIMUM, CURRENCY, LIMIT_REACHED, OWN_TRANSACTION, PAYMENTS_PAUSED, PAYOUT_FINAL_STATUSES, WITHDRAW_NOT_ALLOWED, type PayoutView, type WithdrawBlockReason,
 } from "@contestly/shared";
+import { AGE_CONFIRMATION_REQUIRED, AGE_RESTRICTED } from "@contestly/shared/demographics";
 import { backoffMs, lockPerson, paymentsError, ONCE_PER_THING_SECONDS, type PaymentsDeps } from "./common.js";
 import { currentSettings } from "./settings.js";
 import { providerNamed } from "./providers/index.js";
@@ -128,6 +129,13 @@ export async function confirmLinkedIssueClearance(adminUserId: string, clearance
   });
 }
 
+/**
+ * 403 for a withdrawal the account can't make: withdraw_not_allowed with the reason, except the age gate's own
+ * codes (age_confirmation_required, age_restricted), which every cash action shares so the app shows one screen.
+ */
+const withdrawRefused = (reason: WithdrawBlockReason) =>
+  reason === AGE_CONFIRMATION_REQUIRED || reason === AGE_RESTRICTED ? paymentsError(403, reason) : paymentsError(403, WITHDRAW_NOT_ALLOWED, { reason });
+
 export interface WithdrawalRequest { amountKobo: number; bankAccountId: string; clientRequestId: string }
 
 /**
@@ -139,7 +147,7 @@ export async function requestPayout(user: User, req: WithdrawalRequest, deps: Pa
   const [settings, cfg] = await Promise.all([currentSettings(), getPaymentsConfig()]);
   if (settings.payoutsPaused) throw paymentsError(503, PAYMENTS_PAUSED, { what: "payouts" });
   const blocked = withdrawBlockReason(user, await withdrawContext(db, user));
-  if (blocked) throw paymentsError(403, WITHDRAW_NOT_ALLOWED, { reason: blocked });
+  if (blocked) throw withdrawRefused(blocked);
   if (req.amountKobo < cfg.payout.minKobo) throw paymentsError(422, BELOW_MINIMUM, { minKobo: cfg.payout.minKobo });
   if (req.amountKobo > cfg.payout.maxKobo) throw paymentsError(422, LIMIT_REACHED, { limit: "payout_max", maxKobo: cfg.payout.maxKobo });
   const provider = providerNamed(settings.payouts);
@@ -151,7 +159,9 @@ export async function requestPayout(user: User, req: WithdrawalRequest, deps: Pa
     const [prior] = await tx.select().from(payouts).where(and(eq(payouts.userId, user.id), eq(payouts.clientRequestId, req.clientRequestId)));
     if (prior) return { payout: prior, replayed: true, hold: null as string | null, userHourCount: 0 };
     const blockedNow = withdrawBlockReason(fresh, await withdrawContext(tx, fresh));
-    if (blockedNow) throw paymentsError(403, WITHDRAW_NOT_ALLOWED, { reason: blockedNow });
+    if (blockedNow) throw withdrawRefused(blockedNow);
+    // Passed the age gate (ADR 0018 §9): a person's date of birth is locked from here on (a brand's age is its owner's).
+    if (!fresh.isBrand) await cashAgeCheck(tx, fresh, now);
 
     const [account] = await tx.select().from(payoutAccounts).where(and(eq(payoutAccounts.id, req.bankAccountId), eq(payoutAccounts.userId, user.id)));
     if (!account || account.removedAt || account.provider !== provider.name) throw paymentsError(409, ACCOUNT_UNRESOLVED);

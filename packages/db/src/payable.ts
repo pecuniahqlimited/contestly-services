@@ -1,12 +1,37 @@
 /**
  * Who money can reach. Decided here only; every payout and withdrawal asks these.
  */
+import { eq } from "drizzle-orm";
 import type { WithdrawBlockReason } from "@contestly/shared";
-import type { User } from "./schema.js";
+import { ageRefusal, ageStatus, type AgeRefusal, type AgeStatus } from "@contestly/shared/demographics";
+import type { Tx } from "./client.js";
+import { users, type User } from "./schema.js";
 
 /** Cash can be paid to a signed-up account with a verified email: never a guest, a system account or a deleted one. */
 export const canBePaidCash = (u: Pick<User, "isSystem" | "isGuest" | "emailVerifiedAt" | "deletedAt">) =>
   !u.isSystem && !u.isGuest && !u.deletedAt && !!u.emailVerifiedAt;
+
+type AgeFields = Pick<User, "dateOfBirth" | "birthYear">;
+
+/** What this person's answers say about their age today (ageStatus in shared, the one rule). */
+export const userAgeStatus = (u: AgeFields, now = new Date()): AgeStatus => ageStatus({ dateOfBirth: u.dateOfBirth, birthYear: u.birthYear }, now);
+
+/**
+ * The age gate every cash action passes through (ADR 0018 §9): joining or hosting a prize party, a Climb cash prize,
+ * a withdrawal. Null when they're an adult; else 403's code, age_restricted (a minor) or age_confirmation_required
+ * (no date of birth, or a birth year that makes them 18 this year). Pure: callers that act on a pass call cashAgeCheck.
+ */
+export const cashAgeRefusal = (u: AgeFields, now = new Date()): AgeRefusal | null => ageRefusal(userAgeStatus(u, now));
+
+/**
+ * The gate with its consequence: throws 403 with the refusal; on a pass that rested on a date of birth, locks it
+ * (from then on only an admin changes it). Pass the transaction the cash action runs in.
+ */
+export async function cashAgeCheck(tx: Tx, u: AgeFields & Pick<User, "id" | "dateOfBirthLockedAt">, now = new Date()): Promise<void> {
+  const refused = cashAgeRefusal(u, now);
+  if (refused) throw Object.assign(new Error(refused), { statusCode: 403 });
+  if (u.dateOfBirth && !u.dateOfBirthLockedAt) await tx.update(users).set({ dateOfBirthLockedAt: now }).where(eq(users.id, u.id));
+}
 
 type BanFields = Pick<User, "bannedAt"> & Partial<Pick<User, "bannedUntil">>;
 
@@ -25,7 +50,7 @@ export const isWalletFrozen = (u: BanFields) => isBanned(u);
 /** Withdrawals frozen by payments itself: a payout we reversed was paid after all, until an admin resolves it (ADR 0013). */
 export const isUnderPaymentReview = (u: Pick<User, "withdrawalsFrozenAt">) => !!u.withdrawalsFrozenAt;
 
-type WithdrawFields = Pick<User, "isSystem" | "isGuest" | "emailVerifiedAt" | "deletedAt" | "phoneVerifiedAt" | "bannedAt" | "withdrawalsFrozenAt"> & Partial<Pick<User, "isBrand">>;
+type WithdrawFields = Pick<User, "isSystem" | "isGuest" | "emailVerifiedAt" | "deletedAt" | "phoneVerifiedAt" | "bannedAt" | "withdrawalsFrozenAt"> & AgeFields & Partial<Pick<User, "isBrand">>;
 
 /**
  * What the user row doesn't say: what they owe (ledger.owedKobo), and whether a deleted account with their
@@ -51,6 +76,8 @@ export function withdrawBlockReason(u: WithdrawFields, ctx: WithdrawContext): Wi
   } else {
     if (!u.emailVerifiedAt) return "email_unverified";
     if (!u.phoneVerifiedAt) return "phone_unverified";
+    const age = cashAgeRefusal(u);
+    if (age) return age;
   }
   if (isWalletFrozen(u)) return "frozen";
   if (isUnderPaymentReview(u)) return "payment_review";

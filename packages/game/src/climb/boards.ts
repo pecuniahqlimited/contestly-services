@@ -22,7 +22,18 @@ export function weekPlaces(rows: readonly WeekScore[]): WeekPlace[] {
     .map((r, i) => ({ ...r, place: i + 1 }));
 }
 
-/** The pending awards for a closed week: the top places that have a prize. */
-export function weeklyAwards(places: readonly WeekPlace[], prizeKobo: readonly number[]) {
-  return places.slice(0, prizeKobo.length).map((p) => ({ userId: p.userId, place: p.place, points: p.points, amountKobo: prizeKobo[p.place - 1] }));
+/**
+ * The pending awards for a closed week: prizes in order to the top places that may win cash. A place passed over
+ * (a minor: ADR 0018 §9) keeps its place on the board, and its prize goes to the next place that may; each award
+ * keeps its board place. Returns the awards and the places passed over.
+ */
+export function weeklyAwards(places: readonly WeekPlace[], prizeKobo: readonly number[], passOver: (userId: string) => boolean = () => false) {
+  const awards: { userId: string; place: number; points: number; amountKobo: number }[] = [];
+  const passed: WeekPlace[] = [];
+  for (const p of places) {
+    if (awards.length === prizeKobo.length) break;
+    if (passOver(p.userId)) { passed.push(p); continue; }
+    awards.push({ userId: p.userId, place: p.place, points: p.points, amountKobo: prizeKobo[awards.length] });
+  }
+  return { awards, passed };
 }

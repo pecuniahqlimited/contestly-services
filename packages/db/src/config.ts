@@ -6,6 +6,7 @@ import { challengeConfigSchema, DEFAULT_CHALLENGE_CONFIG, signInConfigSchema, DE
   aboutConfigSchemaFor, accountsConfigSchema, chatConfigSchema, paymentsConfigSchema, climbSettingsSchema, socialConfigSchema, partyConfigSchema, questionsConfigSchema,
   type AboutAudience, type AboutConfig,
 } from "@contestly/shared";
+import { DEFAULT_DEMOGRAPHICS_CONFIG, demographicsConfigSchema } from "@contestly/shared/demographics";
 import { db, type Tx } from "./client.js";
 import { aboutConfigs, appConfig, partyTemplateConfigs } from "./schema.js";
 
@@ -86,6 +87,11 @@ export const setNudgeConfig = nudgeCfg.set;
 const safety = configEntry("safety", safetyConfigSchema, DEFAULT_SAFETY_CONFIG);
 export const getSafetyConfig = safety.get;
 export const setSafetyConfig = safety.set;
+
+/** Demographics (ADR 0018 §9): whether onboarding shows "A bit about you", and when the second ask comes. */
+const demographics = configEntry("demographics", demographicsConfigSchema, DEFAULT_DEMOGRAPHICS_CONFIG);
+export const getDemographicsConfig = demographics.get;
+export const setDemographicsConfig = demographics.set;
 
 export interface AboutConfigRow { audience: AboutAudience; version: number; config: AboutConfig; createdAt: Date }
 const asRow = (r: typeof aboutConfigs.$inferSelect): AboutConfigRow => ({ audience: r.audience as AboutAudience, version: r.version, config: r.config, createdAt: r.createdAt });

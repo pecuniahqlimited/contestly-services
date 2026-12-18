@@ -4,7 +4,7 @@
  */
 import { and, eq, isNull, lt, notExists, sql } from "drizzle-orm";
 import type { makeRedis } from "@contestly/queue";
-import { climbAwards, climbWeekResults, climbWeeks, crewMembers, crews, db, liveUser, pinWeekPrizes, prizesForWeek, socialScores, users } from "@contestly/db";
+import { climbAwards, climbWeekResults, climbWeeks, crewMembers, crews, db, liveUser, pinWeekPrizes, prizesForWeek, recordAdminAction, socialScores, systemActorId, userAgeStatus, users } from "@contestly/db";
 import { crewWeekPlaces, weekPlaces, weeklyAwards } from "@contestly/game";
 import { CLIMB_BOARD_TTL_SECONDS, addDays, climbBoardKey, climbBoardStartOfDayKey, lagosDay, weekEndsAt, weekOf } from "@contestly/shared";
 
@@ -42,13 +42,22 @@ export async function closeWeeks() {
       await pinWeekPrizes(tx, week); // a week nothing pinned (scores written outside the API) closes with the current version, recorded
       const { version, prizes } = await prizesForWeek(tx, week);
       // Guests climb but don't place: boards and awards need an account (a live one: deleted accounts don't place).
-      const rows = await tx.select({ userId: climbWeeks.userId, points: climbWeeks.points, reachedAt: climbWeeks.reachedAt }).from(climbWeeks)
+      const rows = await tx.select({ userId: climbWeeks.userId, points: climbWeeks.points, reachedAt: climbWeeks.reachedAt, dateOfBirth: users.dateOfBirth, birthYear: users.birthYear }).from(climbWeeks)
         .innerJoin(users, and(eq(users.id, climbWeeks.userId), eq(users.isGuest, false), liveUser)).where(eq(climbWeeks.week, week));
       const places = weekPlaces(rows);
       if (places.length) await tx.insert(climbWeekResults).values(places.map((p) => ({ week, scope: EVERYONE, userId: p.userId, place: p.place, points: p.points }))).onConflictDoNothing();
-      const awards = weeklyAwards(places, prizes.prizeKobo);
+      // A minor keeps their place on the board, but a cash prize passes to the next place that may take one (ADR 0018 §9).
+      // Anyone not yet confirmed 18+ gets their award, held until they confirm (approveAward).
+      const ages = new Map(rows.map((r) => [r.userId, userAgeStatus(r)]));
+      const { awards, passed } = weeklyAwards(places, prizes.prizeKobo, (id) => ages.get(id) === "minor");
       if (awards.length) await tx.insert(climbAwards).values(awards.map((a) => ({ week, scope: EVERYONE, ...a }))).onConflictDoNothing();
-      console.log(`[climb] week ${week} closed: ${places.length} placed, ${awards.length} pending award(s) for an admin (prizes v${version ?? "none"})`);
+      if (passed.length) {
+        const actor = await systemActorId(tx);
+        for (const p of passed) {
+          await recordAdminAction(tx, { adminUserId: actor, action: "climb.award_passed_over_minor", targetType: "user", targetId: p.userId, before: null, after: { week, place: p.place, points: p.points }, reason: "Under 18: Climb cash prizes are for 18+ (ADR 0018 §9)" });
+        }
+      }
+      console.log(`[climb] week ${week} closed: ${places.length} placed, ${awards.length} pending award(s) for an admin, ${passed.length} under-18 place(s) passed over (prizes v${version ?? "none"})`);
     });
   }
 }

@@ -91,6 +91,8 @@ export async function archiveAccount(tx: Tx, user: User, reason: string | null, 
     archivedBio: user.bio, archivedPhone: user.phone, archivedPhoneHmac: user.phoneHmac, archivedEmailKey: user.email ? normaliseEmail(user.email) : null,
     email: null, handle: deletedHandle(user.id), displayName: DELETED_DISPLAY_NAME, avatarEmoji: DELETED_AVATAR_EMOJI, bio: null,
     phone: null, phoneHmac: null, interests: [], invitePartyId: null,
+    // Demographics are cleared outright, never archived (ADR 0018 §9).
+    gender: null, dateOfBirth: null, birthYear: null, state: null, dateOfBirthLockedAt: null,
   }).where(eq(users.id, user.id));
 
   const disabled = await tx.update(userIdentities).set({ disabledAt: now })

@@ -8,7 +8,7 @@ import { DEFAULT_CLIMB_LADDER, NO_CLIMB_PRIZES, climbLadderSchema, climbPrizesSc
 import { db, type Tx } from "./client.js";
 import { climbAwards, climbDays, climbLadders, climbPrizeConfigs, climbWeekPrizes, climbWeeks, climbRuns, users, type ClimbRunRow, type User } from "./schema.js";
 import * as ledger from "./ledger.js";
-import { canBePaidCash } from "./payable.js";
+import { canBePaidCash, cashAgeCheck, cashAgeRefusal } from "./payable.js";
 import { getSocialConfig } from "./config.js";
 import { addFeedEvent } from "./social.js";
 
@@ -153,10 +153,13 @@ export async function approveAward(tx: Tx, awardId: string, adminId: string) {
   if (award.status === "paid") return award;
   const decided = award.status === "pending" ? { decidedByUserId: adminId, decidedAt: new Date() } : {};
   const [winner] = await tx.select().from(users).where(eq(users.id, award.userId));
-  if (!canBePaidCash(winner)) {
+  // Held until they can be paid: signed up with a verified email, and confirmed 18+ (ADR 0018 §9). Confirming their
+  // date of birth, like signing up, pays it (payHeldAwards).
+  if (!canBePaidCash(winner) || cashAgeRefusal(winner)) {
     const [held] = await tx.update(climbAwards).set({ status: "approved", ...decided }).where(eq(climbAwards.id, awardId)).returning();
     return held;
   }
+  await cashAgeCheck(tx, winner);
   await ledger.post(tx, { userId: award.userId, kind: "cash", amountKobo: award.amountKobo, type: "climb_prize", refType: "climb_award", refId: award.id, idempotencyKey: `climb_award:${award.id}` });
   const [paid] = await tx.update(climbAwards).set({ status: "paid", paidAt: new Date(), ...decided }).where(eq(climbAwards.id, awardId)).returning();
   return paid;
@@ -172,7 +175,7 @@ export async function rejectAward(tx: Tx, awardId: string, adminId: string) {
   return rejected;
 }
 
-/** Pay every approved-but-unpaid award of a user who can now be paid (they just signed up). Idempotent. */
+/** Pay every approved-but-unpaid award of a user who can now be paid (they just signed up, or confirmed they're 18+). Idempotent. */
 export async function payHeldAwards(tx: Tx, userId: string) {
   const held = await tx.select({ id: climbAwards.id, decidedByUserId: climbAwards.decidedByUserId }).from(climbAwards)
     .where(and(eq(climbAwards.userId, userId), eq(climbAwards.status, "approved")));

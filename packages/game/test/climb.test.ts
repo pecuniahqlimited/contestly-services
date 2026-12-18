@@ -467,10 +467,22 @@ describe("boards and weekly prizes", () => {
   it("awards go to the top places that have a prize, and fewer players means fewer awards", () => {
     const at = new Date();
     const places = weekPlaces([{ userId: "a", points: 9, reachedAt: at }, { userId: "b", points: 8, reachedAt: at }]);
-    expect(weeklyAwards(places, [500, 300, 100])).toEqual([
+    expect(weeklyAwards(places, [500, 300, 100]).awards).toEqual([
       { userId: "a", place: 1, points: 9, amountKobo: 500 },
       { userId: "b", place: 2, points: 8, amountKobo: 300 },
     ]);
-    expect(weeklyAwards(places, [])).toEqual([]);
+    expect(weeklyAwards(places, []).awards).toEqual([]);
+  });
+  it("a place passed over (a minor) keeps its board place; its prize goes to the next place, and so on down", () => {
+    const at = new Date();
+    const places = weekPlaces(["a", "kid", "b", "c"].map((userId, i) => ({ userId, points: 10 - i, reachedAt: at })));
+    const { awards, passed } = weeklyAwards(places, [500, 300], (id) => id === "kid");
+    expect(awards).toEqual([
+      { userId: "a", place: 1, points: 10, amountKobo: 500 },
+      { userId: "b", place: 3, points: 8, amountKobo: 300 },
+    ]);
+    expect(passed.map((p) => [p.userId, p.place])).toEqual([["kid", 2]]);
+    // Past the last prize nobody else is looked at.
+    expect(weeklyAwards(places, [500], (id) => id === "c").passed).toEqual([]);
   });
 });

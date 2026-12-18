@@ -7,10 +7,10 @@
 import { and, eq, isNull, ne } from "drizzle-orm";
 import { cleanName,
   canOfferNonCashPrize, curateHostType, crewMembers, crews, db, getPartyConfig, joinPartyThread, ledger, parties, partyCardLine,
-  partyPrizes, prospectiveHost, syncQuestionBank, systemLine, crewThreadId, type Acting, type Party, type Tx, type User,
+  partyPrizes, prospectiveHost, syncQuestionBank, systemLine, crewThreadId, cashAgeCheck, type Acting, type Party, type Tx, type User,
 } from "@contestly/db";
 import { notifyQueue, partyQueue } from "@contestly/queue";
-import { BRAND_NOT_VERIFIED, BRAND_ROLE_FORBIDDEN, SPLITS, checkPrizeCaps, checkStakes, isFreeParty, isGoods, platformFeeKobo, postsToCorner, startsAtFor, type ChatMessage, type CreatePartyInput, type PartyTemplateCopy } from "@contestly/shared";
+import { BRAND_NOT_VERIFIED, BRAND_ROLE_FORBIDDEN, SPLITS, checkPrizeCaps, checkStakes, isFreeParty, isGoods, partyHasPrize, platformFeeKobo, postsToCorner, startsAtFor, type ChatMessage, type CreatePartyInput, type PartyTemplateCopy } from "@contestly/shared";
 import { httpError } from "./httpError.js";
 import { inviteToParty } from "./invites.js";
 import { assertQuestionsClean, writePartyQuestions } from "./partyQuestions.js";
@@ -69,6 +69,9 @@ export async function createParty(me: User, input: CreatePartyInput, opts: Creat
   const feeKobo = platformFeeKobo(body, cfg.limits);
   const lines: ChatMessage[] = [];
   const { party, invited } = await db.transaction(async (tx) => {
+    // Hosting a prize party (a cash prize, or a brand's goods) is for 18+ (ADR 0018 §9): the person making it, also
+    // when they make it as a brand.
+    if (partyHasPrize(body)) await cashAgeCheck(tx, me);
     const crew = body.crewId ? await crewForParty(tx, body.crewId, me.id) : null;
     const [p] = await tx.insert(parties).values({ createdByUserId: me.id, brandId, title: body.title, category: body.category, entryKobo: body.entryKobo, maxPlayers: body.maxPlayers, questionCount: body.questions.length, questionSeconds: body.secondsPerQuestion, funding: body.funding, hostPoolKobo: body.hostPoolKobo, feeKobo, prizeKind: body.prizeKind, split: [...SPLITS[body.split].shares], limits: cfg.limits, visibility: body.visibility, coverColor: body.coverColor, coverEmoji: body.coverEmoji, startsAt, crewId: crew?.id, isSim: me.isSim, template, hostRules }).returning();
     // The host's cash prize and its fee are held now, so they can't be spent elsewhere: the prize paid out by place and

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, asc, count } from "drizzle-orm";
-import { db, users, parties, partyPlayers, publicHostId, getPartyConfig, hostCancelParty, leaveSeat, takeSeat, joinPartyThread, messagesPage, partyThreadId, prospectiveHost, canOfferNonCashPrize, curateHostType, systemLine, simVisibleTo, cornerReach } from "@contestly/db";
-import { type ChatMessage, type LeavePartyResponse, type PartyCancelledEvent, type SeatsChangedEvent, type PartyEditedEvent, editPartySchema, hostCancelMessage, hostCancelSchema, partiesTabOrder, SIGN_UP_REQUIRED, isStaked, createPartySchema, partyLimitsResponseSchema, inviteToPartySchema, questionDisclosure, visibleLimits, postsToCorner } from "@contestly/shared";
+import { db, users, parties, partyPlayers, publicHostId, getPartyConfig, hostCancelParty, leaveSeat, takeSeat, joinPartyThread, messagesPage, partyThreadId, prospectiveHost, canOfferNonCashPrize, curateHostType, systemLine, simVisibleTo, cornerReach, cashAgeCheck } from "@contestly/db";
+import { type ChatMessage, type LeavePartyResponse, type PartyCancelledEvent, type SeatsChangedEvent, type PartyEditedEvent, editPartySchema, hostCancelMessage, hostCancelSchema, partiesTabOrder, SIGN_UP_REQUIRED, partyHasPrize, createPartySchema, partyLimitsResponseSchema, inviteToPartySchema, questionDisclosure, visibleLimits, postsToCorner } from "@contestly/shared";
 import { notifyQueue, partyQueue, PARTY_EVENTS_CHANNEL } from "@contestly/queue";
 import { requireSession, requireUser, uuidParam } from "../auth.js";
 import { actor } from "../acting.js";
@@ -104,8 +104,10 @@ export async function partiesRoutes(app: FastifyInstance) {
       const [p] = await tx.select().from(parties).where(eq(parties.id, id)).for("update");
       if (!p) return { status: 404, body: { error: "not_found" } };
       if (p.status !== "open") return { status: 409, body: { error: "party_not_open" } };
-      // Guests play free parties only: no entry, no cash to win (and they can't win goods either; settlement skips them).
-      if (me.isGuest && isStaked(p)) return { status: 403, body: { error: SIGN_UP_REQUIRED } };
+      // Guests play free parties only: nothing to win, cash or goods (CLAUDE.md, Onboarding: a prize party needs sign-up).
+      if (me.isGuest && partyHasPrize(p)) return { status: 403, body: { error: SIGN_UP_REQUIRED } };
+      // A prize party is for 18+ (ADR 0018 §9): 403 age_confirmation_required or age_restricted.
+      if (partyHasPrize(p)) await cashAgeCheck(tx, me);
       if (await barredFromPlaying(p, me.id)) return { status: 403, body: { error: "seen_the_questions_cannot_play" } };
       const [{ n }] = await tx.select({ n: count() }).from(partyPlayers).where(eq(partyPlayers.partyId, id));
       if (Number(n) >= p.maxPlayers) return { status: 409, body: { error: "party_full" } };

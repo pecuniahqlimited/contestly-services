@@ -31,3 +31,4 @@ export * from "./hostBank.js";
 export * from "./hostingCoins.js";
 export * from "./brands/index.js";
 export * from "./runChallenges.js";
+export * from "./demographics.js";
