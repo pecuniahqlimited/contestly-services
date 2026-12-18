@@ -39,6 +39,9 @@ const demoChallenge = [
   { prompt: "\"Gongo Aso\" is by…", options: ["9ice", "Wande Coal", "Asa", "Dagrin"], correctIndex: 0 },
 ];
 
+/** The demo people are adults, so they can host and join prize parties (cash is 18+, ADR 0018 §9); brands have no age. */
+const SEED_ADULT_DOB = "1990-06-15";
+
 const people = [
   { id: uid(1), handle: "tunde", displayName: "Tunde Bakare", avatarEmoji: "🦁", bio: "Football head. I host a party every Friday night.", interests: ["Football", "General knowledge"], isBrand: false, isVerified: false },
   { id: uid(2), handle: "ada.o", displayName: "Ada Obi", avatarEmoji: "🦋", bio: "Law student. Trivia is my cardio.", interests: ["Afrobeats", "History"], isBrand: false, isVerified: false },
@@ -63,9 +66,9 @@ await db.transaction(async (tx) => {
   // Upsert on handle: a dev handle auto-created before seeding keeps its row (and id) but gets the demo profile back.
   // Demo accounts are signed up: a verified (dev) email, like an x-dev-user.
   // A brand's account has no email: it's never signed into (ADR 0017).
-  const rows = await tx.insert(users).values(people.map((p) => (p.isBrand ? { ...p, email: null, emailVerifiedAt: null, who: "brand" } : { ...p, email: `${p.handle}@dev.contestly.invalid`, emailVerifiedAt: new Date() }))).onConflictDoUpdate({
+  const rows = await tx.insert(users).values(people.map((p) => (p.isBrand ? { ...p, email: null, emailVerifiedAt: null, who: "brand" } : { ...p, email: `${p.handle}@dev.contestly.invalid`, emailVerifiedAt: new Date(), dateOfBirth: SEED_ADULT_DOB }))).onConflictDoUpdate({
     target: users.handle,
-    set: { displayName: dsql`excluded.display_name`, avatarEmoji: dsql`excluded.avatar_emoji`, bio: dsql`excluded.bio`, interests: dsql`excluded.interests`, isBrand: dsql`excluded.is_brand`, isVerified: dsql`excluded.is_verified`, email: dsql`excluded.email`, emailVerifiedAt: dsql`excluded.email_verified_at`, isGuest: false, streakDays: 0, lastPlayedOn: null },
+    set: { displayName: dsql`excluded.display_name`, avatarEmoji: dsql`excluded.avatar_emoji`, bio: dsql`excluded.bio`, interests: dsql`excluded.interests`, isBrand: dsql`excluded.is_brand`, isVerified: dsql`excluded.is_verified`, email: dsql`excluded.email`, emailVerifiedAt: dsql`excluded.email_verified_at`, dateOfBirth: dsql`excluded.date_of_birth`, isGuest: false, streakDays: 0, lastPlayedOn: null },
   }).returning();
   const by = Object.fromEntries(rows.map((u) => [u.handle, u.id]));
 

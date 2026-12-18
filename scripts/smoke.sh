@@ -17,6 +17,12 @@ for u in tunde zee; do
   echo "topup $u: $(curl -s -H "x-dev-user: $u" -H 'content-type: application/json' -X POST $API/wallet/dev-topup -d '{"nairaAmount":1000}')"
 done
 echo "me:       $(curl "${H[@]}" $API/me | j "d['handle'], d['wallet']")"
+# Cash is 18+ (ADR 0018 §9): the host and the player confirm a date of birth (a locked one sent again is no change).
+ADULT_DOB=1990-06-15
+for u in tunde zee; do
+  [ "$(curl -s -H "x-dev-user: $u" $API/me/demographics | j "d['ageStatus']")" = adult ] || curl -s -o /dev/null -H "x-dev-user: $u" -H 'content-type: application/json' -X PATCH $API/me/demographics -d '{"dateOfBirth":"'"$ADULT_DOB"'"}'
+done
+echo "age:      $(curl -s -H 'x-dev-user: zee' $API/me/demographics | j "d['ageStatus'], d['dateOfBirthLocked']")"
 # A party's questions are the host's own (ADR 0020): three or more, four options each, one marked right.
 QS='[{"question":"Which city is Nigeria'"'"'s capital?","options":["Lagos","Abuja","Kano","Ibadan"],"correctIndex":1},{"question":"Which river joins the Niger at Lokoja?","options":["Benue","Ogun","Cross","Kaduna"],"correctIndex":0},{"question":"Which year did Nigeria become independent?","options":["1957","1960","1963","1966"],"correctIndex":1}]'
 IN3=$(date -u -v+3M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "+3 minutes" +%Y-%m-%dT%H:%M:%SZ)
@@ -29,6 +35,11 @@ echo "created:  $PID"
 echo "host:     $(curl -s -H 'x-dev-user: tunde' -X POST $API/parties/$PID/join)"
 echo "set:      $(curl "${H[@]}" $API/parties/$PID/questions | j "len(d['questions']), [q['correctIndex'] for q in d['questions']]")"
 echo "not host: $(curl -s -H 'x-dev-user: zee' $API/parties/$PID/questions)"
+# A prize party refuses someone who hasn't said their age, and someone under 18; free parties don't ask.
+MINOR_DOB="$(( $(date +%Y) - 12 ))-01-01"
+curl -s -o /dev/null -H 'x-dev-user: smokeyoung' -H 'content-type: application/json' -X PATCH $API/me/demographics -d '{"dateOfBirth":"'"$MINOR_DOB"'"}'
+echo "unsaid:   $(curl -s -H 'x-dev-user: smokeunsaid' -X POST $API/parties/$PID/join | j "d['error']")"
+echo "under 18: $(curl -s -H 'x-dev-user: smokeyoung' -X POST $API/parties/$PID/join | j "d['error']")"
 echo "join zee: $(curl -s -H 'x-dev-user: zee' -X POST $API/parties/$PID/join)"
 echo "replay:   $(curl -s -H 'x-dev-user: zee' -X POST $API/parties/$PID/join)"
 echo "bad id:   $(curl -s -H 'x-dev-user: zee' -X POST $API/parties/nope/join)"
