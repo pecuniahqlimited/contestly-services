@@ -89,6 +89,7 @@ Not imported (decided 28 Nov 2026, ADR 0020): the new app has no question bank; 
 ## Consequences
 
 - The import is a script in the services repo (`npm run migrate:legacy -- --snapshot <path> [--dry-run]`), idempotent, with a reconciliation report.
+- For §9 the importer maps the old profile's gender (male, female; undisclosed → prefer_not_to_say) and birth year (`birth_year` or `year_of_birth`; a value it doesn't recognise isn't carried and is counted), sets `demographics_asked_count` to the maximum for anyone who answered either so they aren't asked again, and flags each account under 18 by birth year: listed in the import report, and one holding cash raises a warning alert (`migration.minor_with_cash`) in the import's transaction for an admin to decide. Built 18 Dec 2026 (branch `demographics`).
 - The API gains `POST /auth/legacy-exchange` and a legacy-reference parking path for Paystack webhooks.
 - The old app needs three switches before the day (freeze entries, freeze withdrawals, read-only), which may need a small Lovable change.
 - Personal data moves between systems; the export is encrypted at rest and in transit, kept only on the machines that need it, and deleted after the second post-cutover reconciliation.

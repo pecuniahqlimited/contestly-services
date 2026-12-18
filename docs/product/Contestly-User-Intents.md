@@ -34,6 +34,7 @@ Onboarding is a 90-second game that ends on Home. Three entry states decide what
 | 1.3 | As a visitor with an invite to a prize party, I want to sign up and land in that party so I can play for the prize | Required when there's a prize (cash or goods). Welcome says why in one line. Sign-up ends in that lobby | Invite links, onboarding, wallet |
 | 1.4 | As a visitor, I want to say whether I'm a person or a brand so the rest of onboarding fits me | Two tiles. Brand path gets brand picks and the verification checklist afterwards | Accounts |
 | 1.5 | As a new player, I want a few quick questions about me, at my own pace, so the app knows my interests and what I'm here for without a form | Questions and options are set in the admin console (versioned) and map to lanes and the archetype (competitor / host / grinder / fan). Not timed; back allowed. No pick is asked twice. Editable later from Me | Profile, admin config, recommendation |
+| 1.5b | As a new player, I can tell Contestly a bit about me, or skip it (ADR 0018 §9) | One optional screen after About you, "A bit about you": gender chips (male, female, prefer not to say), date of birth, state (36 states, FCT, Outside Nigeria). Skip moves on. One line: "Only used to improve Contestly. Never shown to anyone." Skipped: asked once more as a sheet after the first finished party (twice at most, admin config). Never on a profile or shown to anyone; counted only in aggregate; cleared on deletion. Editable in Me | Profile, admin config |
 | 1.6 | (Removed Oct 2026: the coins bridge screen) | | |
 | 1.7 | (Removed Oct 2026: the quick-fire coins round) | | |
 | 1.8 | As a new player, I want to save my profile in 10 seconds without leaving the app | Google, Apple (iOS) or email + a 6-digit code typed in the app; no links, no passwords. Any sign-up bonus is credited idempotently, once per normalised email and device | Auth, ledger |
@@ -41,7 +42,8 @@ Onboarding is a 90-second game that ends on Home. Three entry states decide what
 | 1.10 | As a new player, I want to set a name and @handle and go straight to Home | Handle is unique and is the @mention token. No "first move" screen; Home already recommends | Profile |
 | 1.11 | As a new brand, I want to finish verification after naming my brand so I can host with real prizes | Checklist: registration number, logo, site or social, business email; payout account only for cash prizes. Can host with coins before verified; cash and product prizes unlock on approval | Brand verification, review queue |
 | 1.12 | As a returning person, I want "I have an account" to take me straight to sign-in | The same Google / Apple / email-code screen | Auth |
-| 1.13 | As a player with winnings, I want to withdraw them safely | A verified phone number is required before the first cash withdrawal, one per account | Auth, wallet |
+| 1.13 | As a player with winnings, I want to withdraw them safely | A verified phone number is required before the first cash withdrawal, one per account; and a date of birth showing 18+ | Auth, wallet |
+| 1.14 | As a player trying a cash action (a prize party, hosting one, a Climb cash prize, a withdrawal), I want to be asked my date of birth there and then, and carry on | Cash is 18+ (ADR 0018 §9), self-declared. No date of birth: a sheet asks for it ("Prize parties and withdrawals are for 18+"), then retries the action. Under 18: "You need to be 18 or older for prizes and withdrawals. Free parties and the Climb are open to you."; lists show prize parties as unavailable with that line instead of a Join that fails. A date of birth that has passed a cash check is read-only in Me ("Contact support to change it") | Accounts, wallet, parties |
 
 ## 2. Home and discovery
 
@@ -227,6 +229,8 @@ Every nudge is a worker-emitted event delivered as push when the app is closed a
 - **Money is integer kobo in an append-only ledger** with idempotency keys; coins and cash are separate accounts; non-cash prizes are a fulfilment state machine, not a ledger entry.
 - **Host-written disclosure.** Players are always told the questions are host-written. Whoever has seen a set cannot play it; the host never plays. No AI anywhere (ADR 0020).
 - **Never fake presence.** "Online", "playing now" and "N in your round" must be true.
+- **Cash is 18+** (ADR 0018 §9): prize parties (joining or hosting), Climb cash prizes and withdrawals need a date of birth showing 18+. Free parties and the Climb are open to everyone.
+- **Demographics are private**: gender, date of birth and state are never on a profile or shown to anyone, and are counted only in aggregate.
 - **Guests** play and chat only; no saved score, no prizes, no coins; allowed only for free parties with no cash to be won.
 - **Chat scope.** No general chat room. Party chat is open in the lobby, on standings and after; closed during question and reveal.
 - **No blank Home.** Every state has a next move.
