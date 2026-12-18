@@ -9,7 +9,7 @@ import { and, eq } from "drizzle-orm";
 import { climbChallengeAttempts, climbChallenges, climbWeekPrizes, climbWeeks, db, ledgerAccounts, ledgerEntries, sql, users } from "@contestly/db";
 import { climbQueue, closeQueues } from "@contestly/queue";
 import { lagosDay } from "@contestly/shared";
-import { api, call, failureCount, makeContacts, nextClimbRound, ok, putBack, putBackLater, rightClimbAnswer, sleep, waitFor, wrongClimbAnswer } from "./sim-lib.js";
+import { SIM_ADULT_DOB, api, call, failureCount, makeContacts, nextClimbRound, ok, putBack, putBackLater, rightClimbAnswer, sleep, waitFor, wrongClimbAnswer } from "./sim-lib.js";
 
 /** The earliest Monday from 2001 to 2019 that no week row, prize pin, result or award uses yet (sim and test weeks live there, far from real ones). */
 async function unusedPastWeek(): Promise<string> {
@@ -243,8 +243,12 @@ try {
     const held = await api(ADMIN, "POST", `/admin/climb/awards/${awards[0].id}/approve`);
     ok(held.status === "approved" && held.canBePaid === false && held.paidAt === null, "approved for a winner without a signed-in account: waits, unpaid");
     await db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, kemi)); // payable again (the onboarding sim covers real sign-up paying held awards)
+    // Cash prizes are 18+ (ADR 0018 §9): still held until Kemi confirms a date of birth, which pays it.
+    const ageHeld = await api(ADMIN, "POST", `/admin/climb/awards/${awards[0].id}/approve`);
+    ok(ageHeld.status === "approved" && ageHeld.canBePaid === false, "signed in but not confirmed 18+: still held");
+    if ((await api(KEMI, "GET", "/me/demographics")).ageStatus !== "adult") await api(KEMI, "PATCH", "/me/demographics", { dateOfBirth: SIM_ADULT_DOB });
     const paid = await api(ADMIN, "POST", `/admin/climb/awards/${awards[0].id}/approve`);
-    ok(paid.status === "paid" && !!paid.paidAt, "approving again once they can be paid pays it");
+    ok(paid.status === "paid" && !!paid.paidAt, "confirming 18+ pays it, and approving again changes nothing");
     await api(ADMIN, "POST", `/admin/climb/awards/${awards[0].id}/approve`);
     const credits = await db.select({ amount: ledgerEntries.amountKobo }).from(ledgerEntries).innerJoin(ledgerAccounts, eq(ledgerAccounts.id, ledgerEntries.accountId))
       .where(and(eq(ledgerAccounts.userId, kemi), eq(ledgerEntries.type, "climb_prize")));

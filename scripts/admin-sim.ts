@@ -16,7 +16,7 @@ import { Client, type Room } from "colyseus.js";
 import { eq } from "drizzle-orm";
 import { db, partyQuestions, sql } from "@contestly/db";
 import { MSG, PARTY_ROOM, kobo, type QuestionFormat } from "@contestly/shared";
-import { promoteStart, putBack, RT, api, call, correctAnswer, failureCount, hostCashPrize, ok, partyBody, partyNetKobo, sleep, waitFor, wrongAnswer } from "./sim-lib.js";
+import { promoteStart, putBack, RT, api, call, confirmAdults, correctAnswer, failureCount, hostCashPrize, ok, partyBody, partyNetKobo, sleep, waitFor, wrongAnswer } from "./sim-lib.js";
 
 const tag = randomBytes(3).toString("hex");
 const ADMIN = "tunde"; // any dev user passes requireAdmin in AUTH_MODE=dev
@@ -29,6 +29,8 @@ const ids = new Map<string, string>();
 for (const p of [HOST, WINNER, P3, P4, HOST2, P5, P6]) ids.set(p, await userId(p));
 
 for (const host of [HOST, HOST2]) await api(host, "POST", "/wallet/dev-topup", { nairaAmount: 1000 });
+// Cash prize parties are 18+ to host and to join (ADR 0018 §9).
+await confirmAdults(HOST, WINNER, P3, P4, HOST2, P5, P6);
 
 /** A party with a host's ₦500 cash prize (winner takes all) and three questions of the host's own. */
 async function createParty(host: string, title: string) {
