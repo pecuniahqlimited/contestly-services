@@ -482,10 +482,11 @@ describe("the brand wallet", () => {
     const account = (await call({ method: "POST", url: "/wallet/bank-accounts", headers: asBrand(t.owner, t.brand), payload: { resolveToken: resolved.resolveToken, accountName: resolved.accountName } })).json().accounts[0];
     const withdraw = (u: User) => call({ method: "POST", url: "/wallet/withdrawals", headers: asBrand(u, t.brand), payload: { amountKobo: kobo(1_500), bankAccountId: account.id, clientRequestId: randomUUID() } });
     expect((await withdraw(t.admin)).json()).toMatchObject({ error: "brand_role_forbidden", details: { capability: "wallet.withdraw" } });
-    // The owner must pass a person's checks too: no verified phone, no withdrawal.
-    await db.update(users).set({ phoneVerifiedAt: null }).where(eq(users.id, t.owner.id));
+    // The owner must pass a person's checks too: no verified email, no withdrawal.
+    const ownerEmailAt = t.owner.emailVerifiedAt;
+    await db.update(users).set({ emailVerifiedAt: null }).where(eq(users.id, t.owner.id));
     expect((await withdraw(t.owner)).json()).toMatchObject({ error: "withdraw_not_allowed", details: { reason: "owner_cannot_withdraw" } });
-    await db.update(users).set({ phoneVerifiedAt: new Date() }).where(eq(users.id, t.owner.id));
+    await db.update(users).set({ emailVerifiedAt: ownerEmailAt }).where(eq(users.id, t.owner.id));
     const out = await withdraw(t.owner);
     expect(out.statusCode, out.body).toBe(201);
     expect(out.json().payout).toMatchObject({ amountKobo: kobo(1_500) });

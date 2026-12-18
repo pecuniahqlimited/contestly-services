@@ -529,7 +529,7 @@ describe("a ban's effects", () => {
     expect((await db.select().from(payouts).where(eq(payouts.id, payout.id)))[0]).toMatchObject({ status: "awaiting_approval", holdReason: "blocked:frozen" });
 
     const u = await reload(banned);
-    expect(withdrawBlockReason(u, { owedKobo: 0 })).toBe("frozen");
+    expect(withdrawBlockReason(u, { owedKobo: 0, phoneRequired: true })).toBe("frozen");
     expect(await refusal(createTopup(u, kobo(1000), { returnUrl: "https://x.invalid" }))).toBe("wallet_frozen");
     const third = await party(other);
     expect(await refusal(seat(third, u))).toBe("wallet_frozen");
@@ -538,7 +538,7 @@ describe("a ban's effects", () => {
 
     // Unbanned: the wallet opens; the held withdrawal stays with a payments admin.
     await app.inject({ method: "POST", url: `/admin/users/${banned.id}/unban`, headers: as(admin), payload: { reason: "mistaken identity" } });
-    expect(withdrawBlockReason(await reload(banned), { owedKobo: 0 })).toBeNull();
+    expect(withdrawBlockReason(await reload(banned), { owedKobo: 0, phoneRequired: true })).toBeNull();
     expect((await db.select().from(payouts).where(eq(payouts.id, payout.id)))[0].status).toBe("awaiting_approval");
   });
 
@@ -550,7 +550,7 @@ describe("a ban's effects", () => {
     const res = await app.inject({ method: "POST", url: `/admin/users/${s.id}/suspend`, headers: as(admin), payload: { reason: "cooling off", hours: 48, category: "harassment" } });
     expect(res.json().user).toMatchObject({ banCategory: "harassment" });
     expect((await applyBanEffects(banDeps, s.id)).seatsFreed).toBe(1);
-    expect(withdrawBlockReason({ ...(await reload(s)), phoneVerifiedAt: new Date() }, { owedKobo: 0 })).toBe("frozen");
+    expect(withdrawBlockReason({ ...(await reload(s)), phoneVerifiedAt: new Date() }, { owedKobo: 0, phoneRequired: true })).toBe("frozen");
     await app.inject({ method: "POST", url: `/admin/users/${s.id}/unsuspend`, headers: as(admin), payload: { reason: "spoke to them" } });
     expect(await reload(s)).toMatchObject({ bannedAt: null, bannedUntil: null });
     expect((await db.select().from(adminActions).where(and(eq(adminActions.targetId, s.id), eq(adminActions.action, "user.unsuspend")))).length).toBe(1);

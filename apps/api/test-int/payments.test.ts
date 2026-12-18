@@ -10,10 +10,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, count, desc, eq, gte, inArray, like, notInArray, sql as sqlRaw } from "drizzle-orm";
 import {
   accountHasPaymentIssue, devAdminHandles, grantDevAdmins, adminActions, adminBanRequests, linkedIssueClearances, owedWaivers, paymentFinalizations, paymentPermissionGrants, adminAlert, adminAlerts, adminPermissions, afterCommit, archiveAccount, clearExpiredArchives, moneyTransaction, invariantAcknowledgments, cancelIfUnplaceable, db, deletionBlockers, partyPlayers, potBalance, takeSeat, getPaymentsConfig, ledger, ledgerAccounts, ledgerEntries, parties, paymentConfigChanges, paymentReconItems, paymentSettings, paymentWebhookEvents, paymentWebhookRejections,
-  payoutAccounts, payoutContradictions, payouts, setPaymentsConfig, sql, systemActorId, topups, users, type Payout, type Tx, type User,
+  payoutAccounts, payoutContradictions, payouts, setPaymentsConfig, setPhoneConfig, sql, systemActorId, topups, users, type Payout, type Tx, type User,
 } from "@contestly/db";
 import {
-  DEFAULT_PAYMENTS_CONFIG, adminFreshCheckResponseSchema, adminPaymentsOverviewSchema, adminPayoutsResponseSchema, adminPendingResponseSchema, adminReconciliationResponseSchema,
+  DEFAULT_PAYMENTS_CONFIG, DEFAULT_PHONE_CONFIG, adminFreshCheckResponseSchema, adminPaymentsOverviewSchema, adminPayoutsResponseSchema, adminPendingResponseSchema, adminReconciliationResponseSchema,
   adminTopupsResponseSchema, adminWebhooksResponseSchema, kobo, type PaymentsConfig, type PaymentsJob,
 } from "@contestly/shared";
 import {
@@ -749,10 +749,34 @@ describe("limits, approval and who can withdraw", () => {
     expect(await ledger.balances(u.id)).toEqual({ cashKobo: 0, bonusKobo: kobo(5000) });
   });
 
-  it("needs a verified phone and email, and a wallet that isn't frozen (at request and again before sending)", async () => {
-    const nophone = await withdrawer("ponophone", kobo(5000), { phoneVerifiedAt: null });
+  it("phone off (the launch setting): no number needed, GET /me's canWithdraw says so", async () => {
+    await setPhoneConfig(DEFAULT_PHONE_CONFIG);
+    const nophone = await withdrawer("ponophoneoff", kobo(5000), { phone: null, phoneVerifiedAt: null });
+    expect((await app.inject({ method: "GET", url: "/me", headers: as(nophone.u) })).json()).toMatchObject({ phoneAdded: false, canWithdraw: true });
     const res = await app.inject({ method: "POST", url: "/wallet/withdrawals", headers: as(nophone.u), payload: { amountKobo: kobo(1500), bankAccountId: nophone.account.id, clientRequestId: randomUUID() } });
-    expect([res.statusCode, res.json().error, res.json().details.reason]).toEqual([403, "withdraw_not_allowed", "phone_unverified"]);
+    expect(res.statusCode, res.body).toBe(201);
+    expect(await cash(nophone.u)).toBe(kobo(3500));
+  });
+
+  it("phone on: no verified number is phone_unverified, at request and before sending", async () => {
+    await setPhoneConfig({ enabled: true, version: 1 });
+    try {
+      const nophone = await withdrawer("ponophone", kobo(5000), { phone: null, phoneVerifiedAt: null });
+      expect((await app.inject({ method: "GET", url: "/me", headers: as(nophone.u) })).json().canWithdraw).toBe(false);
+      const res = await app.inject({ method: "POST", url: "/wallet/withdrawals", headers: as(nophone.u), payload: { amountKobo: kobo(1500), bankAccountId: nophone.account.id, clientRequestId: randomUUID() } });
+      expect([res.statusCode, res.json().error, res.json().details.reason]).toEqual([403, "withdraw_not_allowed", "phone_unverified"]);
+      // Asked while off, switched on before it's sent: held for an admin, never sent.
+      await setPhoneConfig(DEFAULT_PHONE_CONFIG);
+      const { payout } = await request(nophone.u, nophone.account.id, kobo(1500));
+      await setPhoneConfig({ enabled: true, version: 2 });
+      expect(await submitPayout(payout.id)).toBe("unchanged");
+      expect((await reload(payout.id)).holdReason).toBe("blocked:phone_unverified");
+    } finally {
+      await setPhoneConfig(DEFAULT_PHONE_CONFIG);
+    }
+  });
+
+  it("needs a verified email, and a wallet that isn't frozen (at request and again before sending)", async () => {
     const noemail = await withdrawer("ponoemail", kobo(5000), { emailVerifiedAt: null });
     await expect(request(noemail.u, noemail.account.id, kobo(1500))).rejects.toMatchObject({ details: { reason: "email_unverified" } });
 

@@ -1,7 +1,7 @@
 /** GET /config: public (no session), the support contacts as configured (null when not), and the social numbers the app checks against. */
 import { afterAll, describe, expect, it } from "vitest";
-import { setSignInConfig, setSocialConfig, sql } from "@contestly/db";
-import { DEFAULT_SIGN_IN_CONFIG, DEFAULT_SOCIAL_CONFIG, publicConfigSchema } from "@contestly/shared";
+import { setPhoneConfig, setSignInConfig, setSocialConfig, sql } from "@contestly/db";
+import { DEFAULT_PHONE_CONFIG, DEFAULT_SIGN_IN_CONFIG, DEFAULT_SOCIAL_CONFIG, publicConfigSchema } from "@contestly/shared";
 import { testApp } from "./harness.js";
 
 afterAll(async () => {
@@ -10,18 +10,20 @@ afterAll(async () => {
 });
 
 const signInMethods = { google: false, apple: false };
+const phone = { enabled: false };
 const social = { cornerPostMaxChars: DEFAULT_SOCIAL_CONFIG.cornerPostMaxChars, yourPeopleDays: DEFAULT_SOCIAL_CONFIG.yourPeopleDays };
 
 describe("GET /config", () => {
   it("answers without a session, with the support contacts", async () => {
     await setSocialConfig(DEFAULT_SOCIAL_CONFIG);
     await setSignInConfig(DEFAULT_SIGN_IN_CONFIG);
+    await setPhoneConfig(DEFAULT_PHONE_CONFIG);
     const { app } = await testApp({ publicConfig: { support: { email: "help@contestly.example", whatsapp: "+2348012345678" } } });
     const res = await app.inject({ method: "GET", url: "/config" });
-    expect([res.statusCode, publicConfigSchema.parse(res.json())]).toEqual([200, { support: { email: "help@contestly.example", whatsapp: "+2348012345678" }, social, signInMethods }]);
+    expect([res.statusCode, publicConfigSchema.parse(res.json())]).toEqual([200, { support: { email: "help@contestly.example", whatsapp: "+2348012345678" }, social, signInMethods, phone }]);
     await app.close();
     const { app: unset } = await testApp({ publicConfig: { support: { email: null, whatsapp: null } } });
-    expect((await unset.inject({ method: "GET", url: "/config" })).json()).toEqual({ support: { email: null, whatsapp: null }, social, signInMethods });
+    expect((await unset.inject({ method: "GET", url: "/config" })).json()).toEqual({ support: { email: null, whatsapp: null }, social, signInMethods, phone });
     await unset.close();
   });
 
