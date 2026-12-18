@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { and, desc, eq, ilike, inArray, or, type SQL } from "drizzle-orm";
 import {
-  archivedCrewInvites, archivedFollows, climbAwards, corners, crews, climbWeeks, db, ledger, liftChatTimeout, parties, partyPlayers, recordAdminAction, setChatTimeout, unbanUser, userIdentities, users,
+  archivedCrewInvites, archivedFollows, userAgeStatus, climbAwards, corners, crews, climbWeeks, db, ledger, liftChatTimeout, parties, partyPlayers, recordAdminAction, setChatTimeout, unbanUser, userIdentities, users,
 } from "@contestly/db";
 import {
   adminBanBodySchema, adminBanRequestResponseSchema, adminLedgerPageSchema, adminLedgerQuerySchema, adminReasonBodySchema, adminTimedBodySchema, adminUserDetailSchema, adminUserSearchResponseSchema,
@@ -78,6 +78,7 @@ async function userDetail(id: string) {
     user: {
       ...adminUserRow(u), banReason: u.banReason, bannedUntil: u.bannedUntil?.toISOString() ?? null, banCategory: u.banCategory, chatTimeoutUntil: u.chatTimeoutUntil?.toISOString() ?? null, emailVerifiedAt: u.emailVerifiedAt?.toISOString() ?? null, phoneAdded: !!u.phoneVerifiedAt,
       who: u.who, archetype: u.archetype, aboutVersion: u.aboutVersion, interests: u.interests, streakDays: u.streakDays,
+      ageStatus: userAgeStatus(u), demographicsGiven: !!(u.gender || u.dateOfBirth || u.birthYear != null || u.state),
     },
     identities: identities.map((i) => ({ provider: i.provider, externalId: i.externalId, createdAt: i.createdAt.toISOString(), disabledAt: i.disabledAt?.toISOString() ?? null })),
     deletion: u.deletedAt ? {

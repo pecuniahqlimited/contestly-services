@@ -47,6 +47,7 @@ import { mockCheckoutRoutes, paymentWebhookRoutes } from "./routes/paymentWebhoo
 import { assertPaymentsEnv } from "@contestly/payments";
 import { partyTemplatesRoutes } from "./routes/partyTemplates.js";
 import { hostBankRoutes } from "./routes/hostBank.js";
+import { demographicsRoutes } from "./routes/demographics.js";
 import { adminPartyTemplatesRoutes } from "./routes/adminPartyTemplates.js";
 import { adminFlaggedQuestionsRoutes } from "./routes/adminFlaggedQuestions.js";
 import { sharePageRoutes } from "./routes/sharePage.js";
@@ -144,6 +145,7 @@ export async function buildApp(opts: AppOptions = {}) {
   await app.register(questionsRoutes);
   await app.register(partyTemplatesRoutes);
   await app.register(hostBankRoutes);
+  await app.register(demographicsRoutes);
   await app.register(adminPartyTemplatesRoutes);
   await app.register(adminFlaggedQuestionsRoutes);
   await app.register(adminRoutes);

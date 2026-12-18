@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { and, desc, eq, or, sql } from "drizzle-orm";
-import { canWithdraw, cleanName, cleanOptionalName, db, liveUser, playedWith, users, ledger } from "@contestly/db";
+import { canWithdraw, userAgeStatus, cleanName, cleanOptionalName, db, liveUser, playedWith, users, ledger } from "@contestly/db";
 import { addEmailResponseSchema, addPhoneSchema, contactsMatchSchema, emailStartResponseSchema, emailStartSchema, emailVerifySchema, deleteAccountResponseSchema, deleteAccountSchema, deletionStatusSchema, guestNameSchema, upsertMeSchema } from "@contestly/shared";
 import { requireSession, requireUser } from "../auth.js";
 import { httpError } from "../httpError.js";
@@ -30,6 +30,8 @@ export async function meRoutes(app: FastifyInstance) {
     return {
       ...publicUser(u), isGuest: u.isGuest, isAdmin: u.isAdmin, email: u.email, phoneAdded: !!u.phoneVerifiedAt,
       canWithdraw: canWithdraw(u, await withdrawContext(db, u)), wallet: await ledger.balances(u.id),
+      // Whether cash is open to them (ADR 0018 §9), so lists can mark prize parties for under-18s; never the answers themselves.
+      ageStatus: userAgeStatus(u),
       chatTimeoutUntil: u.chatTimeoutUntil && u.chatTimeoutUntil > new Date() ? u.chatTimeoutUntil.toISOString() : null,
     };
   });
