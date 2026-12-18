@@ -17,6 +17,10 @@
  *     an active Supabase ban → a suspension until then; a chat ban still running → a chat timeout
  *   - identities: ("supabase", old id) always, which is also how a re-run knows the account is already here;
  *     ("google" | "apple", subject) where the old account had them
+ *   - demographics (ADR 0018 §9): gender (undisclosed → prefer_not_to_say) and birth year, where the old profile has
+ *     them; someone who answered either is marked asked (twice), so they aren't asked again. An account whose birth year
+ *     makes them under 18 is imported like any other, listed in the report, and one holding cash raises a warning
+ *     alert for an admin to decide (pay out, or freeze until 18)
  *   - its cash (profiles.withdrawable_points × 100 kobo) through ledger.journal(), from the platform's
  *     platform_funds account (scope "legacy_migration"), keyed migration:<old id>:cash. Bonus coins are not
  *     carried (ADR 0018).
@@ -29,7 +33,8 @@
 import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { and, eq, inArray, isNotNull, like, sql as dsql } from "drizzle-orm";
-import { db, sql as appSql, ledger, users, userIdentities, ledgerEntries, ledgerAccounts, type Tx } from "@contestly/db";
+import { adminAlert, db, sql as appSql, ledger, users, userIdentities, ledgerEntries, ledgerAccounts, type Tx } from "@contestly/db";
+import { DEMOGRAPHICS_MAX_ASKS, MAX_AGE_YEARS, ageStatus, type Gender } from "@contestly/shared/demographics";
 
 const COMMIT = process.argv.includes("--commit");
 const ATTACH_EXISTING = process.argv.includes("--attach-existing");
@@ -52,7 +57,23 @@ const sample = (ids: string[]) => `${ids.slice(0, 10).join(", ")}${ids.length > 
 interface Legacy {
   id: string; email: string | null; confirmedAt: Date | null; createdAt: Date; meta: Record<string, unknown> | null;
   bannedUntil: Date | null; username: string | null; status: string | null; chatBannedUntil: Date | null;
-  displayName: string | null; cashKobo: number;
+  displayName: string | null; cashKobo: number; gender: Gender | null; birthYear: number | null;
+}
+
+/** The old app's gender answers (case ignored); anything else isn't carried and is counted in the report. */
+const GENDER_FROM_LEGACY: Record<string, Gender> = { male: "male", female: "female", undisclosed: "prefer_not_to_say" };
+const notCarried = { gender: 0, birthYear: 0 };
+function legacyGender(v: unknown): Gender | null {
+  if (v == null || v === "") return null;
+  const g = GENDER_FROM_LEGACY[String(v).trim().toLowerCase()];
+  if (!g) notCarried.gender++;
+  return g ?? null;
+}
+function legacyBirthYear(v: unknown, now = new Date()): number | null {
+  if (v == null || v === "") return null;
+  const y = Number(v), thisYear = now.getUTCFullYear();
+  if (!Number.isInteger(y) || y > thisYear || y < thisYear - MAX_AGE_YEARS) { notCarried.birthYear++; return null; }
+  return y;
 }
 
 // ---------- reading the old database ----------
@@ -95,7 +116,8 @@ async function readLegacy(l: postgres.TransactionSql) {
     select u.id::text as id, u.email, ${opt(au, "u", "email_confirmed_at", "confirmed_at")}, u.created_at, u.raw_user_meta_data as meta,
            ${opt(au, "u", "banned_until", "banned_until")}, (${live}) as live,
            p.id is not null as has_profile, p.username, p.${statusCol}::text as status, ${opt(pr, "p", "chat_banned_until", "chat_banned_until")},
-           ${opt(pr, "p", "display_name", "display_name")},
+           ${opt(pr, "p", "display_name", "display_name")}, ${opt(pr, "p", "gender", "gender")},
+           ${pr.has("birth_year") ? "p.birth_year::text as birth_year" : pr.has("year_of_birth") ? "p.year_of_birth::text as birth_year" : "null as birth_year"},
            (coalesce(p.withdrawable_points, 0) * 100)::text as cash_kobo
     from auth.users u left join public.profiles p on p.id = u.id
     order by u.created_at, u.id`);
@@ -152,6 +174,8 @@ async function main() {
 async function run(legacy: Awaited<ReturnType<typeof readLegacy>>) {
   console.log(`old database: ${legacy.name}, ${legacy.rows.length} auth users; ${legacy.holders} hold cash`);
   if (!legacy.profileCols.has("chat_banned_until")) console.log("note: profiles has no chat_banned_until; chat bans not carried");
+  if (!legacy.profileCols.has("gender")) console.log("note: profiles has no gender; not carried");
+  if (!legacy.profileCols.has("birth_year") && !legacy.profileCols.has("year_of_birth")) console.log("note: profiles has no birth_year or year_of_birth; not carried");
 
   // Who to import, and who to leave, from the old rows. Anything with cash we'd leave stops the run.
   const toImport: Legacy[] = [];
@@ -163,7 +187,7 @@ async function run(legacy: Awaited<ReturnType<typeof readLegacy>>) {
     const why = !r.live ? "deleted" : !email ? "noEmail" : !EMAIL_RE.test(email) ? "badEmail" : !r.has_profile ? "noProfile" : null;
     if (why) { skipped[why]++; if (cashKobo > 0) cashLeft.push(r.id); continue; }
     if (!KNOWN_STATUSES.includes(r.status)) badStatus.set(String(r.status), (badStatus.get(String(r.status)) ?? 0) + 1);
-    toImport.push({ id: r.id, email, confirmedAt: r.confirmed_at, createdAt: r.created_at, meta: r.meta, bannedUntil: r.banned_until, username: r.username, status: r.status, chatBannedUntil: r.chat_banned_until, displayName: r.display_name, cashKobo });
+    toImport.push({ id: r.id, email, confirmedAt: r.confirmed_at, createdAt: r.created_at, meta: r.meta, bannedUntil: r.banned_until, username: r.username, status: r.status, chatBannedUntil: r.chat_banned_until, displayName: r.display_name, cashKobo, gender: legacyGender(r.gender), birthYear: legacyBirthYear(r.birth_year) });
   }
   stopIf(cashLeft.length > 0, `${cashLeft.length} account(s) with cash would be skipped (deleted, anonymous, no or bad email, no profile): ${sample(cashLeft)}`);
   stopIf(badStatus.size > 0, `unknown profile status(es): ${[...badStatus].map(([s, n]) => `${s} (${n})`).join(", ")}`);
@@ -222,6 +246,11 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
   const counts = { alreadyHere: 0, attached: 0, created: 0, banned: 0, suspended: 0, frozen: 0, chatTimeout: 0, renamed: 0 };
   const clash: string[] = [], adminBans: string[] = [];
   const attachedStanding: { id: string; set: Partial<typeof users.$inferInsert> }[] = [];
+  const attachedIds = new Set<string>();
+  /** Gender and birth year as the old app had them; anyone who answered either isn't asked again (ADR 0018 §9). */
+  const demographicsOf = (r: Legacy) => ({
+    gender: r.gender, birthYear: r.birthYear, demographicsAskedCount: r.gender || r.birthYear != null ? DEMOGRAPHICS_MAX_ASKS : 0,
+  });
   /** The old account's standing here: deactivated → banned, an active Supabase ban → suspended, restricted → withdrawals frozen, a running chat ban → a chat timeout. */
   const standingOf = (r: Legacy) => {
     const deactivated = r.status === "deactivated";
@@ -249,13 +278,13 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
       if (st.bannedAt && same.isAdmin) adminBans.push(r.id);
       const set = Object.fromEntries(Object.entries(st).filter(([, v]) => v !== null));
       if (Object.keys(set).length) attachedStanding.push({ id: same.id, set });
-      target.set(r.id, same.id); counts.attached++; continue;
+      target.set(r.id, same.id); attachedIds.add(r.id); counts.attached++; continue;
     }
     const base = baseHandle(r.username, r.email), handle = uniqueHandle(base, taken);
     taken.add(handle);
     if (handle !== (r.username ?? "").toLowerCase()) counts.renamed++;
     const id = randomUUID();
-    newRows.push({ id, handle, displayName: displayName(r, handle), email: r.email, emailVerifiedAt: r.confirmedAt ?? now, createdAt: r.createdAt, ...standingOf(r) });
+    newRows.push({ id, handle, displayName: displayName(r, handle), email: r.email, emailVerifiedAt: r.confirmedAt ?? now, createdAt: r.createdAt, ...standingOf(r), ...demographicsOf(r) });
     target.set(r.id, id); counts.created++;
   }
   if (clash.length) throw new Stop(`${clash.length} old account(s) have an email that already has an account here (rerun with --attach-existing to join them, if those are the same people; never a brand, guest or system account): ${sample(clash)}`);
@@ -264,6 +293,14 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
 
   for (let i = 0; i < newRows.length; i += CHUNK) await tx.insert(users).values(newRows.slice(i, i + CHUNK));
   for (const a of attachedStanding) await tx.update(users).set(a.set).where(eq(users.id, a.id));
+  // Joined accounts take the old answers only where they have none of their own.
+  for (const r of toImport) {
+    if (!attachedIds.has(r.id) || (!r.gender && r.birthYear == null)) continue;
+    await tx.update(users).set({
+      gender: dsql`coalesce(${users.gender}, ${r.gender})`, birthYear: dsql`coalesce(${users.birthYear}, ${r.birthYear})`,
+      demographicsAskedCount: DEMOGRAPHICS_MAX_ASKS,
+    }).where(eq(users.id, target.get(r.id)!));
+  }
 
   // Identities: the old id, then Google/Apple. A subject already live on another account stops the run.
   const identRows: (typeof userIdentities.$inferInsert)[] = [];
@@ -292,7 +329,22 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
     out.replayed ? replays++ : journals++;
   }
 
+  // Under 18 by birth year (ADR 0018 §9): imported like any other and listed here; cash held is carried, and an
+  // admin decides each one (pay out, or freeze until 18), raised as a warning alert in this transaction.
+  const minors = toImport.filter((r) => r.birthYear != null && ageStatus({ birthYear: r.birthYear }, now) === "minor");
+  for (const r of minors.filter((m) => m.cashKobo > 0)) {
+    const userId = target.get(r.id)!;
+    await adminAlert({
+      kind: "migration.minor_with_cash", severity: "warning", subject: "An imported account under 18 holds cash: decide (pay out, or freeze until 18)",
+      details: { legacyId: r.id, birthYear: r.birthYear, cashKobo: r.cashKobo }, dedupeKey: `migration_minor_cash:${r.id}`, refType: "user", refId: userId, dedupeWindowSeconds: 365 * 24 * 3600,
+    }, tx);
+  }
+  const withAnswers = toImport.filter((r) => r.gender || r.birthYear != null).length;
+
   return [
+    `demographics: ${withAnswers} with gender or birth year (not asked again); not carried (unrecognised): gender ${notCarried.gender}, birth year ${notCarried.birthYear}`,
+    `under 18 by birth year (flagged for admin review): ${minors.length}; holding cash, each raised as an alert: ${minors.filter((m) => m.cashKobo > 0).length}`,
+    ...minors.map((m) => `  under 18: old ${m.id} → ${target.get(m.id)} (born ${m.birthYear}, cash ₦${(m.cashKobo / 100).toLocaleString()})`),
     `accounts: ${counts.created} created, ${counts.attached} joined to an existing account, ${counts.alreadyHere} already imported`,
     `handles changed to fit the rules or avoid a clash: ${counts.renamed}`,
     `banned (deactivated): ${counts.banned}; suspended: ${counts.suspended}; withdrawals frozen (restricted): ${counts.frozen}; chat timeouts: ${counts.chatTimeout}`,
