@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { personSchema } from "./person.js";
+import { AGE_STATUSES } from "./ageRule.js";
 import { DEFAULT_PARTY_LIMITS, goodsPlaceSchema, MAX_WINNERS, partyLimitsSchema, PRIZE_KINDS, SPLIT_IDS, type SplitId } from "./stakes.js";
 
 export * from "./stakes.js";
@@ -28,6 +29,7 @@ export * from "./brands.js";
 export * from "./images.js";
 export * from "./challenges.js";
 export * from "./questionKinds.js";
+export * from "./ageRule.js";
 import { CANCELLED_BY, cancellationSchema } from "./partyLeave.js";
 import { hostLobbySchema } from "./partyEdit.js";
 import { profileSocialSchema } from "./social.js";
@@ -381,6 +383,8 @@ export const sessionMeResponseSchema = meResponseSchema.extend({
   canWithdraw: z.boolean(),
   /** An active chat timeout's end (ISO), so composers can say so before a send is refused; null when there's none. */
   chatTimeoutUntil: z.string().datetime().nullable().default(null),
+  /** Whether cash is open to them (ADR 0018 §9): lists mark prize parties for under-18s. Never the answers themselves. */
+  ageStatus: z.enum(AGE_STATUSES).default("unknown"),
 });
 export type SessionMe = z.infer<typeof sessionMeResponseSchema>;
 /** POST /me/guest: the guest's name for a free party. */

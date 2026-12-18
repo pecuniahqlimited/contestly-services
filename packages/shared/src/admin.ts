@@ -4,7 +4,7 @@
  * appears before its party starts, here or anywhere.
  */
 import { z } from "zod";
-import { AGE_STATUSES } from "./demographics.js";
+import { AGE_STATUSES } from "./ageRule.js";
 import { PAYMENT_PERMISSIONS } from "./payments.js";
 import { personSchema } from "./person.js";
 import { cancellationSchema } from "./partyLeave.js";

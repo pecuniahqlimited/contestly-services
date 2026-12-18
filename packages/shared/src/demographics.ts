@@ -7,6 +7,9 @@
  * and every cash path asks through packages/db's cashAgeCheck().
  */
 import { z } from "zod";
+import { AGE_STATUSES, ageOn, lagosToday, type AgeFacts } from "./ageRule.js";
+
+export * from "./ageRule.js";
 
 export const GENDERS = ["male", "female", "prefer_not_to_say"] as const;
 export type Gender = (typeof GENDERS)[number];
@@ -28,35 +31,15 @@ export const STATE_LABELS: Record<StateId, string> = {
 };
 export const GENDER_LABELS: Record<Gender, string> = { male: "Male", female: "Female", prefer_not_to_say: "Prefer not to say" };
 
-/** Adults only for cash. */
-export const CASH_MIN_AGE = 18;
 /** A date of birth more than this many years ago is refused (a typo, not a person). */
 export const MAX_AGE_YEARS = 100;
 /** Asked at most this many times in all: onboarding, then once more for those who skipped. */
 export const DEMOGRAPHICS_MAX_ASKS = 2;
 
-/**
- * adult: 18 or older. minor: under 18. unknown: no date of birth or birth year.
- * confirm_needed: only a birth year (an imported account) that makes them 18 sometime this year, so they may be 17 today.
- */
-export const AGE_STATUSES = ["adult", "minor", "unknown", "confirm_needed"] as const;
-export type AgeStatus = (typeof AGE_STATUSES)[number];
-
-/** 403 codes for a cash action refused by age: the app shows the date-of-birth sheet, or the under-18 line. */
-export const AGE_CONFIRMATION_REQUIRED = "age_confirmation_required";
-export const AGE_RESTRICTED = "age_restricted";
 /** 409: a date of birth that has passed a cash check is changed only by an admin. */
 export const DATE_OF_BIRTH_LOCKED = "date_of_birth_locked";
 /** 422: in the future or more than MAX_AGE_YEARS ago. */
 export const DATE_OF_BIRTH_INVALID = "date_of_birth_invalid";
-export type AgeRefusal = typeof AGE_CONFIRMATION_REQUIRED | typeof AGE_RESTRICTED;
-
-const LAGOS_OFFSET_MS = 60 * 60 * 1000;
-/** Today's date in Lagos (no daylight saving): what "a birthday today" is measured against. */
-const lagosToday = (now: Date) => {
-  const d = new Date(now.getTime() + LAGOS_OFFSET_MS);
-  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), iso: d.toISOString().slice(0, 10) };
-};
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 /** A real calendar date as YYYY-MM-DD (no 31 Feb). */
@@ -66,32 +49,6 @@ export const isCalendarDate = (s: string) => {
   const dt = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
   return dt.getUTCFullYear() === +m[1] && dt.getUTCMonth() === +m[2] - 1 && dt.getUTCDate() === +m[3];
 };
-
-/** Full years old on Lagos's today. Born 29 Feb: a birthday on 1 Mar in other years. */
-export function ageOn(dateOfBirth: string, now: Date = new Date()): number {
-  const [y, m, d] = dateOfBirth.split("-").map(Number);
-  const t = lagosToday(now);
-  const hadBirthday = t.m > m || (t.m === m && t.d >= d);
-  return t.y - y - (hadBirthday ? 0 : 1);
-}
-
-export interface AgeFacts { dateOfBirth?: string | null; birthYear?: number | null }
-
-/** What a person's answers say about their age today (Africa/Lagos). A date of birth wins over an imported birth year. */
-export function ageStatus(f: AgeFacts, now: Date = new Date()): AgeStatus {
-  if (f.dateOfBirth) return ageOn(f.dateOfBirth, now) >= CASH_MIN_AGE ? "adult" : "minor";
-  if (f.birthYear == null) return "unknown";
-  const turnsThisYear = lagosToday(now).y - f.birthYear;
-  if (turnsThisYear > CASH_MIN_AGE) return "adult"; // 19 or more this year: 18 at least today
-  if (turnsThisYear < CASH_MIN_AGE) return "minor"; // 17 at most this year
-  return "confirm_needed";
-}
-
-/** Cash (prize parties, hosting one, Climb cash prizes, withdrawals) is for adults only. */
-export const isCashAllowed = (s: AgeStatus) => s === "adult";
-
-/** Why a cash action is refused by age, or null when it isn't. */
-export const ageRefusal = (s: AgeStatus): AgeRefusal | null => (isCashAllowed(s) ? null : s === "minor" ? AGE_RESTRICTED : AGE_CONFIRMATION_REQUIRED);
 
 /** Null when fine; else why a date of birth can't be saved: in the future, or more than MAX_AGE_YEARS ago. */
 export function dateOfBirthProblem(dateOfBirth: string, now: Date = new Date()): "future" | "too_old" | "not_a_date" | null {

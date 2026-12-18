@@ -109,9 +109,11 @@ describe("states and the package", () => {
     expect(STATES).toHaveLength(38);
     for (const s of STATES) expect(STATE_LABELS[s]).toBeTruthy();
   });
-  it("@contestly/shared/demographics resolves by its subpath, and the root leaves it out", async () => {
+  it("@contestly/shared/demographics resolves by its subpath; the root takes only the age rule (no schemas, for the app's startup)", async () => {
     const sub = await import("@contestly/shared/demographics");
+    expect(sub.demographicsPatchSchema).toBeDefined();
     expect(sub.ageStatus).toBeTypeOf("function");
-    expect(Object.keys(root)).not.toContain("ageStatus");
+    for (const name of ["demographicsPatchSchema", "STATES", "myDemographicsSchema"]) expect(Object.keys(root)).not.toContain(name);
+    for (const name of ["ageStatus", "isCashAllowed", "AGE_CONFIRMATION_REQUIRED", "AGE_RESTRICTED"]) expect(Object.keys(root)).toContain(name);
   });
 });

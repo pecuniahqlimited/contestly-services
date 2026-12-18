@@ -22,7 +22,7 @@ import { db, ledgerAccounts, ledgerEntries, moderationItems, parties, partyQuest
 import { closeQueues, partyQueue } from "@contestly/queue";
 import { MSG, PARTY_ROOM, kobo, platformFeeKobo, type PartyLimitsResponse } from "@contestly/shared";
 import {
-  RT, SIM_ADMIN, SIM_CATEGORY, api, call, failureCount, hostCashPrize, inMinutes, ok, partyNetKobo, promoteStart, putBack, putBackLater, setPartyLimits, sleep, waitFor,
+  RT, SIM_ADMIN, SIM_CATEGORY, api, call, confirmAdults, failureCount, hostCashPrize, inMinutes, ok, partyNetKobo, promoteStart, putBack, putBackLater, setPartyLimits, sleep, waitFor,
 } from "./sim-lib.js";
 
 const RUN = Date.now().toString(36).slice(-5);
@@ -38,6 +38,8 @@ const VOID_IDX = 1;
 await api(HOST, "POST", "/wallet/dev-topup", { nairaAmount: 10_000 });
 const ids = new Map<string, string>();
 for (const h of [HOST, ...PLAYERS]) ids.set(h, (await api(h, "GET", "/me")).id);
+// A cash prize party is 18+ to host and to join (ADR 0018 §9).
+await confirmAdults(HOST, ...PLAYERS);
 const handleOf = (id: string) => [...ids.entries()].find(([, v]) => v === id)?.[0] ?? id;
 const cashOf = async (h: string) => (await api(h, "GET", "/me")).wallet.cashKobo as number;
 const rooms: Room[] = [];
