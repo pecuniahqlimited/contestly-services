@@ -2,11 +2,13 @@
  * The optional phone number (ADR 0006): verified by Firebase SMS on a secondary app instance and sent as
  * that ID token; never linked to the account, never a way to sign in, never shown. Contacts are matched
  * by HMAC over the app's SHA-256 of each number, against people who added a number; nothing sent is kept.
+ * All of it sits behind app_config "phone" (off at launch, 18 Dec 2026): off, adding a number and matching
+ * contacts answer 404 `phone_disabled`; the contacts already matched stay readable (GET /me/contacts).
  */
 import { and, asc, eq, inArray, isNull, ne, or } from "drizzle-orm";
-import { contactMatches, db, liveUser, notBlockedWith, recordContactMatches, userByIdentity, users, type User } from "@contestly/db";
+import { contactMatches, db, getPhoneConfig, liveUser, notBlockedWith, recordContactMatches, userByIdentity, users, type User } from "@contestly/db";
 import { deleteFirebaseUser, verifyIdToken } from "@contestly/auth";
-import { CONTACT_HASHES_PER_DAY, CONTACT_SYNCS_PER_DAY, lagosDay, normalisePhone, phoneHash } from "@contestly/shared";
+import { CONTACT_HASHES_PER_DAY, CONTACT_SYNCS_PER_DAY, PHONE_DISABLED, lagosDay, normalisePhone, phoneHash } from "@contestly/shared";
 import { httpError } from "./httpError.js";
 import { limit } from "./redis.js";
 import { phoneHmac } from "./signin/secrets.js";
@@ -16,7 +18,13 @@ import { personColumns } from "./people.js";
 const PHONE_CHECK_MAX_AGE_SECONDS = 10 * 60;
 const DAY_SECONDS = 24 * 3600;
 
+/** 404 `phone_disabled` unless an admin has the phone switched on: the app can't verify a number (or send an SMS) by accident. */
+export async function assertPhoneOn() {
+  if (!(await getPhoneConfig()).enabled) throw httpError(404, PHONE_DISABLED);
+}
+
 export async function addPhone(me: User, idToken: string) {
+  await assertPhoneOn();
   const t = await verifyIdToken(idToken);
   if (!t?.phone_number) throw httpError(400, "invalid_phone_token");
   if (Date.now() / 1000 - t.auth_time > PHONE_CHECK_MAX_AGE_SECONDS) throw httpError(400, "phone_check_too_old");
@@ -35,6 +43,7 @@ export async function addPhone(me: User, idToken: string) {
 
 /** People among the viewer's contacts who added a number, recorded as contacts. Capped per request (schema) and per Lagos day. */
 export async function matchContacts(me: User, hashes: string[]) {
+  await assertPhoneOn();
   const day = lagosDay();
   await limit("contacts:syncs", `${me.id}:${day}`, CONTACT_SYNCS_PER_DAY, DAY_SECONDS, "contacts_limit");
   await limit("contacts:hashes", `${me.id}:${day}`, CONTACT_HASHES_PER_DAY, DAY_SECONDS, "contacts_limit", hashes.length);

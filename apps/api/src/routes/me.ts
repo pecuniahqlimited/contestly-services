@@ -88,10 +88,10 @@ export async function meRoutes(app: FastifyInstance) {
     return addEmailResponseSchema.parse(await verifyAddEmail(requireUser(req), email, code, req.clientIp, app.limits));
   });
 
-  /** Add (or replace) the optional number, verified by SMS. One account per number. */
+  /** Add (or replace) the optional number, verified by SMS. One account per number. 404 `phone_disabled` while app_config "phone" is off. */
   app.post("/me/phone", async (req) => addPhone(requireUser(req), addPhoneSchema.parse(req.body).idToken));
 
-  /** Which contacts are here: hashed numbers in, people who added a number out. The hashes aren't stored; who matched is (your people). */
+  /** Which contacts are here: hashed numbers in, people who added a number out. The hashes aren't stored; who matched is (your people). 404 `phone_disabled` while the phone is off. */
   app.post("/me/contacts/match", async (req) => matchContacts(requireUser(req), contactsMatchSchema.parse(req.body).hashes));
   /** The contacts matched so far (either way), played or not: who a crew invite can reach. */
   app.get("/me/contacts", async (req) => myContacts(requireUser(req)));
