@@ -80,6 +80,12 @@ Two full dry runs on staging from a real snapshot before cutover, each ending wi
 
 Not imported (decided 28 Nov 2026, ADR 0020): the new app has no question bank; hosts write every question.
 
+### 9. Demographics and the age rule (decided 18 Dec 2026)
+- Carried: gender (3,468 answered: male 3,243, female 200, undisclosed 25 → "Prefer not to say") and birth year (3,520 answered) as at 18 Dec 2026. The old app's state and city columns were never filled, so nothing comes from them. Anyone who already answered isn't asked again.
+- In V2 onboarding: one optional screen after About you ("A bit about you": gender, date of birth, state from the 36 states, FCT and "Outside Nigeria"), skippable, editable in Me, asked once more later for those who skipped (twice at most in total). Private: never on a profile or shown to other players; used only in aggregate; cleared on account deletion.
+- 18+ for cash: under-18s and people who haven't given a date of birth can play free parties and the Climb, but can't join a prize party, host one, receive a weekly Climb cash prize or withdraw until they confirm a date of birth showing 18+. Self-declared. A migrated birth year that makes someone clearly 19+ counts; anyone who might be 18 this year confirms their full date of birth at the first cash action.
+- The 164 imported accounts whose birth year makes them under 18 (as at 18 Dec 2026): imported like any other, flagged for admin review; any cash they hold is carried and an admin decides case by case (pay out, or freeze until 18). The import report lists them.
+
 ## Consequences
 
 - The import is a script in the services repo (`npm run migrate:legacy -- --snapshot <path> [--dry-run]`), idempotent, with a reconciliation report.
