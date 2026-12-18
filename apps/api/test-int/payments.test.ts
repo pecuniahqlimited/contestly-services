@@ -669,6 +669,43 @@ describe("withdrawals: debit first, reverse only on a definite failure", () => {
   });
 });
 
+describe("withdrawals are 18+ (ADR 0018 §9)", () => {
+  const withdraw = (u: User, accountId: string) =>
+    app.inject({ method: "POST", url: "/wallet/withdrawals", headers: as(u), payload: { amountKobo: kobo(1500), bankAccountId: accountId, clientRequestId: randomUUID() } });
+
+  it("no date of birth: 403 age_confirmation_required, nothing debited; GET /me says so and canWithdraw is false", async () => {
+    const { u, account } = await withdrawer("poagenone", kobo(5000), { dateOfBirth: null });
+    const res = await withdraw(u, account.id);
+    expect(res.statusCode, res.body).toBe(403);
+    expect(res.json().error).toBe("age_confirmation_required");
+    expect(await cash(u)).toBe(kobo(5000));
+    const me = (await app.inject({ url: "/me", headers: as(u) })).json();
+    expect(me.ageStatus).toBe("unknown");
+    expect(me.canWithdraw).toBe(false);
+  });
+
+  it("a minor: 403 age_restricted; a birth year that might be 18 this year: confirmation needed", async () => {
+    const thisYear = new Date().getUTCFullYear();
+    const minor = await withdrawer("poageminor", kobo(5000), { dateOfBirth: `${thisYear - 15}-01-01` });
+    expect((await withdraw(minor.u, minor.account.id)).json().error).toBe("age_restricted");
+    const maybe = await withdrawer("poageyear", kobo(5000), { dateOfBirth: null, birthYear: thisYear - 18 });
+    expect((await withdraw(maybe.u, maybe.account.id)).json().error).toBe("age_confirmation_required");
+    const clearly = await withdrawer("poageold", kobo(5000), { dateOfBirth: null, birthYear: thisYear - 19 });
+    expect((await withdraw(clearly.u, clearly.account.id)).statusCode).toBe(201);
+  });
+
+  it("an adult withdraws, and their date of birth is locked from then on", async () => {
+    const { u, account } = await withdrawer("poageadult", kobo(5000));
+    expect(u.dateOfBirthLockedAt).toBeNull();
+    expect((await withdraw(u, account.id)).statusCode).toBe(201);
+    const [after] = await db.select().from(users).where(eq(users.id, u.id));
+    expect(after.dateOfBirthLockedAt).not.toBeNull();
+    const change = await app.inject({ method: "PATCH", url: "/me/demographics", headers: as(u), payload: { dateOfBirth: "1991-01-01" } });
+    expect(change.statusCode).toBe(409);
+    expect(change.json().error).toBe("date_of_birth_locked");
+  });
+});
+
 describe("limits, approval and who can withdraw", () => {
   it("concurrent withdrawals can't overdraw, and a double tap is one withdrawal", async () => {
     const { u, account } = await withdrawer("poconc", kobo(3000));

@@ -30,9 +30,12 @@ export async function testApp(opts: Pick<AppOptions, "limits" | "trust" | "publi
   return { app, routes };
 }
 
+/** Test people are adults (ADR 0018 §9: cash is 18+) unless a test says otherwise (dateOfBirth: null, or a minor's). */
+export const ADULT_DOB = "1990-06-15";
+
 export async function makeUser(name: string, extra: Partial<typeof users.$inferInsert> = {}): Promise<User> {
   const handle = `t${tag}_${name}`.slice(0, 20);
-  const [u] = await db.insert(users).values({ handle, displayName: name, email: `${handle}@test.contestly.invalid`, emailVerifiedAt: new Date(), ...extra }).returning();
+  const [u] = await db.insert(users).values({ handle, displayName: name, email: `${handle}@test.contestly.invalid`, emailVerifiedAt: new Date(), dateOfBirth: ADULT_DOB, ...extra }).returning();
   return u;
 }
 
