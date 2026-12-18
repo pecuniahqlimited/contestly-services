@@ -1,5 +1,6 @@
-import { pgTable, uuid, text, integer, bigint, real, boolean, timestamp, jsonb, primaryKey, uniqueIndex, index, pgEnum, serial, check, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, integer, bigint, real, boolean, timestamp, date, jsonb, primaryKey, uniqueIndex, index, pgEnum, serial, check, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import type { Gender, StateId } from "@contestly/shared/demographics";
 import { ALERT_SEVERITIES, CREW_ROLES, FEED_KINDS, CHAT_MEMBER_STATES, CHAT_MESSAGE_KINDS, CHAT_THREAD_KINDS, CLIMB_AWARD_STATUSES, CLIMB_RUN_STATUSES, PRIZE_KINDS, type CancelledBy, type CancelReason, type CancelCounts, type ChallengeQuestion, type ClimbLadder, type ClimbWordGame, type AboutAnswers, type AboutConfig, type PartyLimits, FEE_BEARERS, PAYMENT_PERMISSIONS, PAYOUT_STATUSES, TOPUP_STATUSES, CORNER_STATUSES, CORNER_COLORS, type CornerColor, type Category, type CornerUnlockConfig, type NewPlayerExclusion, type NewPlayerStatus, type NewPlayerVia, DEFAULT_TIME_ZONE, type NudgeActor, type NudgeCategory, type NudgeChannel, type NudgeKind, type NudgeSkipReason, type NudgeStatus, HELD_PRIZE_STATUSES, type HeldPrizeEvidence, type HeldPrizeOutcome, type HostWrittenRules, type PartyTemplateCopy, type PartyTemplatesConfig, BRAND_ROLES, BRAND_VERIFICATION_STATUSES, BRAND_INVITE_STATUSES, BRAND_EVENT_KINDS, type BrandEventKind } from "@contestly/shared";
 
 export const partyStatus = pgEnum("party_status", ["open", "live", "finished", "cancelled"]);
@@ -46,6 +47,19 @@ export const users = pgTable("users", {
   aboutAnswers: jsonb("about_answers").$type<AboutAnswers>(),
   aboutAnsweredAt: timestamp("about_answered_at", { withTimezone: true }),
   archetype: text("archetype"),
+  /**
+   * Demographics (ADR 0018 §9): private, never in any public or player view, counted only in aggregate, cleared on
+   * deletion. A date of birth, or for an imported account only, a birth year; ageStatus() in shared reads them.
+   */
+  gender: text("gender").$type<Gender>(),
+  dateOfBirth: date("date_of_birth", { mode: "string" }),
+  birthYear: integer("birth_year"),
+  state: text("state").$type<StateId>(),
+  /** Set when a date of birth first passes a cash check: from then on only an admin changes it. */
+  dateOfBirthLockedAt: timestamp("date_of_birth_locked_at", { withTimezone: true }),
+  /** How many times "A bit about you" was asked (onboarding, then once more), at most DEMOGRAPHICS_MAX_ASKS; and the last. */
+  demographicsAskedCount: integer("demographics_asked_count").notNull().default(0),
+  demographicsAskedAt: timestamp("demographics_asked_at", { withTimezone: true }),
   /** Banned by an admin: can't sign in, join, host or play (assertNotBanned). Unban clears both. */
   bannedAt: timestamp("banned_at", { withTimezone: true }),
   /** A suspension: a ban until then, lifted by the worker's sweep (ADR 0014). Null with bannedAt set: a ban. */

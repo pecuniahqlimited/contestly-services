@@ -538,7 +538,7 @@ export const climbAwardSchema = z.object({
   amountKobo: z.number().int(),
   status: z.enum(CLIMB_AWARD_STATUSES),
   person: personSchema,
-  /** False until the winner has a signed-in account; an approved award waits for it. */
+  /** False until the winner has a signed-in account and is confirmed 18+ (ADR 0018 §9); an approved award waits for both. */
   canBePaid: z.boolean(),
   decidedAt: z.string().datetime().nullable(),
   paidAt: z.string().datetime().nullable(),

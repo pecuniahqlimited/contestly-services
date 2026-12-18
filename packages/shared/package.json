@@ -49,6 +49,11 @@
       "types": "./dist/images.d.ts",
       "import": "./dist/images.js",
       "default": "./dist/images.js"
+    },
+    "./demographics": {
+      "types": "./dist/demographics.d.ts",
+      "import": "./dist/demographics.js",
+      "default": "./dist/demographics.js"
     }
   },
   "scripts": {

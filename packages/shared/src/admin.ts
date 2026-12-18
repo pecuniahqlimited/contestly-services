@@ -4,6 +4,7 @@
  * appears before its party starts, here or anywhere.
  */
 import { z } from "zod";
+import { AGE_STATUSES } from "./demographics.js";
 import { PAYMENT_PERMISSIONS } from "./payments.js";
 import { personSchema } from "./person.js";
 import { cancellationSchema } from "./partyLeave.js";
@@ -59,6 +60,8 @@ export const adminUserDetailSchema = z.object({
     /** ADR 0014: a suspension's end (null: a ban, or not banned), the category the banned screen names, a chat timeout's end. */
     bannedUntil: isoOrNull, banCategory: z.string().nullable(), chatTimeoutUntil: isoOrNull,
     who: z.string().nullable(), archetype: z.string().nullable(), aboutVersion: z.number().int().nullable(), interests: z.array(z.string()), streakDays: z.number().int(),
+    /** ADR 0018 §9: whether cash is open to them. The answers themselves are a logged view (GET /admin/users/:id/demographics). */
+    ageStatus: z.enum(AGE_STATUSES), demographicsGiven: z.boolean(),
   }),
   /** How this account is reached (provider + external id; the Firebase session uid, Google/Apple subjects). */
   identities: z.array(z.object({ provider: z.string(), externalId: z.string(), createdAt: iso, disabledAt: isoOrNull })),
