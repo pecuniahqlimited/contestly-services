@@ -17,7 +17,7 @@ import { Client, type Room } from "colyseus.js";
 import { eq } from "drizzle-orm";
 import { db, users } from "@contestly/db";
 import { DEFAULT_SAFETY_CONFIG, MSG, PARTY_ROOM, kobo } from "@contestly/shared";
-import { putBack, RT, api, call, failureCount, hostCashPrize, makeContacts, ok, partyBody, sendChallenge, sleep, waitFor, walletTotal } from "./sim-lib.js";
+import { putBack, RT, api, call, confirmAdults, failureCount, hostCashPrize, makeContacts, ok, partyBody, sendChallenge, sleep, waitFor, walletTotal } from "./sim-lib.js";
 
 const tag = randomBytes(2).toString("hex");
 const handle = (n: string) => `ss${tag}_${n}`;
@@ -104,6 +104,8 @@ for (const r of Object.values(rooms)) await r.leave().catch(() => {});
 
 // ---- 3. ban and suspension -----------------------------------------------------------------
 
+// Cash prizes are 18+ (ADR 0018 §9): Emeka hosts one and Funke plays it.
+await confirmAdults(E, F);
 await api(E, "POST", "/wallet/dev-topup", { nairaAmount: 1000 });
 const eBefore = await walletTotal(E);
 const staked = await freeParty(E, `Emeka's prize ${tag}`, { ...hostCashPrize(kobo(500)), maxPlayers: 4 });

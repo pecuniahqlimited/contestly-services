@@ -19,7 +19,7 @@ import { and, eq } from "drizzle-orm";
 import { brandEvents, chatMessages, corners, db, nudges, parties, partyPlayers, prizeFulfilments, recordDeliveryNudges, sql, users } from "@contestly/db";
 import { closeQueues, partyQueue } from "@contestly/queue";
 import { INBOX_ROOM, MSG, kobo, type NudgeKind } from "@contestly/shared";
-import { putBack, RT, SIM_PNG, api, call, failureCount, hostCashPrize, latestMail, mailedCode, ok, partyBody, simQuestions, uploadLogo, waitFor, type ActingAs } from "./sim-lib.js";
+import { putBack, RT, SIM_PNG, api, call, confirmAdults, failureCount, hostCashPrize, latestMail, mailedCode, ok, partyBody, simQuestions, uploadLogo, waitFor, type ActingAs } from "./sim-lib.js";
 
 const run = Date.now().toString(36).slice(-6);
 const OWNER = `sbo_${run}`;
@@ -39,6 +39,8 @@ const free = (over: Record<string, unknown> = {}) => partyBody("Brand sim quiz",
 const nudgesFor = async (handle: string, kind: NudgeKind) => db.select().from(nudges).where(and(eq(nudges.userId, (await idOf(handle))!), eq(nudges.kind, kind)));
 
 for (const h of [OWNER, ADMIN, HOST, VIEWER, STRANGER, ...PLAYERS]) await api(h, "GET", "/me");
+// Cash prizes are 18+ (ADR 0018 §9), the acting person's age for a brand's party: the team and its players confirm it.
+await confirmAdults(OWNER, ADMIN, HOST, VIEWER, ...PLAYERS);
 
 console.log("==== a brand, made by a person ====");
 const created = await api(OWNER, "POST", "/brands", { name: `Sim Bakes ${run}`, handle: BRAND, logoEmoji: "🧁", lane: "Food" });
