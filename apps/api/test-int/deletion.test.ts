@@ -12,8 +12,9 @@ import {
   adminActions, archivedCrewInvites, archivedFollows, chatMessages, clearExpiredArchives, climbAwards, climbPrizeConfigs, climbRuns, climbWeekPrizes,
   climbWeekResults, climbWeeks, corners, crewInvites, crewMembers, crews, currentLadder, db, systemActorId, dmPermissionBetween, feedEvents, feedFor, follows, joinThread, crewThreadId,
   ledger, ledgerAccounts, ledgerEntries, messagesPage, openDm, parties, partyPlayers, postMessage, resolveMentions, sql, threadById, userIdentities, users, type User,
+  setPhoneConfig,
 } from "@contestly/db";
-import { DEFAULT_CHAT_CONFIG, DELETED_DISPLAY_NAME, climbBoardKey, kobo, lagosDay, phoneHash, weekOf } from "@contestly/shared";
+import { DEFAULT_CHAT_CONFIG, DEFAULT_PHONE_CONFIG, DELETED_DISPLAY_NAME, climbBoardKey, kobo, lagosDay, phoneHash, weekOf } from "@contestly/shared";
 import { markReverified } from "../src/reverify.js";
 import { signIn } from "../src/signin/account.js";
 import { setWeekPoints } from "../src/climb/boards.js";
@@ -181,8 +182,14 @@ describe("a deleted account", () => {
     expect(await db.select().from(crewInvites).where(eq(crewInvites.inviterId, gone.id))).toEqual([]);
     expect((await app.inject({ method: "GET", url: "/me/crew-invites", headers: as(friend) })).json()).toEqual([]);
     expect(await resolveMentions(`hey @${gone.handle} @${deletedHandle}`, friend.id)).toEqual([]);
-    const contacts = await app.inject({ method: "POST", url: "/me/contacts/match", headers: as(friend), payload: { hashes: [await phoneHash(gonePhone)] } });
-    expect(contacts.json().matches).toEqual([]);
+    // Contact matching only runs while the phone switch is on (off at launch).
+    await setPhoneConfig({ enabled: true, version: 1 });
+    try {
+      const contacts = await app.inject({ method: "POST", url: "/me/contacts/match", headers: as(friend), payload: { hashes: [await phoneHash(gonePhone)] } });
+      expect(contacts.json().matches).toEqual([]);
+    } finally {
+      await setPhoneConfig(DEFAULT_PHONE_CONFIG);
+    }
   });
 
   it("DMs: the thread and its lines stay, shown as Deleted player; nothing new can be sent to them", async () => {
