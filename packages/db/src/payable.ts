@@ -53,11 +53,14 @@ export const isUnderPaymentReview = (u: Pick<User, "withdrawalsFrozenAt">) => !!
 type WithdrawFields = Pick<User, "isSystem" | "isGuest" | "emailVerifiedAt" | "deletedAt" | "phoneVerifiedAt" | "bannedAt" | "withdrawalsFrozenAt"> & AgeFields & Partial<Pick<User, "isBrand">>;
 
 /**
- * What the user row doesn't say: what they owe (ledger.owedKobo), and whether a deleted account with their
- * email or phone had a payment issue an admin hasn't cleared for this account (withdrawContext in payments).
+ * What the user row doesn't say: what they owe (ledger.owedKobo), whether a verified phone is asked for, and whether
+ * a deleted account with their email or phone had a payment issue an admin hasn't cleared for this account
+ * (withdrawContext in payments, which reads the phone switch: this module reads no config).
  */
 export interface WithdrawContext {
   owedKobo: number;
+  /** app_config "phone" is on: a person needs a verified number to withdraw. Off at launch (18 Dec 2026). */
+  phoneRequired: boolean;
   linkedIssue?: boolean;
   /** A brand's account (ADR 0017 §8): whether it's verified, and why its owner couldn't withdraw as a person (null: they could). */
   brand?: { verified: boolean; ownerBlock: WithdrawBlockReason | null };
@@ -75,7 +78,7 @@ export function withdrawBlockReason(u: WithdrawFields, ctx: WithdrawContext): Wi
     if (ctx.brand.ownerBlock) return "owner_cannot_withdraw";
   } else {
     if (!u.emailVerifiedAt) return "email_unverified";
-    if (!u.phoneVerifiedAt) return "phone_unverified";
+    if (ctx.phoneRequired && !u.phoneVerifiedAt) return "phone_unverified";
     const age = cashAgeRefusal(u);
     if (age) return age;
   }
@@ -86,5 +89,5 @@ export function withdrawBlockReason(u: WithdrawFields, ctx: WithdrawContext): Wi
   return null;
 }
 
-/** Withdrawing cash also needs a verified phone number, one per account, so payouts reach one real person; and a wallet that isn't frozen. */
+/** Withdrawing cash: a payable account none of withdrawBlockReason's checks refuse (a verified phone only while app_config "phone" is on). */
 export const canWithdraw = (u: WithdrawFields, ctx: WithdrawContext) => (u.isBrand || canBePaidCash(u)) && withdrawBlockReason(u, ctx) === null;
