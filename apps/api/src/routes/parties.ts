@@ -106,13 +106,14 @@ export async function partiesRoutes(app: FastifyInstance) {
       if (p.status !== "open") return { status: 409, body: { error: "party_not_open" } };
       // Guests play free parties only: nothing to win, cash or goods (CLAUDE.md, Onboarding: a prize party needs sign-up).
       if (me.isGuest && partyHasPrize(p)) return { status: 403, body: { error: SIGN_UP_REQUIRED } };
-      // A prize party is for 18+ (ADR 0018 §9): 403 age_confirmation_required or age_restricted.
-      if (partyHasPrize(p)) await cashAgeCheck(tx, me);
       if (await barredFromPlaying(p, me.id)) return { status: 403, body: { error: "seen_the_questions_cannot_play" } };
       const [{ n }] = await tx.select({ n: count() }).from(partyPlayers).where(eq(partyPlayers.partyId, id));
       if (Number(n) >= p.maxPlayers) return { status: 409, body: { error: "party_full" } };
       const already = await tx.select().from(partyPlayers).where(and(eq(partyPlayers.partyId, id), eq(partyPlayers.userId, me.id)));
       if (already.length) return { status: 200, body: { joined: true, replayed: true } };
+      // A prize party is for 18+ (ADR 0018 §9): 403 age_confirmation_required or age_restricted. Asked only when a
+      // seat is really about to be taken, so a full party or a replayed join never asks.
+      if (partyHasPrize(p)) await cashAgeCheck(tx, me);
       const paid = await takeSeat(tx, p, me.id, p.entryKobo);
       await acceptInvite(tx, id, me.id);
       await joinPartyThread(tx, id, me.id);
