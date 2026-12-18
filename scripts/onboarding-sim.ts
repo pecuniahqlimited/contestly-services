@@ -172,6 +172,11 @@ try {
   ok(picks.status === 200 && picks.body.archetype === "grinder" && picks.body.aboutVersion === person.version, `grinder: 1 + 3 beats fan 1 (${picks.body.archetype})`);
   ok(same(picks.body.lanes, ["Afrobeats", "Hip hop", "Brain teasers", "General knowledge"]), `lanes from every pick, each once (${picks.body.lanes})`);
 
+  console.log("\n==== A bit about you (ADR 0018 §9): Ada skips it ====");
+  ok((await http(ada, "GET", "/me/demographics")).body.ask === "onboarding", "after About you, the app is told to ask");
+  const skipped = await http(ada, "PATCH", "/me/demographics", { ask: "onboarding" });
+  ok(skipped.status === 200 && skipped.body.ask === null && skipped.body.ageStatus === "unknown" && skipped.body.gender === null, "skipped: nothing saved, and not asked again until a party has finished");
+
   console.log("\n==== email code from Mailpit: the guest signs up, same account, picks kept ====");
   const adaEmail = `sim${tag}ada@gmail.com`;
   ok((await http(ada, "POST", "/auth/email/start", { email: adaEmail })).status === 200, "a code is sent");
@@ -270,12 +275,17 @@ try {
   console.log("\n==== a held Climb award is paid the moment its winner signs up ====");
   const fola = await anonymous();
   const folaId = (await me(fola)).id;
+  // Fola fills in A bit about you during onboarding; cash prizes are 18+, so the award needs it (ADR 0018 §9).
+  const filled = await http(fola, "PATCH", "/me/demographics", { gender: "female", dateOfBirth: "1998-08-08", state: "lagos", ask: "onboarding" });
+  ok(filled.status === 200 && filled.body.ageStatus === "adult" && filled.body.state === "lagos" && filled.body.ask === null, "A bit about you filled: gender, date of birth, state (a guest still)");
+  ok(!("gender" in (await me(fola))) && !("dateOfBirth" in (await me(fola))), "and none of it is on /me");
   const adminId = (await api("tunde", "GET", "/me")).id;
   const [award] = await db.insert(climbAwards).values({ week: "2001-01-01", scope: `sim-${tag}`, place: 1, userId: folaId, points: 300, amountKobo: kobo(2_000), status: "approved", decidedByUserId: adminId, decidedAt: new Date() }).returning();
   const folaUp = await signUpByEmail(fola, `sim${tag}fola@example.com`);
   ok(folaUp.body.account === "upgraded", "Fola signs up");
   const [paid] = await db.select().from(climbAwards).where(eq(climbAwards.id, award.id));
-  ok(paid.status === "paid" && (await me(fola)).wallet.cashKobo === kobo(2_000), "the approved award was paid to cash at sign-up");
+  ok(paid.status === "paid" && (await me(fola)).wallet.cashKobo === kobo(2_000), "the approved award was paid to cash at sign-up (18+ confirmed in onboarding)");
+  ok((await http(fola, "GET", "/me/demographics")).body.dateOfBirthLocked === true, "the date of birth that passed the cash check is now locked");
 
   console.log("\n==== Google and Apple: off at launch, then switched on: system browser → deep link → one-time code ====");
   const gina = await anonymous();

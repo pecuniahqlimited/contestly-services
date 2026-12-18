@@ -7,14 +7,16 @@ import { adminSetDemographics, adminViewDemographics, db, demographicsInsights, 
 import {
   adminDemographicsConfigBodySchema, adminDemographicsPatchSchema, adminDemographicsSchema, demographicsInsightsSchema, demographicsPatchSchema, myDemographicsSchema,
 } from "@contestly/shared/demographics";
-import { requireAdmin, requireUser, uuidParam } from "../auth.js";
+import { requireAdmin, requireSession, uuidParam } from "../auth.js";
 
 export async function demographicsRoutes(app: FastifyInstance) {
-  app.get("/me/demographics", async (req) => myDemographicsSchema.parse(await myDemographics(requireUser(req))));
+  // Asked in onboarding right after About you, before "Save your profile": a guest session answers too, and the answers
+  // stay on the row when it becomes an account.
+  app.get("/me/demographics", async (req) => myDemographicsSchema.parse(await myDemographics(requireSession(req))));
 
   /** Any of gender, dateOfBirth, state (null clears); `ask` when answering or skipping an ask. 409 date_of_birth_locked, 422 date_of_birth_invalid. */
   app.patch("/me/demographics", async (req) => {
-    const me = requireUser(req);
+    const me = requireSession(req);
     return myDemographicsSchema.parse(await saveMyDemographics(me.id, demographicsPatchSchema.parse(req.body ?? {})));
   });
 

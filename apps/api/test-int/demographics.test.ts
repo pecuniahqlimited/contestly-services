@@ -109,9 +109,10 @@ describe("GET/PATCH /me/demographics", () => {
     }
   });
 
-  it("guests and brands have none: sign up first, and never as a brand", async () => {
-    const guest = await person({ isGuest: true, email: null, emailVerifiedAt: null });
-    expect((await getMine(guest)).json().error).toBe("sign_up_required");
+  it("a guest answers in onboarding (before saving a profile) and keeps it; a brand has none", async () => {
+    const guest = await person({ isGuest: true, email: null, emailVerifiedAt: null, dateOfBirth: null });
+    expect((await getMine(guest)).json().ask).toBe("onboarding");
+    expect((await patchMine(guest, { gender: "male", ask: "onboarding" })).json()).toMatchObject({ gender: "male", ask: null });
     const owner = await person();
     const brand = await makeBrand(owner);
     expect((await app.inject({ url: "/me/demographics", headers: asBrand(owner, brand) })).json().error).toBe("not_available_as_brand");

@@ -19,7 +19,7 @@ import { isDeepStrictEqual as same } from "node:util";
 import { eq } from "drizzle-orm";
 import { db, sql, users } from "@contestly/db";
 import { kobo } from "@contestly/shared";
-import { API, api, call, failureCount, ok, putBack, putBackLater, waitFor } from "./sim-lib.js";
+import { API, api, call, confirmAdults, failureCount, ok, putBack, putBackLater, waitFor } from "./sim-lib.js";
 
 const tag = randomBytes(3).toString("hex");
 const ME = `pay.${tag}`;
@@ -58,6 +58,10 @@ ok(wrongName.status === 422 && (wrongName.body as any).error === "account_name_m
 const saved = (await api(ME, "POST", "/wallet/bank-accounts", { resolveToken: resolved.resolveToken, accountName: resolved.accountName })).accounts[0];
 ok(saved.usable && saved.accountNumberLast4 === "6789", "account saved");
 
+// Withdrawals are 18+ (ADR 0018 §9): refused until a date of birth is confirmed, then allowed.
+const noAge = await call(ME, "POST", "/wallet/withdrawals", { amountKobo: kobo(1500), bankAccountId: saved.id, clientRequestId: randomUUID() });
+ok(noAge.status === 403 && (noAge.body as any).error === "age_confirmation_required", `no date of birth: age_confirmation_required (${noAge.status} ${(noAge.body as any).error})`);
+await confirmAdults(ME);
 const withdraw = (amountKobo: number) => api(ME, "POST", "/wallet/withdrawals", { amountKobo, bankAccountId: saved.id, clientRequestId: randomUUID() });
 const statusOf = async (id: string) => ((await api(ME, "GET", "/wallet/withdrawals")).payouts as { id: string; status: string }[]).find((p) => p.id === id)?.status;
 const before = await cash();

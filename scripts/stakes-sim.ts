@@ -15,7 +15,7 @@ import { and, eq } from "drizzle-orm";
 import { adminAlerts, db, heldPrizes, ledgerEntries, parties, partyPlayers, partyQuestions, prizeFulfilments, sql, users } from "@contestly/db";
 import { closeQueues, partyQueue } from "@contestly/queue";
 import { LEFT_PARTY, MSG, PARTY_ROOM, kobo, platformFeeKobo, type PartyLimitsResponse } from "@contestly/shared";
-import { putBack, RT, SIM_ADMIN, api, call, failureCount, hostCashPrize, makeContacts, ok, partyBody, partyNetKobo, promoteStart, setPartyLimits, waitFor } from "./sim-lib.js";
+import { putBack, RT, SIM_ADMIN, api, call, confirmAdults, failureCount, hostCashPrize, makeContacts, ok, partyBody, partyNetKobo, promoteStart, setPartyLimits, waitFor } from "./sim-lib.js";
 
 const RUN = Date.now().toString(36).slice(-5);
 const pooled = partyBody("Stakes sim pooled", { funding: "pooled", entryKobo: kobo(750), maxPlayers: 8, split: "70_30" });
@@ -48,6 +48,11 @@ const JOLLOF = { person: "chidi", brand: "jollofrepublic" };
 const [CASH_HOST, CASH_A, CASH_B, LINK_HOST, FRIEND, OTHER] = ["host", "a", "b", "lhost", "friend", "other"].map((n) => `st.${n}.${RUN}`);
 for (const h of ["tunde", "ada.o", "kemz", "zee", JOLLOF, CASH_HOST, LINK_HOST]) await api(h, "POST", "/wallet/dev-topup", { nairaAmount: 30_000 });
 for (const h of [CASH_A, CASH_B, FRIEND, OTHER]) await api(h, "GET", "/me");
+// Cash is 18+ (ADR 0018 §9): everyone here who joins or hosts a prize party has confirmed a date of birth.
+await confirmAdults("tunde", "ada.o", "kemz", "zee", "chidi", CASH_HOST, CASH_A, CASH_B, LINK_HOST, FRIEND, OTHER);
+const KID = `st.kid.${RUN}`, UNSAID = `st.unsaid.${RUN}`;
+await api(KID, "PATCH", "/me/demographics", { dateOfBirth: `${new Date().getUTCFullYear() - 15}-05-05` });
+await api(UNSAID, "GET", "/me");
 
 try {
 console.log("==== limits ====");
@@ -149,6 +154,10 @@ const h = await api(CASH_HOST, "POST", "/parties", hostCash);
 ok((await cashOf(CASH_HOST)) === before - kobo(10_000) - fee, "the full prize plus the fee is held from the host's cash at creation");
 ok(h.places.map((x: any) => x.amountKobo).join() === [kobo(7_000), kobo(3_000)].join(), "places show 1st ₦7,000 · 2nd ₦3,000 (the fee is on top, not taken from them)");
 for (const who of [CASH_A, CASH_B]) await api(who, "POST", `/parties/${h.id}/join`);
+const kidJoin = await call(KID, "POST", `/parties/${h.id}/join`);
+ok(kidJoin.status === 403 && kidJoin.body.error === "age_restricted", `an under-18 can't join a cash prize party (${kidJoin.status} ${kidJoin.body.error})`);
+const unsaidJoin = await call(UNSAID, "POST", `/parties/${h.id}/join`);
+ok(unsaidJoin.status === 403 && unsaidJoin.body.error === "age_confirmation_required", `nor someone who hasn't given a date of birth (${unsaidJoin.body.error})`);
 ok(!!(await settleWith(h.id, [CASH_B, CASH_A])), "the host cash party settled");
 ok((await partyNetKobo(await userId(CASH_B), h.id)) === kobo(7_000), "1st got ₦7,000");
 ok((await partyNetKobo(await userId(CASH_A), h.id)) === kobo(3_000), "2nd got ₦3,000");

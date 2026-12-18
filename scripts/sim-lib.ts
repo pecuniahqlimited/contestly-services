@@ -189,6 +189,17 @@ export async function api<T = any>(handle: Caller, method: string, path: string,
   return json;
 }
 
+/** The date of birth sims give their players: cash (prize parties, hosting one, Climb prizes, withdrawals) is 18+ (ADR 0018 §9). */
+export const SIM_ADULT_DOB = "1990-06-15";
+
+/** Each handle confirmed 18+ through PATCH /me/demographics, unless it already is (a locked date of birth stays as it is). */
+export async function confirmAdults(...handles: string[]) {
+  for (const h of handles) {
+    if ((await api<{ ageStatus: string }>(h, "GET", "/me/demographics")).ageStatus === "adult") continue;
+    await api(h, "PATCH", "/me/demographics", { dateOfBirth: SIM_ADULT_DOB });
+  }
+}
+
 export const walletTotal = async (handle: string) => {
   const w = (await api(handle, "GET", "/me")).wallet as { cashKobo: number; bonusKobo: number };
   return w.cashKobo + w.bonusKobo;
