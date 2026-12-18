@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import type { z } from "zod";
-import { challengeConfigSchema, DEFAULT_CHALLENGE_CONFIG, signInConfigSchema, DEFAULT_SIGN_IN_CONFIG,
+import { challengeConfigSchema, DEFAULT_CHALLENGE_CONFIG, signInConfigSchema, DEFAULT_SIGN_IN_CONFIG, phoneConfigSchema, DEFAULT_PHONE_CONFIG,
   DEFAULT_ABOUT, DEFAULT_ACCOUNTS_CONFIG, DEFAULT_CHAT_CONFIG, DEFAULT_PAYMENTS_CONFIG, DEFAULT_CLIMB_SETTINGS, DEFAULT_SOCIAL_CONFIG, DEFAULT_PARTY_CONFIG, DEFAULT_QUESTIONS_CONFIG, DEFAULT_NUDGE_CONFIG, nudgeConfigSchema, DEFAULT_SAFETY_CONFIG, safetyConfigSchema,
   DEFAULT_PARTY_TEMPLATES, partyTemplatesConfigSchema, type PartyTemplatesConfig,
   aboutConfigSchemaFor, accountsConfigSchema, chatConfigSchema, paymentsConfigSchema, climbSettingsSchema, socialConfigSchema, partyConfigSchema, questionsConfigSchema,
@@ -77,6 +77,11 @@ export const setChallengeConfig = challenges.set;
 const signIn = configEntry("sign_in", signInConfigSchema, DEFAULT_SIGN_IN_CONFIG);
 export const getSignInConfig = signIn.get;
 export const setSignInConfig = signIn.set;
+
+/** The optional phone number (decided 18 Dec 2026): off until an admin turns it on; off, nothing asks for or needs one. */
+const phone = configEntry("phone", phoneConfigSchema, DEFAULT_PHONE_CONFIG);
+export const getPhoneConfig = phone.get;
+export const setPhoneConfig = phone.set;
 
 /** Nudges (row 9): the daily push cap, quiet hours, batching gaps and each kind's knobs. */
 const nudgeCfg = configEntry("nudges", nudgeConfigSchema, DEFAULT_NUDGE_CONFIG);

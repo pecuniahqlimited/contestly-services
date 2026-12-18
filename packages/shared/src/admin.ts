@@ -8,7 +8,7 @@ import { AGE_STATUSES } from "./ageRule.js";
 import { PAYMENT_PERMISSIONS } from "./payments.js";
 import { personSchema } from "./person.js";
 import { cancellationSchema } from "./partyLeave.js";
-import { accountsConfigSchema, signInMethodsSchema } from "./accounts.js";
+import { accountsConfigSchema, phoneSettingsSchema, signInMethodsSchema } from "./accounts.js";
 
 const iso = z.string();
 const isoOrNull = iso.nullable();
@@ -194,3 +194,9 @@ export const adminSignInMethodsUpdateSchema = z.object({ methods: signInMethodsS
 /** GET and PUT /admin/sign-in-methods: the switches and their version (0 = never saved: the defaults, both off). */
 export const adminSignInMethodsViewSchema = z.object({ methods: signInMethodsSchema, version: z.number().int() });
 export type AdminSignInMethodsView = z.infer<typeof adminSignInMethodsViewSchema>;
+
+/** PUT /admin/phone { enabled, reason }: switch the optional number on or off (app_config "phone"); a new version, logged with the reason. */
+export const adminPhoneUpdateSchema = phoneSettingsSchema.extend({ reason: reasonSchema });
+/** GET and PUT /admin/phone: the switch and its version (0 = never saved: the default, off). */
+export const adminPhoneViewSchema = phoneSettingsSchema.extend({ version: z.number().int() });
+export type AdminPhoneView = z.infer<typeof adminPhoneViewSchema>;

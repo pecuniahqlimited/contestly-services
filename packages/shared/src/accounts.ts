@@ -283,6 +283,21 @@ export const contactsMatchSchema = z.object({ hashes: z.array(phoneHashSchema).m
 export const addPhoneSchema = z.object({ idToken: z.string().min(20).max(4096) });
 export const addPhoneResponseSchema = z.object({ phoneAdded: z.literal(true) });
 
+/**
+ * app_config "phone": whether the optional number is asked for at all (decided 18 Dec 2026: off at launch). Off,
+ * the app doesn't offer it, POST /me/phone and contact matching answer 404 `phone_disabled` (so no SMS is ever
+ * sent), and a withdrawal doesn't need one. The code stays for when it's switched back on.
+ */
+export const phoneSettingsSchema = z.object({ enabled: z.boolean() });
+export type PhoneSettings = z.infer<typeof phoneSettingsSchema>;
+export const DEFAULT_PHONE_SETTINGS: PhoneSettings = { enabled: false };
+/** The stored document: the switch and a version, one more on every save (each save is in the admin log with its reason). */
+export const phoneConfigSchema = phoneSettingsSchema.extend({ version: z.number().int().min(0) });
+export type PhoneConfig = z.infer<typeof phoneConfigSchema>;
+export const DEFAULT_PHONE_CONFIG: PhoneConfig = { ...DEFAULT_PHONE_SETTINGS, version: 0 };
+/** 404 from the phone and contacts routes while app_config "phone" is off. */
+export const PHONE_DISABLED = "phone_disabled";
+
 // ---------------------------------------------------------------- email providers (admin)
 
 export const EMAIL_PROVIDERS = ["zeptomail", "brevo"] as const;
@@ -323,12 +338,14 @@ export type PublicEnvConfig = z.infer<typeof publicEnvConfigSchema>;
  * GET /config: what the app needs before anyone signs in or posts. `social` is the admin's current social
  * config, read per request: the post length cap (check before sending; the server enforces it) and the
  * "your people" window in days (for copy like "played together in the last 30 days"). `signInMethods` is
- * the admin's sign-in switches, also per request.
+ * the admin's sign-in switches, also per request, and `phone` whether the number is asked for.
  */
 export const publicConfigSchema = publicEnvConfigSchema.extend({
   social: z.object({ cornerPostMaxChars: z.number().int(), yourPeopleDays: z.number().int() }),
   /** Which of Google and Apple to show (Apple only on iOS); the email code is always offered. */
   signInMethods: signInMethodsSchema,
+  /** Whether to offer the optional number (Your people, Me) and contact matching; off at launch. */
+  phone: phoneSettingsSchema,
 });
 export type PublicConfig = z.infer<typeof publicConfigSchema>;
 

@@ -1,8 +1,8 @@
 import type { FastifyInstance } from "fastify";
-import { currentAboutConfig, currentEmailConfig, db, getAccountsConfig, getPartyConfig, getSignInConfig, setSignInConfig, recentEmailSends, recordAdminAction, saveAboutConfig, saveEmailConfig, setAccountsConfig, setPartyConfig } from "@contestly/db";
+import { currentAboutConfig, currentEmailConfig, db, getAccountsConfig, getPartyConfig, getSignInConfig, setSignInConfig, getPhoneConfig, setPhoneConfig, recentEmailSends, recordAdminAction, saveAboutConfig, saveEmailConfig, setAccountsConfig, setPartyConfig } from "@contestly/db";
 import {
   EMAIL_PROVIDERS, PAYMENT_PERMISSIONS, aboutAudienceSchema, adminAccountsConfigBodySchema, aboutConfigSchemaFor, adminAboutBodySchema, adminAboutPreviewResponseSchema, adminAboutPreviewSchema, adminActionsQuerySchema,
-  adminActionsResponseSchema, adminEmailSchema, adminSignInMethodsUpdateSchema, signInMethodsProblem, type AdminSignInMethodsView, type SignInConfig, adminPartyConfigBodySchema, adminPartyConfigSchema, adminPartyLimitsSchema, adminSessionSchema, answerProblems, backupOf, deriveAbout,
+  adminActionsResponseSchema, adminEmailSchema, adminSignInMethodsUpdateSchema, signInMethodsProblem, type AdminSignInMethodsView, type SignInConfig, adminPhoneUpdateSchema, type AdminPhoneView, type PhoneConfig, adminPartyConfigBodySchema, adminPartyConfigSchema, adminPartyLimitsSchema, adminSessionSchema, answerProblems, backupOf, deriveAbout,
 } from "@contestly/shared";
 import { z } from "zod";
 import { requireAdmin } from "../auth.js";
@@ -155,6 +155,25 @@ export async function adminRoutes(app: FastifyInstance) {
       return signInView(after);
     });
   });
+
+  /** Whether the optional phone number is asked for (app_config "phone"; off at launch, 18 Dec 2026). */
+  app.get("/admin/phone", async (req): Promise<AdminPhoneView> => {
+    requireAdmin(req);
+    return phoneView(await getPhoneConfig());
+  });
+
+  /** A new version, logged with the reason. On: the app offers the number, and a person needs a verified one to withdraw. */
+  app.put("/admin/phone", async (req): Promise<AdminPhoneView> => {
+    const admin = requireAdmin(req);
+    const { enabled, reason } = adminPhoneUpdateSchema.parse(req.body);
+    return db.transaction(async (tx) => {
+      const before = await getPhoneConfig(tx);
+      const after = await setPhoneConfig({ enabled, version: before.version + 1 }, tx);
+      await recordAdminAction(tx, { adminUserId: admin.id, action: "config.phone", targetType: "config", targetId: "phone", reason, before, after });
+      return phoneView(after);
+    });
+  });
 }
 
 const signInView = ({ google, apple, version }: SignInConfig): AdminSignInMethodsView => ({ methods: { google, apple }, version });
+const phoneView = ({ enabled, version }: PhoneConfig): AdminPhoneView => ({ enabled, version });
