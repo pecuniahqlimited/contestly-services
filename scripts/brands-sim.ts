@@ -8,7 +8,7 @@
  * team member kept, never shown); the host's team locked out of playing the brand's party (ADR 0020: whoever can see the
  * questions never plays); and ownership handed over.
  *
- * TEST-ONLY: sets the owner's phone as verified straight in Postgres (SMS is sim:onboarding's), writes ranks to settle
+ * TEST-ONLY: unverifies the owner's email for one step and sets their phone as verified straight in Postgres (SMS is sim:onboarding's), writes ranks to settle
  * a party (as sim:stakes does), backdates a fulfilment to run the worker's delivery sweep now.
  *
  * Run with the stack up (npm run infra:up && npm run dev; PAYMENTS_DEV_TOOLS=true, EMAIL_TRANSPORT=mailpit):  npm run sim:brands
@@ -137,9 +137,14 @@ await api(HOST, "POST", `/parties/${cashParty.id}/cancel`, {});
 ok((await api(as(OWNER), "GET", "/wallet")).cashKobo === kobo(20_000), "cancelled: back to the brand");
 const withdraw = (h: string) => call(as(h), "POST", "/wallet/withdrawals", { amountKobo: kobo(1_500), bankAccountId: account.id, clientRequestId: randomUUID() });
 ok((await withdraw(ADMIN)).body.error === "brand_role_forbidden", "an admin can't withdraw the brand's cash");
-const noPhone = await withdraw(OWNER);
-ok(noPhone.body.error === "withdraw_not_allowed" && noPhone.body.details?.reason === "owner_cannot_withdraw", "the owner needs a verified phone, as for their own withdrawals");
-await db.update(users).set({ phone: `+23490${run.replace(/\D/g, "0").padEnd(8, "0").slice(0, 8)}`, phoneVerifiedAt: new Date() }).where(eq(users.id, (await idOf(OWNER))!));
+const ownerId = (await idOf(OWNER))!;
+const [{ emailVerifiedAt: ownerEmailAt }] = await db.select({ emailVerifiedAt: users.emailVerifiedAt }).from(users).where(eq(users.id, ownerId));
+await db.update(users).set({ emailVerifiedAt: null }).where(eq(users.id, ownerId));
+const noEmail = await withdraw(OWNER);
+ok(noEmail.body.error === "withdraw_not_allowed" && noEmail.body.details?.reason === "owner_cannot_withdraw", "the owner must pass a person's checks (here a verified email), as for their own withdrawals");
+await db.update(users).set({ emailVerifiedAt: ownerEmailAt }).where(eq(users.id, ownerId));
+// A number only matters while the phone switch is on (off at launch); give the owner one so this passes either way.
+await db.update(users).set({ phone: `+23490${run.replace(/\D/g, "0").padEnd(8, "0").slice(0, 8)}`, phoneVerifiedAt: new Date() }).where(eq(users.id, ownerId));
 const out = await withdraw(OWNER);
 ok(out.status === 201 && out.body.payout.amountKobo === kobo(1_500), "the owner withdraws the brand's cash");
 const settled = await waitFor(async () => {

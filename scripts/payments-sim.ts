@@ -5,13 +5,13 @@
  *    ingest), the worker verifies and credits; polling never credited anything itself. A doubled webhook
  *    still credits once. A declined card isn't the end: the top-up stays pending (attemptFailed) and paying
  *    on the same checkout credits it.
- * 2. A withdrawal: phone verified, a bank account resolved and confirmed by name, a withdrawal debited at
+ * 2. A withdrawal: the phone switch on (no number: phone_unverified) and off (no number asked for), then a bank account resolved and confirmed by name, a withdrawal debited at
  *    once and sent by the worker; one the provider refuses comes back exactly once; one whose send timed out
  *    is checked (never resent blind) and settles.
  * 3. The console: the overview; raising a limit waits for a second admin, who confirms it; lowering it back
  *    is one admin; the invariant checks find nothing.
  *
- * TEST-ONLY: marks the sim user's phone verified, and a second sim admin, straight in Postgres. Run with the stack up (and the mock
+ * TEST-ONLY: marks the sim user's phone verified (only if the phone switch was on), and a second sim admin, straight in Postgres. Run with the stack up (and the mock
  * provider, the dev default): npm run sim:payments
  */
 import { randomBytes, randomUUID } from "node:crypto";
@@ -46,9 +46,24 @@ ok(await waitFor(async () => (await api(ME, "GET", `/wallet/topups/${retry.refer
 ok((await cash()) === kobo(5000) + 27 + kobo(1000), "both top-ups credited exactly once");
 
 console.log("— withdrawals");
-const tooEarly = await call(ME, "POST", "/wallet/withdrawals", { amountKobo: kobo(1500), bankAccountId: randomUUID(), clientRequestId: randomUUID() });
-ok(tooEarly.status === 403 && (tooEarly.body as any).details?.reason === "phone_unverified", "no verified phone: withdraw_not_allowed (phone_unverified)");
-await db.update(users).set({ phone: `+2348${Date.now().toString().slice(-9)}`, phoneVerifiedAt: new Date() }).where(eq(users.handle, ME));
+// The phone switch (app_config "phone", off at launch): off, nobody needs a number; on, the old refusal comes back.
+const phoneAsFound = (await api(ADMIN, "GET", "/admin/phone")) as { enabled: boolean };
+putBackLater(`the phone switch (${phoneAsFound.enabled ? "on" : "off"})`, () => api(ADMIN, "PUT", "/admin/phone", { enabled: phoneAsFound.enabled, reason: "sim:payments putting the phone switch back" }));
+const attempt = () => call(ME, "POST", "/wallet/withdrawals", { amountKobo: kobo(1500), bankAccountId: randomUUID(), clientRequestId: randomUUID() });
+try {
+  await api(ADMIN, "PUT", "/admin/phone", { enabled: true, reason: "sim:payments: the phone step" });
+  ok((await fetch(`${API}/config`).then((r) => r.json())).phone?.enabled === true, "phone on: GET /config says so");
+  const noPhone = await attempt();
+  ok(noPhone.status === 403 && (noPhone.body as any).details?.reason === "phone_unverified", "phone on, no verified number: withdraw_not_allowed (phone_unverified)");
+  await api(ADMIN, "PUT", "/admin/phone", { enabled: false, reason: "sim:payments: the launch setting" });
+  ok((await fetch(`${API}/config`).then((r) => r.json())).phone?.enabled === false, "phone off: GET /config says so");
+  const offNow = await attempt();
+  ok(offNow.status === 403 && (offNow.body as any).details?.reason !== "phone_unverified", `phone off: no number asked for (refused only for ${(offNow.body as any).error})`);
+} finally {
+  await putBack(); // only the phone switch is registered yet
+}
+// The rest runs with the switch as found: off by default, so the sim user withdraws with no number at all.
+if (phoneAsFound.enabled) await db.update(users).set({ phone: `+2348${Date.now().toString().slice(-9)}`, phoneVerifiedAt: new Date() }).where(eq(users.handle, ME));
 const banks = (await api(ME, "GET", "/wallet/banks")).banks as { code: string; name: string }[];
 ok(banks.length > 0, `${banks.length} banks`);
 const resolved = await api(ME, "POST", "/wallet/bank-accounts/resolve", { bankCode: banks[0].code, accountNumber: "0123456789" });

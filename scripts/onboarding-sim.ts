@@ -6,7 +6,7 @@
  * the new one; no coins anywhere; the primary email provider fails and the backup delivers; a guest is refused on a prize party;
  * an approved Climb award is paid on sign-up; Google and Apple refused while off (the launch setting), then
  * switched on (and put back after) through the one-time-code exchange (stub provider), a reused, expired or wrong-session code refused; an existing account is signed into, not
- * merged; with no anonymous session at all (Firebase busy), the email code still signs up or in; phone
+ * merged; with no anonymous session at all (Firebase busy), the email code still signs up or in; phone (off at launch, then switched on)
  * check and contact matching by hash.
  *
  * Needs AUTH_MODE=dev, FIREBASE_AUTH_EMULATOR_HOST and EMAIL_TRANSPORT=mailpit (see .env.example).
@@ -366,8 +366,17 @@ try {
   const ivyNew = await me(await withCustomToken(ivyAgain.body.customToken));
   ok(ivyNew.id !== ivyId && ivyNew.email === ivyEmail, "as a new account, not the deleted one");
 
-  console.log("\n==== phone: verified, not linked; contacts matched by hash ====");
+  console.log("\n==== phone: off at launch (404 phone_disabled); switched on: verified, not linked; contacts matched by hash ====");
   const adaPhone = randomPhone();
+  const phoneAsFound = (await api("tunde", "GET", "/admin/phone")) as { enabled: boolean };
+  putBackLater(`the phone switch (${phoneAsFound.enabled ? "on" : "off"})`, () =>
+    api("tunde", "PUT", "/admin/phone", { enabled: phoneAsFound.enabled, reason: "sim:onboarding putting the phone switch back" }));
+  await api("tunde", "PUT", "/admin/phone", { enabled: false, reason: "sim:onboarding: the launch setting" });
+  ok((await http(null, "GET", "/config")).body.phone?.enabled === false, "GET /config: the phone is off (the launch setting)");
+  ok((await http(adaMember, "POST", "/me/phone", { idToken: "x".repeat(40) })).body.error === "phone_disabled", "adding a number is refused while off: phone_disabled");
+  ok((await http(adaMember, "POST", "/me/contacts/match", { hashes: [await phoneHash(adaPhone)] })).body.error === "phone_disabled", "matching contacts too");
+  await api("tunde", "PUT", "/admin/phone", { enabled: true, reason: "sim:onboarding: the phone step" });
+  ok((await http(null, "GET", "/config")).body.phone?.enabled === true, "switched on: GET /config says so");
   const added = await http(adaMember, "POST", "/me/phone", { idToken: await phoneCheckToken(adaPhone) });
   ok(added.body.phoneAdded === true && (await me(adaMember)).phoneAdded === true, "Ada adds her number");
   const [stored] = await db.select({ phone: users.phone, hmac: users.phoneHmac }).from(users).where(eq(users.email, adaEmail));
