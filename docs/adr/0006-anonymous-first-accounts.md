@@ -54,7 +54,7 @@ will migrate those users.
    (open question 5); when there is one, it's granted once per `normaliseEmail()` and device.
 8. **Signing up pays what was waiting.** `becomeMember()` pays approved, unpaid
    Climb awards through `approveAward()` in the same transaction. `canBePaidCash()` = signed up with a
-   verified email; `canWithdraw()` adds a verified phone (row 10 calls it).
+   verified email; `canWithdraw()` adds a verified phone (row 10 calls it) while the admin's `phone` switch is on (off at launch, 18 Dec 2026; see CLAUDE.md).
 9. **Phone is verified, not linked.** We don't offer phone sign-in, so the number is an attribute: the
    app verifies it with Firebase SMS on a secondary Firebase app instance and posts that ID token; the
    API reads the number, keeps it (E.164) for payouts, and deletes the throwaway Firebase user.
