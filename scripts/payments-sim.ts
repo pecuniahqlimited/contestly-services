@@ -47,18 +47,27 @@ ok((await cash()) === kobo(5000) + 27 + kobo(1000), "both top-ups credited exact
 
 console.log("— withdrawals");
 // The phone switch (app_config "phone", off at launch): off, nobody needs a number; on, the old refusal comes back.
+// Read from GET /me's canWithdraw for an 18+ sim user with no number (a paused payout refuses before any person check),
+// and from a withdrawal too when payouts aren't paused.
+const PHONELESS = `payphone.${tag}`;
+await confirmAdults(PHONELESS);
 const phoneAsFound = (await api(ADMIN, "GET", "/admin/phone")) as { enabled: boolean };
 putBackLater(`the phone switch (${phoneAsFound.enabled ? "on" : "off"})`, () => api(ADMIN, "PUT", "/admin/phone", { enabled: phoneAsFound.enabled, reason: "sim:payments putting the phone switch back" }));
-const attempt = () => call(ME, "POST", "/wallet/withdrawals", { amountKobo: kobo(1500), bankAccountId: randomUUID(), clientRequestId: randomUUID() });
+const attempt = () => call(PHONELESS, "POST", "/wallet/withdrawals", { amountKobo: kobo(1500), bankAccountId: randomUUID(), clientRequestId: randomUUID() });
+const paused = (r: { body: unknown }) => (r.body as any).error === "payments_paused";
 try {
   await api(ADMIN, "PUT", "/admin/phone", { enabled: true, reason: "sim:payments: the phone step" });
   ok((await fetch(`${API}/config`).then((r) => r.json())).phone?.enabled === true, "phone on: GET /config says so");
+  ok((await api(PHONELESS, "GET", "/me")).canWithdraw === false, "phone on, no verified number: GET /me says they can't withdraw");
   const noPhone = await attempt();
-  ok(noPhone.status === 403 && (noPhone.body as any).details?.reason === "phone_unverified", "phone on, no verified number: withdraw_not_allowed (phone_unverified)");
+  if (paused(noPhone)) console.log("  (payouts are paused on this stack: the withdrawal's own refusal isn't reachable)");
+  else ok(noPhone.status === 403 && (noPhone.body as any).details?.reason === "phone_unverified", "phone on, no verified number: withdraw_not_allowed (phone_unverified)");
   await api(ADMIN, "PUT", "/admin/phone", { enabled: false, reason: "sim:payments: the launch setting" });
   ok((await fetch(`${API}/config`).then((r) => r.json())).phone?.enabled === false, "phone off: GET /config says so");
+  const me = await api(PHONELESS, "GET", "/me");
+  ok(me.canWithdraw === true && me.phoneAdded === false, "phone off: an 18+ account with no number can withdraw (GET /me)");
   const offNow = await attempt();
-  ok(offNow.status === 403 && (offNow.body as any).details?.reason !== "phone_unverified", `phone off: no number asked for (refused only for ${(offNow.body as any).error})`);
+  if (!paused(offNow)) ok((offNow.body as any).details?.reason !== "phone_unverified", `phone off: no number asked for (${offNow.status} ${(offNow.body as any).error})`);
 } finally {
   await putBack(); // only the phone switch is registered yet
 }
