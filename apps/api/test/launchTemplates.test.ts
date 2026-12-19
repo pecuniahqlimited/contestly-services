@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_HOST_WRITTEN_RULES, partyTemplatesConfigSchema } from "@contestly/shared";
 
 /**
- * The launch templates (packages/db/seed/launch-templates.json) ship in migration 0074, and their lanes in 0079. A bad
+ * The launch templates (packages/db/seed/launch-templates.json) ship in migration 0074, and their lanes in 0080. A bad
  * edit to the file fails here, in CI, not in a migration on a server; and the migrations must carry exactly what the file says.
  */
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -19,11 +19,11 @@ function migrationTemplates(): unknown {
   return JSON.parse(m[1]);
 }
 
-/** The lanes 0079 adds to a launch template without any: its VALUES list, id → lanes. */
+/** The lanes 0080 adds to a launch template without any: its VALUES list, id → lanes. */
 function migrationLanes(): Map<string, string[]> {
-  const sql = readFileSync(`${root}packages/db/drizzle/0079_lanes_official.sql`, "utf8");
+  const sql = readFileSync(`${root}packages/db/drizzle/0080_lanes_official.sql`, "utf8");
   const m = sql.match(/\(VALUES (.*?)\) AS v/);
-  if (!m) throw new Error("0079 has no lanes VALUES");
+  if (!m) throw new Error("0080 has no lanes VALUES");
   return new Map([...m[1].matchAll(/\('([^']+)', '([^']+)'::jsonb\)/g)].map((v) => [v[1], JSON.parse(v[2]) as string[]]));
 }
 
@@ -37,7 +37,7 @@ describe("launch templates", () => {
     for (const t of launch().templates) expect([t.id, t.hidden, t.sample]).toEqual([t.id, false, false]);
   });
 
-  it("are what migrations 0074 and 0079 insert", () => {
+  it("are what migrations 0074 and 0080 insert", () => {
     const lanes = migrationLanes();
     const migrated = (migrationTemplates() as { id: string }[]).map((t) => ({ ...t, ...(lanes.has(t.id) ? { lanes: lanes.get(t.id) } : {}) }));
     expect(partyTemplatesConfigSchema.parse({ templates: migrated, rules: DEFAULT_HOST_WRITTEN_RULES }).templates).toEqual(launch().templates);

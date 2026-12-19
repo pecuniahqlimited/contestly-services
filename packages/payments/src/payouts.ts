@@ -29,6 +29,7 @@ import { backoffMs, lockPerson, paymentsError, ONCE_PER_THING_SECONDS, type Paym
 import { currentSettings } from "./settings.js";
 import { providerNamed } from "./providers/index.js";
 import { payoutsToday } from "./limits.js";
+import { hasWithdrawalBlock } from "./blocks.js";
 import { unknownCheck, type ProviderCheck, type WebhookEvent } from "./types.js";
 
 const HOUR_MS = 3600_000;
@@ -69,7 +70,8 @@ async function clearedAgainst(conn: Tx | typeof db, userId: string) {
  * their email or phone carries a payment issue that no clearance for this account covers. Deleting frees the
  * email and phone for a new sign-up (ADR 0010); this keeps a debt from leaving with the old account. A held party
  * prize (ADR 0015) isn't here: it sits in their prize_hold account, never their cash, so their own cash stays theirs.
- * And whether a verified phone is asked for at all (app_config "phone", off at launch).
+ * And whether a verified phone is asked for at all (app_config "phone", off at launch), and whether a withdrawal
+ * block carried over from the old app is still waiting to be cleared (ADR 0022).
  */
 export async function withdrawContext(conn: Tx | typeof db, user: Linkable & Partial<Pick<User, "isBrand">>): Promise<WithdrawContext> {
   const [owedKobo, { enabled: phoneRequired }] = await Promise.all([ledger.owedKobo(conn, user.id), getPhoneConfig(conn)]);
@@ -79,10 +81,10 @@ export async function withdrawContext(conn: Tx | typeof db, user: Linkable & Par
     const ownerBlock = owner ? withdrawBlockReason(owner, await withdrawContext(conn, owner)) : "owner_cannot_withdraw";
     return { owedKobo, phoneRequired, linkedIssue: false, brand: { verified: await isVerifiedBrand(conn, user.id), ownerBlock } };
   }
-  const linked = await linkedIssueAccounts(conn, user);
-  if (!linked.length) return { owedKobo, phoneRequired, linkedIssue: false };
+  const [linked, withdrawalBlocked] = await Promise.all([linkedIssueAccounts(conn, user), hasWithdrawalBlock(conn, user.id)]);
+  if (!linked.length) return { owedKobo, phoneRequired, linkedIssue: false, withdrawalBlocked };
   const cleared = await clearedAgainst(conn, user.id);
-  return { owedKobo, phoneRequired, linkedIssue: linked.some((id) => !cleared.has(id)) };
+  return { owedKobo, phoneRequired, linkedIssue: linked.some((id) => !cleared.has(id)), withdrawalBlocked };
 }
 
 const clearanceView = (c: LinkedIssueClearance) => ({

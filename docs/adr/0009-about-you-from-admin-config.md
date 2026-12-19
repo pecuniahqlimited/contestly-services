@@ -48,7 +48,7 @@ for brands, versioned, never re-asked.
    `lanes`), min 1, no max, at most one per set, placed anywhere by the admin. Lanes that earlier
    answers in the set add start ticked (`preTickedLanes()` in shared, the app's to run); once it's
    answered, `users.interests` is exactly the picks there, and other options' lanes only pre-tick. A set
-   without one derives lanes as in 3. Person version 2 (migration 0079) puts it after "Saturday night.
+   without one derives lanes as in 3. Person version 2 (migration 0080) puts it after "Saturday night.
    Where are you?" ("Pick your lanes", "Pick what you're into"); the brand set has none. People who
    answered an earlier version aren't asked again; editing from Me starts it from their current lanes.
    An admin save names offered lanes only (`lane_not_offered`), spelled as the config spells them.

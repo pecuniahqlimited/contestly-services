@@ -64,7 +64,7 @@ export const SECOND_ADMIN_BECAUSE = ["over_threshold", "check_not_definite", "ch
 export type SecondAdminBecause = (typeof SECOND_ADMIN_BECAUSE)[number];
 
 /** Why a withdrawal is refused (details.reason with withdraw_not_allowed). */
-export const WITHDRAW_BLOCK_REASONS = ["guest", "email_unverified", "phone_unverified", "deleted", "frozen", "payment_review", "amount_owed", "linked_payment_issue", "system", "brand_unverified", "owner_cannot_withdraw", "age_confirmation_required", "age_restricted"] as const;
+export const WITHDRAW_BLOCK_REASONS = ["guest", "email_unverified", "phone_unverified", "deleted", "frozen", "payment_review", "amount_owed", "linked_payment_issue", "system", "brand_unverified", "owner_cannot_withdraw", "age_confirmation_required", "age_restricted", "withdrawal_blocked"] as const;
 export type WithdrawBlockReason = (typeof WITHDRAW_BLOCK_REASONS)[number];
 /** Why a person owes: a payout we reversed was paid after all, and their cash didn't cover it. */
 export const OWED_REASONS = ["duplicate_payout"] as const;
@@ -314,7 +314,7 @@ export const payoutContradictionSchema = z.object({
 
 /** Every kind of two-admin request (ADR 0013). */
 export const PENDING_REQUEST_KINDS = [
-  "finalization", "owed_waiver", "contradiction_resolution", "permission_grant", "config_change", "admin_ban", "linked_issue_clearance", "invariant_acknowledgment",
+  "finalization", "owed_waiver", "contradiction_resolution", "permission_grant", "config_change", "admin_ban", "linked_issue_clearance", "invariant_acknowledgment", "withdrawal_block_clear",
 ] as const;
 export type PendingRequestKind = (typeof PENDING_REQUEST_KINDS)[number];
 
@@ -402,6 +402,34 @@ export const linkedIssueClearanceSchema = z.object({
   requestedBy: uuid, confirmedBy: uuid.nullable(), createdAt: iso, appliedAt: isoOrNull,
 });
 export const linkedIssueClearanceResponseSchema = z.object({ clearance: linkedIssueClearanceSchema });
+
+/**
+ * Withdrawal blocks (ADR 0022): a reason carried over from the old app that this person's withdrawals wait on until
+ * two admins clear it. While any of a person's blocks isn't cleared, a withdrawal is refused (withdrawal_blocked).
+ *   legacy_restriction   an open pnd restriction (its required action: identity_verification, email_change, staff_review)
+ *   legacy_restricted    restricted in the old app with no open restriction row to say why
+ *   legacy_payout_hold   a payout-account hold still pending, or rejected
+ *   legacy_linked_case   a member of a linked-withdrawal case under review or confirmed as farming
+ *   legacy_minor         under 18 by birth year and holding cash: held until an admin clears it, even past 18
+ *   legacy_deactivated   deactivated (banned here) and holding cash: an unban alone doesn't release it
+ */
+export const WITHDRAWAL_BLOCK_SOURCES = ["legacy_restriction", "legacy_restricted", "legacy_payout_hold", "legacy_linked_case", "legacy_minor", "legacy_deactivated"] as const;
+export type WithdrawalBlockSource = (typeof WITHDRAWAL_BLOCK_SOURCES)[number];
+export const WITHDRAWAL_BLOCK_STATUSES = ["open", "awaiting_second_admin", "cleared"] as const;
+export type WithdrawalBlockStatus = (typeof WITHDRAWAL_BLOCK_STATUSES)[number];
+export const withdrawalBlockSchema = z.object({
+  id: uuid, userId: uuid, source: z.enum(WITHDRAWAL_BLOCK_SOURCES), requiredAction: z.string().nullable(), note: z.string(), ref: z.string(),
+  status: z.enum(WITHDRAWAL_BLOCK_STATUSES), clearReason: z.string().nullable(), clearRequestedBy: uuid.nullable(), clearRequestedAt: isoOrNull,
+  clearedBy: uuid.nullable(), clearedAt: isoOrNull, createdAt: iso,
+});
+export type WithdrawalBlockView = z.infer<typeof withdrawalBlockSchema>;
+/** GET /admin/payments/withdrawal-blocks: newest first; open means not cleared yet (open or awaiting a second admin). */
+export const adminWithdrawalBlocksQuerySchema = z.object({
+  userId: uuid.optional(), source: z.enum(WITHDRAWAL_BLOCK_SOURCES).optional(), status: z.enum([...WITHDRAWAL_BLOCK_STATUSES, "not_cleared"]).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50), before: iso.optional(),
+});
+export const adminWithdrawalBlocksResponseSchema = z.object({ blocks: z.array(withdrawalBlockSchema), counts: z.record(z.enum(WITHDRAWAL_BLOCK_STATUSES), z.number().int()) });
+export const withdrawalBlockResponseSchema = z.object({ block: withdrawalBlockSchema });
 
 /**
  * Banning (or suspending: `until`; ADR 0014) an admin who holds payments permissions: one admin asks (202 { banRequest }),

@@ -52,11 +52,11 @@ The money-safety pieces (step 4) and the two dry runs are not skipped to make a 
 | `withdrawable_points` | **cash**, 1 point = ₦1 = 100 kobo |
 | `enrollment_points − withdrawable_points` | **not carried** (bonus coins, decided 28 Nov 2026). Never withdrawable, and nothing to spend them on in the new app |
 | `points`, levels, streaks, loto | not carried (lifetime score and retired features) |
-| open `pnd` restrictions (151) | a withdrawal block, reason `legacy_pnd`, with the old note, visible to admins |
-| open `payout_account_holds` (147), linked withdrawal cases (11) | linked payment issues, cleared under ADR 0013's two-admin rule. The 3 cases confirmed as farming arrive **banned** (category `legacy_farming`, the old case as the reason; decided 18 Dec 2026), cash frozen as every ban does |
+| open `pnd` restrictions (151) | a withdrawal block (`withdrawal_blocks`, ADR 0022) with the old required action and reason, cleared by two admins |
+| pending or rejected `payout_account_holds` (147 open); members of linked withdrawal cases (11) under review or confirmed as farming | withdrawal blocks (ADR 0022). The 3 cases confirmed as farming also arrive **banned** (category `legacy_farming`, the old case as the reason; decided 18 Dec 2026), cash frozen as every ban does |
 | `chat_banned_until` in the future | a chat timeout until that time |
-| `restricted` status | as above, from its restrictions |
-| `deactivated` (50, closed by admins) | **banned** accounts (category `legacy_admin_closure`, with the old reason in the admin note). Their cash is still imported, into a frozen wallet as every ban does (ADR 0014); nothing is confiscated |
+| `restricted` status | as above, from its restrictions; one with no open restriction gets a block of its own (ADR 0022). Never the payments freeze |
+| `deactivated` (50, closed by admins) | **banned** accounts (category `legacy_admin_closure`, with the old reason in the admin note). Their cash is still imported, into a frozen wallet as every ban does (ADR 0014), with a withdrawal block so an unban alone doesn't release it (ADR 0022); nothing is confiscated |
 | `referral_code`, `referrals` (6,929) | the code on the account; referrals as attribution records only, no rewards (decided 5 Nov) |
 | 30 corners, 624 follows | corners unlocked as granted (reason "carried over from the current app"); `is_official` carried as the official tick (`corners.official`, logged as the system with the reason "official in the current app"); `arena` (The Arena, the retired Payout Challenge's corner) left out with its follows and posts, and listed in the report, so 29 arrive; follows with alerts off where `muted`; lane, bio, slug; accent mapped to the nearest `CORNER_COLORS` |
 | corner posts (556) | **carried as text posts**, with their original dates, without reactions or replies (decided 8 Nov), so corners don't open empty. Posts that fail the name and safety filter are left out and listed in the report |

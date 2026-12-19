@@ -6,7 +6,7 @@
 import { and, eq, inArray } from "drizzle-orm";
 import {
   adminBanRequests, adminPermissions, db, invariantAcknowledgments, linkedIssueClearances, owedWaivers, paymentConfigChanges, paymentFinalizations,
-  paymentPermissionGrants, payoutContradictions, users,
+  paymentPermissionGrants, payoutContradictions, users, withdrawalBlocks,
 } from "@contestly/db";
 import type { AdminPendingItem, PaymentPermission, PendingRequestKind } from "@contestly/shared";
 
@@ -53,6 +53,10 @@ const SOURCES: Record<PendingRequestKind, () => Promise<Row[]>> = {
   linked_issue_clearance: async () => (await db.select().from(linkedIssueClearances).where(eq(linkedIssueClearances.status, OPEN))).map((r) => ({
     kind: "linked_issue_clearance", id: r.id, requestedById: r.requestedByUserId, reason: r.reason, requestedAt: r.createdAt, aboutUserId: r.userId,
     target: { type: "user", id: r.userId }, confirm: { method: "POST", path: `/admin/payments/linked-issue-clearances/${r.id}/confirm` }, permission: "payments.finalize",
+  })),
+  withdrawal_block_clear: async () => (await db.select().from(withdrawalBlocks).where(eq(withdrawalBlocks.status, OPEN))).map((r) => ({
+    kind: "withdrawal_block_clear", id: r.id, requestedById: r.clearRequestedByUserId!, reason: r.clearReason ?? "", requestedAt: r.clearRequestedAt ?? r.createdAt, aboutUserId: r.userId,
+    target: { type: "user", id: r.userId }, confirm: { method: "POST", path: `/admin/payments/withdrawal-blocks/${r.id}/confirm` }, permission: "payments.finalize",
   })),
   invariant_acknowledgment: async () => (await db.select().from(invariantAcknowledgments).where(eq(invariantAcknowledgments.status, OPEN))).map((r) => ({
     kind: "invariant_acknowledgment", id: r.id, requestedById: r.requestedByUserId, reason: r.reason, requestedAt: r.createdAt, aboutUserId: null,

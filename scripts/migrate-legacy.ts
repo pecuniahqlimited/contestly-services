@@ -13,14 +13,18 @@
  *
  * What it writes, per old account (auth.users, not deleted, not anonymous):
  *   - a users row: the email lowercased and verified, a handle from the old username (made valid and unique),
- *     the name, the old sign-up time; deactivated → banned; restricted → withdrawals frozen (play allowed);
- *     an active Supabase ban → a suspension until then; a chat ban still running → a chat timeout
+ *     the name, the old sign-up time; deactivated → banned; an active Supabase ban → a suspension until then;
+ *     a chat ban still running → a chat timeout
+ *   - withdrawal blocks (ADR 0022), each held until two admins clear it (play is never blocked): every open pnd
+ *     restriction; restricted with no open restriction to say why; a payout-account hold still pending or
+ *     rejected; membership of a linked-withdrawal case under review or confirmed as farming; under 18 and holding
+ *     cash (held even past 18); deactivated and holding cash (so an unban alone doesn't release it)
  *   - identities: ("supabase", old id) always, which is also how a re-run knows the account is already here;
  *     ("google" | "apple", subject) where the old account had them
  *   - demographics (ADR 0018 §9): gender (undisclosed → prefer_not_to_say) and birth year, where the old profile has
  *     them; someone who answered either is marked asked (twice), so they aren't asked again. An account whose birth year
- *     makes them under 18 is imported like any other, listed in the report, and one holding cash raises a warning
- *     alert for an admin to decide (pay out, or freeze until 18)
+ *     makes them under 18 is imported like any other and listed in the report; one holding cash gets a withdrawal
+ *     block and raises a warning alert
  *   - its cash (profiles.withdrawable_points × 100 kobo) through ledger.journal(), from the platform's
  *     platform_funds account (scope "legacy_migration"), keyed migration:<old id>:cash. Bonus coins are not
  *     carried (ADR 0018).
@@ -33,7 +37,8 @@
 import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { and, eq, inArray, isNotNull, like, sql as dsql } from "drizzle-orm";
-import { adminAlert, db, sql as appSql, ledger, users, userIdentities, ledgerEntries, ledgerAccounts, type Tx } from "@contestly/db";
+import { adminAlert, db, sql as appSql, ledger, users, userIdentities, ledgerEntries, ledgerAccounts, withdrawalBlocks, type Tx } from "@contestly/db";
+import type { WithdrawalBlockSource } from "@contestly/shared";
 import { DEMOGRAPHICS_MAX_ASKS, MAX_AGE_YEARS, ageStatus, type Gender } from "@contestly/shared/demographics";
 
 const COMMIT = process.argv.includes("--commit");
@@ -46,6 +51,11 @@ const KNOWN_STATUSES = ["active", "restricted", "deactivated"] as const;
 const HANDLE_MIN = 3, HANDLE_MAX = 20, NAME_MAX = 40;
 const RESERVED_HANDLE_PREFIXES = ["guest_", "deleted_", "contestly"];
 const CHUNK = 500;
+/** Payout-account holds that block (ADR 0022): still waiting, or refused by the old app's staff. Approved ones don't. */
+const BLOCKING_HOLD_STATUSES = ["pending", "rejected"];
+/** Linked-withdrawal cases whose members are blocked: still being looked at, or found to be farming. Cleared ones aren't. */
+const BLOCKING_CASE_STATUSES = ["pending_review", "confirmed_farming"];
+const NOTE_REASON_MAX = 200;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 class Stop extends Error {}
@@ -126,7 +136,36 @@ async function readLegacy(l: postgres.TransactionSql) {
   // Every profile's cash, whoever it belongs to: what the import must add up to.
   const [total] = await l.unsafe(`select (coalesce(sum(withdrawable_points), 0) * 100)::text as kobo, count(*) filter (where withdrawable_points > 0)::int as holders from public.profiles`);
   const [orphans] = await l.unsafe(`select count(*)::int as n from public.profiles p where not exists (select 1 from auth.users u where u.id = p.id) and coalesce(p.withdrawable_points, 0) <> 0`);
-  return { name, rows, idents, totalText: total.kobo as string, holders: total.holders as number, orphanCash: orphans.n as number, profileCols: pr };
+  return { name, rows, idents, totalText: total.kobo as string, holders: total.holders as number, orphanCash: orphans.n as number, profileCols: pr, blocks: await readBlocks(l) };
+}
+
+/** One reason the old app had to hold someone's withdrawals, before it's matched to an account here. */
+interface LegacyBlock { legacyUserId: string; source: WithdrawalBlockSource; ref: string; requiredAction: string | null; note: string }
+
+const clip = (t: unknown) => (typeof t === "string" ? t.replace(/\s+/g, " ").trim().slice(0, NOTE_REASON_MAX) : "");
+const naira = (kobo: number) => `₦${(kobo / 100).toLocaleString()}`;
+
+/** The old app's open withdrawal holds (ADR 0022). Its status column alone isn't enough: most pnd restrictions sit on accounts it calls active. */
+async function readBlocks(l: postgres.TransactionSql): Promise<LegacyBlock[]> {
+  requireColumns(await columns(l, "public", "account_restrictions"), "public.account_restrictions", ["id", "user_id", "kind", "status", "required_action", "source", "reason"]);
+  requireColumns(await columns(l, "public", "payout_account_holds"), "public.payout_account_holds", ["id", "user_id", "status", "conflict_kind", "amount_kobo"]);
+  requireColumns(await columns(l, "public", "linked_withdrawal_cases"), "public.linked_withdrawal_cases", ["id", "status"]);
+  requireColumns(await columns(l, "public", "linked_withdrawal_case_members"), "public.linked_withdrawal_case_members", ["case_id", "user_id", "released_at"]);
+  const out: LegacyBlock[] = [];
+  for (const r of await l`select id::text as id, user_id::text as user_id, required_action, source, reason from public.account_restrictions where kind = 'pnd' and status = 'open'`) {
+    const why = clip(r.reason);
+    out.push({ legacyUserId: r.user_id, source: "legacy_restriction", ref: r.id, requiredAction: r.required_action ?? null,
+      note: `Old app: withdrawals held (${r.required_action ?? "no action given"}; placed by ${r.source ?? "unknown"})${why ? `: ${why}` : ""}` });
+  }
+  for (const r of await l`select id::text as id, user_id::text as user_id, status, conflict_kind, amount_kobo from public.payout_account_holds where status in ${l(BLOCKING_HOLD_STATUSES)}`) {
+    out.push({ legacyUserId: r.user_id, source: "legacy_payout_hold", ref: r.id, requiredAction: null,
+      note: `Old app: a ${naira(Number(r.amount_kobo ?? 0))} withdrawal held over its payout account (${r.conflict_kind ?? "no reason given"}), ${r.status}` });
+  }
+  for (const r of await l`select m.case_id::text as case_id, m.user_id::text as user_id, c.status from public.linked_withdrawal_case_members m join public.linked_withdrawal_cases c on c.id = m.case_id where c.status in ${l(BLOCKING_CASE_STATUSES)} and m.released_at is null`) {
+    out.push({ legacyUserId: r.user_id, source: "legacy_linked_case", ref: `${r.case_id}:${r.user_id}`, requiredAction: null,
+      note: `Old app: one of the accounts in a linked-withdrawal case (${r.status}), case ${r.case_id}` });
+  }
+  return out;
 }
 
 // ---------- shaping ----------
@@ -218,7 +257,7 @@ async function run(legacy: Awaited<ReturnType<typeof readLegacy>>) {
   let summary = "";
   try {
     await db.transaction(async (tx) => {
-      summary = await write(tx, toImport, oauthByLegacy);
+      summary = await write(tx, toImport, oauthByLegacy, legacy.blocks);
       await reconcile(tx, toImport, totalKobo);
       if (!COMMIT) throw new DryRunDone();
     });
@@ -231,7 +270,7 @@ async function run(legacy: Awaited<ReturnType<typeof readLegacy>>) {
   }
 }
 
-async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { provider: string; subject: string }[]>): Promise<string> {
+async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { provider: string; subject: string }[]>, legacyBlocks: LegacyBlock[]): Promise<string> {
   // What's here already: handles, emails, live identities.
   const existing = await tx.select({ id: users.id, handle: users.handle, email: users.email, isBrand: users.isBrand, isSystem: users.isSystem, isGuest: users.isGuest, isAdmin: users.isAdmin }).from(users);
   const taken = new Set(existing.map((u) => u.handle));
@@ -243,7 +282,7 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
   const now = new Date();
   const target = new Map<string, string>(); // old id → user id here
   const newRows: (typeof users.$inferInsert)[] = [];
-  const counts = { alreadyHere: 0, attached: 0, created: 0, banned: 0, suspended: 0, frozen: 0, chatTimeout: 0, renamed: 0 };
+  const counts = { alreadyHere: 0, attached: 0, created: 0, banned: 0, suspended: 0, chatTimeout: 0, renamed: 0 };
   const clash: string[] = [], adminBans: string[] = [];
   const attachedStanding: { id: string; set: Partial<typeof users.$inferInsert> }[] = [];
   const attachedIds = new Set<string>();
@@ -251,19 +290,22 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
   const demographicsOf = (r: Legacy) => ({
     gender: r.gender, birthYear: r.birthYear, demographicsAskedCount: r.gender || r.birthYear != null ? DEMOGRAPHICS_MAX_ASKS : 0,
   });
-  /** The old account's standing here: deactivated → banned, an active Supabase ban → suspended, restricted → withdrawals frozen, a running chat ban → a chat timeout. */
+  /**
+   * The old account's standing here: deactivated → banned, an active Supabase ban → suspended, a running chat ban → a
+   * chat timeout. Restricted isn't here: what it held back comes over as withdrawal blocks (blocksFor), never as the
+   * payments freeze (withdrawals_frozen_at belongs to a payout contradiction, and clearing one would lift it).
+   */
   const standingOf = (r: Legacy) => {
     const deactivated = r.status === "deactivated";
     const suspended = !deactivated && !!r.bannedUntil && r.bannedUntil > now;
     const chatTimeout = r.chatBannedUntil && r.chatBannedUntil > now ? r.chatBannedUntil : null;
     if (deactivated) counts.banned++;
     if (suspended) counts.suspended++;
-    if (r.status === "restricted") counts.frozen++;
     if (chatTimeout) counts.chatTimeout++;
     return {
       bannedAt: deactivated || suspended ? now : null, bannedUntil: suspended ? r.bannedUntil : null,
       banReason: deactivated ? "Deactivated in the old app (migration)" : suspended ? "Suspended in the old app (migration)" : null,
-      withdrawalsFrozenAt: r.status === "restricted" ? now : null, chatTimeoutUntil: chatTimeout,
+      chatTimeoutUntil: chatTimeout,
     };
   };
 
@@ -329,17 +371,19 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
     out.replayed ? replays++ : journals++;
   }
 
-  // Under 18 by birth year (ADR 0018 §9): imported like any other and listed here; cash held is carried, and an
-  // admin decides each one (pay out, or freeze until 18), raised as a warning alert in this transaction.
+  // Under 18 by birth year (ADR 0018 §9): imported like any other and listed here; cash held is carried, held by a
+  // withdrawal block until two admins clear it (even once they turn 18), and raised as a warning alert.
   const minors = toImport.filter((r) => r.birthYear != null && ageStatus({ birthYear: r.birthYear }, now) === "minor");
   for (const r of minors.filter((m) => m.cashKobo > 0)) {
     const userId = target.get(r.id)!;
     await adminAlert({
-      kind: "migration.minor_with_cash", severity: "warning", subject: "An imported account under 18 holds cash: decide (pay out, or freeze until 18)",
+      kind: "migration.minor_with_cash", severity: "warning", subject: "An imported account under 18 holds cash: its withdrawals wait for two admins to clear it",
       details: { legacyId: r.id, birthYear: r.birthYear, cashKobo: r.cashKobo }, dedupeKey: `migration_minor_cash:${r.id}`, refType: "user", refId: userId, dedupeWindowSeconds: 365 * 24 * 3600,
     }, tx);
   }
   const withAnswers = toImport.filter((r) => r.gender || r.birthYear != null).length;
+
+  const blocks = await writeBlocks(tx, blocksFor(toImport, legacyBlocks, now), target);
 
   return [
     `demographics: ${withAnswers} with gender or birth year (not asked again); not carried (unrecognised): gender ${notCarried.gender}, birth year ${notCarried.birthYear}`,
@@ -347,10 +391,54 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
     ...minors.map((m) => `  under 18: old ${m.id} → ${target.get(m.id)} (born ${m.birthYear}, cash ₦${(m.cashKobo / 100).toLocaleString()})`),
     `accounts: ${counts.created} created, ${counts.attached} joined to an existing account, ${counts.alreadyHere} already imported`,
     `handles changed to fit the rules or avoid a clash: ${counts.renamed}`,
-    `banned (deactivated): ${counts.banned}; suspended: ${counts.suspended}; withdrawals frozen (restricted): ${counts.frozen}; chat timeouts: ${counts.chatTimeout}`,
+    `banned (deactivated): ${counts.banned}; suspended: ${counts.suspended}; chat timeouts: ${counts.chatTimeout}`,
+    ...blocks,
     `identities added: ${identRows.length}`,
     `cash journals: ${journals} written, ${replays} already there`,
   ].join("\n");
+}
+
+/**
+ * Every withdrawal block to write (ADR 0022): the old app's open holds, plus what the import decides from an account's
+ * own row: restricted with no open restriction to say why, under 18 with cash, deactivated with cash.
+ */
+function blocksFor(toImport: Legacy[], legacyBlocks: LegacyBlock[], now: Date): LegacyBlock[] {
+  const out = [...legacyBlocks];
+  const restricted = new Set(legacyBlocks.filter((b) => b.source === "legacy_restriction").map((b) => b.legacyUserId));
+  for (const r of toImport) {
+    if (r.status === "restricted" && !restricted.has(r.id)) {
+      out.push({ legacyUserId: r.id, source: "legacy_restricted", ref: r.id, requiredAction: null, note: "Old app: account restricted, with no open restriction saying why" });
+    }
+    if (r.cashKobo > 0 && r.birthYear != null && ageStatus({ birthYear: r.birthYear }, now) === "minor") {
+      out.push({ legacyUserId: r.id, source: "legacy_minor", ref: r.id, requiredAction: null, note: `Under 18 by birth year (${r.birthYear}) and holding ${naira(r.cashKobo)} at import: held until cleared, even past 18` });
+    }
+    if (r.cashKobo > 0 && r.status === "deactivated") {
+      out.push({ legacyUserId: r.id, source: "legacy_deactivated", ref: r.id, requiredAction: null, note: `Deactivated in the old app, holding ${naira(r.cashKobo)}: frozen until cleared` });
+    }
+  }
+  return out;
+}
+
+/** Writes the blocks for accounts imported (or already here), keyed by (source, ref), then checks every one is there. */
+async function writeBlocks(tx: Tx, all: LegacyBlock[], target: Map<string, string>): Promise<string[]> {
+  const placed = all.filter((b) => target.has(b.legacyUserId));
+  const notHere = all.length - placed.length;
+  let added = 0;
+  for (let i = 0; i < placed.length; i += CHUNK) {
+    const rows = placed.slice(i, i + CHUNK).map((b) => ({ userId: target.get(b.legacyUserId)!, source: b.source, ref: b.ref, requiredAction: b.requiredAction, note: b.note }));
+    added += (await tx.insert(withdrawalBlocks).values(rows).onConflictDoNothing({ target: [withdrawalBlocks.source, withdrawalBlocks.ref] }).returning({ id: withdrawalBlocks.id })).length;
+  }
+  // Each one is there, on the account it belongs to (a re-run finds the first run's rows).
+  const here = await tx.select({ source: withdrawalBlocks.source, ref: withdrawalBlocks.ref, userId: withdrawalBlocks.userId }).from(withdrawalBlocks).where(like(withdrawalBlocks.source, "legacy_%"));
+  const owner = new Map(here.map((h) => [`${h.source}:${h.ref}`, h.userId]));
+  const wrong = placed.filter((b) => owner.get(`${b.source}:${b.ref}`) !== target.get(b.legacyUserId)).map((b) => `${b.source}:${b.ref}`);
+  if (wrong.length) throw new Stop(`withdrawal blocks: ${wrong.length} not on the account they belong to: ${sample(wrong)}`);
+  const bySource = new Map<string, number>();
+  for (const b of placed) bySource.set(b.source, (bySource.get(b.source) ?? 0) + 1);
+  return [
+    `withdrawal blocks: ${placed.length} on ${new Set(placed.map((b) => b.legacyUserId)).size} account(s) (${added} added, ${placed.length - added} already there); ${notHere} for old accounts not imported`,
+    `  by source: ${[...bySource].map(([k, n]) => `${k} ${n}`).join(", ") || "none"}`,
+  ];
 }
 
 /** Inside the same transaction: every holder has exactly its cash, and the totals match, or it all rolls back. */

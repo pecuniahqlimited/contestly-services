@@ -6,7 +6,7 @@ import {
 
 const person = DEFAULT_ABOUT.person;
 const LANES: readonly string[] = LAUNCH_LANES;
-/** The person set with "Pick your lanes" after Saturday night, as migration 0079 writes it. */
+/** The person set with "Pick your lanes" after Saturday night, as migration 0080 writes it. */
 const withLanes: AboutConfig = aboutConfigSchemaFor("person").parse({ questions: [person.questions[0], { id: "lanes", prompt: "Pick your lanes", hint: "Pick what you're into", kind: "lanes", min: 1 }, person.questions[1]] });
 const opt = (id: string, extra: object = {}) => ({ id, emoji: "•", label: id, ...extra });
 const single = (id: string, options: object[]) => ({ id, prompt: id, kind: "single" as const, options });
