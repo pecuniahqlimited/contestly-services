@@ -20,7 +20,7 @@ const ANY_ID = "00000000-0000-4000-8000-000000000000";
 
 beforeAll(async () => {
   ({ app, routes } = await testApp());
-  admin = await makeUser("admin", { isAdmin: true });
+  admin = await makeUser("admin", { adminRole: "admin" });
   member = await makeUser("member");
   guest = await makeUser("guest", { isGuest: true, email: null, emailVerifiedAt: null });
   target = await makeUser("target");

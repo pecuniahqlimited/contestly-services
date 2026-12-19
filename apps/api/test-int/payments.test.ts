@@ -84,9 +84,9 @@ beforeAll(async () => {
   resetProviders();
   ({ app } = await testApp());
   mock = mockControlsOrNull()!;
-  admin = await makeUser("payadmin", { isAdmin: true });
-  admin2 = await makeUser("payadmin2", { isAdmin: true });
-  viewer = await makeUser("payviewer", { isAdmin: true });
+  admin = await makeUser("payadmin", { adminRole: "admin" });
+  admin2 = await makeUser("payadmin2", { adminRole: "admin" });
+  viewer = await makeUser("payviewer", { adminRole: "admin" });
   // admin and admin2 hold everything; viewer only payments.view. Granted the way the console does it.
   await db.insert(adminPermissions).values([admin, admin2].flatMap((a) => (["payments.view", "payments.approve", "payments.finalize", "payments.config"] as const).map((permission) => ({ userId: a.id, permission }))));
   await db.insert(adminPermissions).values({ userId: viewer.id, permission: "payments.view" });
@@ -826,7 +826,7 @@ describe("limits, approval and who can withdraw", () => {
     expect((await app.inject({ method: "POST", url: `/admin/payments/payouts/${other.id}/reject`, headers: as(admin), payload: { reason: "again" } })).json().error).toBe("not_awaiting_approval");
 
     // An admin's own withdrawal.
-    const own = await withdrawer("poownadm", kobo(10_000), { isAdmin: true });
+    const own = await withdrawer("poownadm", kobo(10_000), { adminRole: "admin" });
     await db.insert(adminPermissions).values({ userId: own.u.id, permission: "payments.approve" });
     const mine = (await request(own.u, own.account.id, kobo(2500))).payout;
     const self = await app.inject({ method: "POST", url: `/admin/payments/payouts/${mine.id}/approve`, headers: as(own.u) });
@@ -947,7 +947,7 @@ describe("admins finalize stuck transactions through the same transitions", () =
     expect(await cash(big.u)).toBe(before + big.payout.amountKobo);
     expect((await confirm(admin2, fid)).json().error).toBe("finalization_not_pending");
 
-    const own = await stuck("fnown", kobo(1500), { isAdmin: true });
+    const own = await stuck("fnown", kobo(1500), { adminRole: "admin" });
     await db.insert(adminPermissions).values({ userId: own.u.id, permission: "payments.finalize" });
     expect((await finalize(own.u, own.payout, "failed")).json().error).toBe("own_transaction");
   });
@@ -1220,7 +1220,7 @@ describe("contradictions: resolved by two admins", () => {
     expect(log.find((l) => l.action === "payments.owed_waived")?.reason).toBe("support ticket 12: bank confirmed one transfer");
     expect((await waive(admin, "nothing left")).json().error).toBe("nothing_owed");
     // Their own: never.
-    await db.update(users).set({ isAdmin: true }).where(eq(users.id, u.id));
+    await db.update(users).set({ adminRole: "admin" }).where(eq(users.id, u.id));
     await db.insert(adminPermissions).values({ userId: u.id, permission: "payments.finalize" });
     expect((await app.inject({ method: "POST", url: `/admin/payments/users/${u.id}/owed/waive`, headers: as(u), payload: { reason: "mine" } })).json().error).toBe("own_transaction");
     expect(await findBreaches(db)).toEqual([]);
@@ -1326,7 +1326,7 @@ describe("contradictions: resolved by two admins", () => {
     const confirm = (who: User) => app.inject({ method: "POST", url: `/admin/payments/linked-issue-clearances/${asked.json().clearance.id}/confirm`, headers: as(who) });
     expect((await confirm(admin)).json().error).toBe("second_admin_required");
     // Neither admin may be the account holder.
-    await db.update(users).set({ isAdmin: true }).where(eq(users.id, again.u.id));
+    await db.update(users).set({ adminRole: "admin" }).where(eq(users.id, again.u.id));
     await db.insert(adminPermissions).values({ userId: again.u.id, permission: "payments.finalize" });
     expect((await confirm(again.u)).json().error).toBe("own_transaction");
     expect((await app.inject({ method: "POST", url: `/admin/payments/users/${byPhone.u.id}/clear-linked-issue`, headers: as(byPhone.u), payload: { reason: "it's me, honest" } })).json().error).toBe("admin_only");
@@ -1376,7 +1376,7 @@ describe("contradictions: resolved by two admins", () => {
     expect(await pendingIds(admin2)).toContain(pnd.id);
     expect((await confirm(pnd.id, admin)).json().error).toBe("second_admin_required");
     // Neither admin may be the account holder.
-    await db.update(users).set({ isAdmin: true }).where(eq(users.id, u.id));
+    await db.update(users).set({ adminRole: "admin" }).where(eq(users.id, u.id));
     await db.insert(adminPermissions).values({ userId: u.id, permission: "payments.finalize" });
     expect((await confirm(pnd.id, u)).json().error).toBe("own_transaction");
     expect((await clear(hold.id, u)).json().error).toBe("own_transaction");
@@ -1483,7 +1483,7 @@ describe("contradictions: resolved by two admins", () => {
 
   it("nobody resolves their own", async () => {
     const { u, c } = await contradicted("crown", kobo(10_000));
-    await db.update(users).set({ isAdmin: true }).where(eq(users.id, u.id));
+    await db.update(users).set({ adminRole: "admin" }).where(eq(users.id, u.id));
     await db.insert(adminPermissions).values({ userId: u.id, permission: "payments.finalize" });
     expect((await resolve(u, c.id)).json().error).toBe("own_transaction");
     await resolve(admin, c.id);
@@ -1700,7 +1700,7 @@ describe("the lock order: the person's row, then transaction rows, then the pers
 
 describe("permissions", () => {
   it("each permission opens only its own doors, and only a payments.config holder grants them (never to themselves)", async () => {
-    const plain = await makeUser(nextName("perm"), { isAdmin: true });
+    const plain = await makeUser(nextName("perm"), { adminRole: "admin" });
     const doors: [string, string, string][] = [["GET", "/admin/payments", "payments.view"], ["PUT", "/admin/payments/settings", "payments.config"], ["POST", `/admin/payments/payouts/${randomUUID()}/approve`, "payments.approve"], ["POST", `/admin/payments/payouts/${randomUUID()}/finalize`, "payments.finalize"]];
     for (const [method, url, permission] of doors) {
       const res = await app.inject({ method: method as never, url, headers: as(plain), payload: method === "GET" ? undefined : {} });
@@ -1746,8 +1746,8 @@ describe("permissions", () => {
   const confirmGrantAs = (who: User, id: string) => app.inject({ method: "POST", url: `/admin/payments/permission-grants/${id}/confirm`, headers: as(who) });
 
   it("payments.config never goes below two holders: from one of the last three it takes a second admin, from one of the last two it's refused, checked again at the confirm", async () => {
-    const third = await makeUser(nextName("permthird"), { isAdmin: true });
-    const ops = await makeUser(nextName("permops"), { isAdmin: true }); // no payments.config (dev sessions pass the route's check)
+    const third = await makeUser(nextName("permthird"), { adminRole: "admin" });
+    const ops = await makeUser(nextName("permops"), { adminRole: "admin" }); // no payments.config (dev sessions pass the route's check)
     await withHolders([third], async () => {
       // Revoking anything else is instant.
       const view = await putPermissions(admin, admin2, ["payments.approve", "payments.finalize", "payments.config"]);
@@ -1771,9 +1771,9 @@ describe("permissions", () => {
   });
 
   it("banning a payments admin takes a second admin; banning a config holder takes a confirmer with payments.config and never goes below two holders", async () => {
-    const target = await makeUser(nextName("bantgt"), { isAdmin: true });
-    const plain1 = await makeUser(nextName("banplain1"), { isAdmin: true });
-    const plain2 = await makeUser(nextName("banplain2"), { isAdmin: true });
+    const target = await makeUser(nextName("bantgt"), { adminRole: "admin" });
+    const plain1 = await makeUser(nextName("banplain1"), { adminRole: "admin" });
+    const plain2 = await makeUser(nextName("banplain2"), { adminRole: "admin" });
     const ban = (who: User, u: User) => app.inject({ method: "POST", url: `/admin/users/${u.id}/ban`, headers: as(who), payload: { reason: "suspicious activity" } });
     const confirm = (who: User, id: string) => app.inject({ method: "POST", url: `/admin/users/ban-requests/${id}/confirm`, headers: as(who) });
     const bannedAt = async (u: User) => (await db.select().from(users).where(eq(users.id, u.id)))[0].bannedAt;
@@ -1801,12 +1801,12 @@ describe("permissions", () => {
       expect((await ban(plain2, admin)).json().error).toBe("config_holder_floor");
     });
     // An admin with no payments permission is still banned by one admin at once.
-    const plainAdmin = await makeUser(nextName("banplain"), { isAdmin: true });
+    const plainAdmin = await makeUser(nextName("banplain"), { adminRole: "admin" });
     expect((await ban(admin, plainAdmin)).statusCode).toBe(200);
   });
 
   it("a ban takes every payments permission away, logged, and supersedes what was waiting; after an unban they come back only through the two-admin grant", async () => {
-    const holder = await makeUser(nextName("banstrip"), { isAdmin: true });
+    const holder = await makeUser(nextName("banstrip"), { adminRole: "admin" });
     const ban = (who: User, u: User) => app.inject({ method: "POST", url: `/admin/users/${u.id}/ban`, headers: as(who), payload: { reason: "suspicious activity" } });
     await withHolders([holder], async () => {
       await db.insert(adminPermissions).values({ userId: holder.id, permission: "payments.view" }); // TEST-ONLY: a second permission to lose
@@ -1821,12 +1821,17 @@ describe("permissions", () => {
         adminUserId: admin2.id, reason: "suspicious activity",
         before: { permissions: ["payments.config", "payments.view"] }, after: { permissions: [], supersededGrants: [waiting.json().pendingGrant.id] },
       });
-      expect((await confirmGrantAs(admin2, waiting.json().pendingGrant.id)).json()).toMatchObject({ error: "grant_not_pending", details: { status: "superseded" } });
+      // The ban took the admin role too (19 Dec 2026), so the waiting grant has nobody to land on.
+      expect((await db.select().from(users).where(eq(users.id, holder.id)))[0].adminRole).toBeNull();
+      expect((await confirmGrantAs(admin2, waiting.json().pendingGrant.id)).json().error).toBe("not_admin");
+      expect((await db.select().from(paymentPermissionGrants).where(eq(paymentPermissionGrants.id, waiting.json().pendingGrant.id)))[0].status).toBe("superseded");
       // Banned: nothing can be granted.
-      expect((await putPermissions(admin, holder, ["payments.view"])).json().error).toBe("banned");
-      // Unbanned: nothing comes back by itself; a grant takes two admins as for anyone.
+      expect((await putPermissions(admin, holder, ["payments.view"])).json().error).toBe("not_admin");
+      // Unbanned: nothing comes back by itself, the role included; with the role given again, a grant takes two admins as for anyone.
       expect((await app.inject({ method: "POST", url: `/admin/users/${holder.id}/unban`, headers: as(admin), payload: { reason: "cleared after review" } })).statusCode).toBe(200);
       expect(await permissionsOf(holder.id)).toEqual([]);
+      expect((await db.select().from(users).where(eq(users.id, holder.id)))[0].adminRole).toBeNull();
+      await db.update(users).set({ adminRole: "admin" }).where(eq(users.id, holder.id)); // TEST-ONLY: a super admin gives the role back
       const again = await putPermissions(admin, holder, ["payments.config"]);
       expect([again.statusCode, again.json().permissions]).toEqual([202, []]);
       expect((await confirmGrantAs(admin2, again.json().pendingGrant.id)).json().grant.status).toBe("applied");
@@ -1836,7 +1841,7 @@ describe("permissions", () => {
   });
 
   it("a banned holder isn't counted: taking payments.config from one is a plain revoke, never the floor", async () => {
-    const banned = await makeUser(nextName("banheld"), { isAdmin: true, bannedAt: new Date() });
+    const banned = await makeUser(nextName("banheld"), { adminRole: "admin", bannedAt: new Date() });
     await withHolders([banned], async () => { // TEST-ONLY: holding it while banned, as a ban from before bans took permissions away would
       const res = await putPermissions(admin, banned, []);
       expect([res.statusCode, res.json().permissions, res.json().pendingGrant]).toEqual([200, [], null]);
@@ -1844,7 +1849,7 @@ describe("permissions", () => {
   });
 
   it("one of the last two config holders can't delete their account (config_holder_floor) until another admin holds it", async () => {
-    const leaving = await makeUser(nextName("delholder"), { isAdmin: true });
+    const leaving = await makeUser(nextName("delholder"), { adminRole: "admin" });
     const del = () => app.inject({ method: "DELETE", url: "/me", headers: as(leaving), payload: {} });
     const blockerCodes = async () => ((await app.inject({ method: "GET", url: "/me/deletion", headers: as(leaving) })).json().blockers as { code: string; message: string }[]);
     await withHolders([leaving], async () => {
@@ -1861,7 +1866,7 @@ describe("permissions", () => {
   });
 
   it("whether a ban needs a second admin is decided under the permissions lock: a grant committing meanwhile is seen", async () => {
-    const newcomer = await makeUser(nextName("banrace"), { isAdmin: true });
+    const newcomer = await makeUser(nextName("banrace"), { adminRole: "admin" });
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
     let locked!: () => void;
@@ -1886,7 +1891,7 @@ describe("permissions", () => {
   });
 
   it("break-glass grants payments.config from the server only when the console is stuck: logged as the system with the reason and OS user, and a critical alert", async () => {
-    const stuck = await makeUser(nextName("glass"), { isAdmin: true });
+    const stuck = await makeUser(nextName("glass"), { adminRole: "admin" });
     const breakGlassLogs = () => db.select().from(adminActions).where(and(eq(adminActions.targetId, stuck.id), eq(adminActions.action, "payments.break_glass")));
     await withHolders([], async () => {
       // Two holders: the console can grant it, so break-glass refuses.
@@ -1905,9 +1910,9 @@ describe("permissions", () => {
       expect((await breakGlassGrantConfig(stuck.handle, "again", "ops-oncall")).granted).toBe(false);
       expect(await breakGlassLogs()).toHaveLength(1);
       await expect(breakGlassGrantConfig((await makeUser(nextName("glassna"))).handle, "x y z", "ops")).rejects.toMatchObject({ message: "not_admin" });
-      await expect(breakGlassGrantConfig((await makeUser(nextName("glassban"), { isAdmin: true, bannedAt: new Date() })).handle, "x y z", "ops")).rejects.toMatchObject({ message: "banned" });
+      await expect(breakGlassGrantConfig((await makeUser(nextName("glassban"), { adminRole: "admin", bannedAt: new Date() })).handle, "x y z", "ops")).rejects.toMatchObject({ message: "banned" });
       // Not stuck (two holders again), forced: granted, and the log and the alert say it was forced.
-      const forced = await makeUser(nextName("glassforce"), { isAdmin: true });
+      const forced = await makeUser(nextName("glassforce"), { adminRole: "admin" });
       expect((await breakGlassGrantConfig(forced.handle, "drill on staging; OPS-2", "ops-oncall", { force: true })).granted).toBe(true);
       const [forcedLog] = await db.select().from(adminActions).where(and(eq(adminActions.targetId, forced.id), eq(adminActions.action, "payments.break_glass")));
       expect(forcedLog.after).toMatchObject({ holdersBefore: 2, force: true });
@@ -1921,7 +1926,7 @@ describe("permissions", () => {
   it("payments alerts on the admin alerts page: payments.view to see them, payments.finalize to acknowledge them", async () => {
     const { id } = await adminAlert({ severity: "warning", kind: "payments.test_visibility", subject: "visibility test", details: {}, dedupeKey: `t:vis:${tag}` });
     const other = await adminAlert({ severity: "info", kind: "test_visibility_other", subject: "not payments", details: {}, dedupeKey: `t:vis2:${tag}` });
-    const plain = await makeUser(nextName("alertplain"), { isAdmin: true });
+    const plain = await makeUser(nextName("alertplain"), { adminRole: "admin" });
     const list = async (who: User) => ((await app.inject({ method: "GET", url: "/admin/alerts?state=all&limit=200", headers: as(who) })).json().alerts as { id: string }[]).map((a) => a.id);
     expect(await list(plain)).not.toContain(id);
     expect(await list(plain)).toContain(other.id);
@@ -1941,7 +1946,7 @@ describe("permissions", () => {
   it("GET /admin/payments/pending: every open two-admin request, only what the viewer's permissions cover, never their own, filterable by kind", async () => {
     const all = ["payments.view", "payments.approve", "payments.finalize", "payments.config"] as const;
     const withPerms = async (name: string, perms: readonly (typeof all)[number][]) => {
-      const u = await makeUser(nextName(name), { isAdmin: true });
+      const u = await makeUser(nextName(name), { adminRole: "admin" });
       await db.insert(adminPermissions).values(perms.map((permission) => ({ userId: u.id, permission })));
       return u;
     };
@@ -1981,7 +1986,7 @@ describe("permissions", () => {
         kind: "finalization", id: fin.id, requestedBy: { id: asker.id, handle: asker.handle }, reason: "pending list test",
         target: { type: "payout", id: payout.id }, confirm: { method: "POST", path: `/admin/payments/finalizations/${fin.id}/confirm` }, permission: "payments.finalize",
       });
-      expect((await app.inject({ method: "GET", url: "/admin/payments/pending", headers: as(await makeUser(nextName("pendplain"), { isAdmin: true })) })).statusCode).toBe(403);
+      expect((await app.inject({ method: "GET", url: "/admin/payments/pending", headers: as(await makeUser(nextName("pendplain"), { adminRole: "admin" })) })).statusCode).toBe(403);
       // The confirm route it names works.
       const banItem = (await pending(finalizer, "?kind=admin_ban"))[0] as unknown as { confirm: { path: string } };
       expect((await app.inject({ method: "POST", url: banItem.confirm.path, headers: as(finalizer) })).statusCode).toBe(200);
@@ -2025,7 +2030,7 @@ describe("permissions", () => {
     await expect(grant({ NODE_ENV: "production" })).rejects.toThrow(/never granted in production/);
     expect(await permissionsOf(dev.id)).toEqual([]);
     expect(await grant()).toEqual([{ handle: dev.handle, granted: ["payments.approve", "payments.config", "payments.finalize", "payments.view"] }]);
-    expect((await db.select().from(users).where(eq(users.id, dev.id)))[0].isAdmin).toBe(true);
+    expect((await db.select().from(users).where(eq(users.id, dev.id)))[0].adminRole).toBe("super_admin"); // the first DEV_ADMIN_HANDLES handle
     expect(await grant()).toEqual([{ handle: dev.handle, granted: [] }]); // again: nothing new
     expect(await db.select().from(adminActions).where(and(eq(adminActions.targetId, dev.id), eq(adminActions.action, "payments.dev_admin_grant")))).toHaveLength(1);
     expect(devAdminHandles({ DEV_ADMIN_HANDLES: " Tunde, ada.o ,," })).toEqual(["tunde", "ada.o"]);
@@ -2033,7 +2038,7 @@ describe("permissions", () => {
   });
 
   it("a grantee can't confirm their own grant (one admin can't make a second admin)", async () => {
-    const accomplice = await makeUser(nextName("permacc"), { isAdmin: true });
+    const accomplice = await makeUser(nextName("permacc"), { adminRole: "admin" });
     await db.insert(adminPermissions).values({ userId: accomplice.id, permission: "payments.config" });
     const asked = await app.inject({ method: "PUT", url: `/admin/payments/permissions/${accomplice.id}`, headers: as(admin), payload: { permissions: ["payments.config", "payments.finalize"], reason: "second pair of hands" } });
     expect(asked.statusCode).toBe(202);

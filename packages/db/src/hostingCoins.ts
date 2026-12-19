@@ -10,6 +10,7 @@ import type { Tx } from "./client.js";
 import { cornerParties, ledgerAccounts, ledgerEntries, type Party } from "./schema.js";
 import { getPartyConfig } from "./config.js";
 import { publicHostId } from "./host.js";
+import { platformBrandId } from "./platformBrand.js";
 import * as ledger from "./ledger.js";
 
 export const HOSTING_COINS_TYPE = "hosting_coins";
@@ -21,6 +22,8 @@ export async function payHostingCoins(tx: Tx, p: Party, now = new Date()): Promi
   const [recorded] = await tx.select({ counts: cornerParties.counts }).from(cornerParties).where(eq(cornerParties.partyId, p.id));
   if (!recorded?.counts) return 0;
   const hostId = publicHostId(p);
+  // Contestly (the platform brand) is never paid: its wallet is never used (decided 19 Dec 2026).
+  if (p.brandId && p.brandId === (await platformBrandId(tx))) return 0;
   const [{ n }] = await tx.select({ n: count() }).from(ledgerEntries).innerJoin(ledgerAccounts, eq(ledgerAccounts.id, ledgerEntries.accountId))
     .where(and(eq(ledgerAccounts.userId, hostId), eq(ledgerAccounts.kind, "bonus"), eq(ledgerEntries.type, HOSTING_COINS_TYPE), gte(ledgerEntries.createdAt, dayStartsAt(lagosDay(now)))));
   if (Number(n) >= hostingCoinsPerDay) return 0;

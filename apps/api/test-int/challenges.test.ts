@@ -255,7 +255,7 @@ describe("a replay is identical round for round", () => {
   };
 
   it("for every game type: the challenger's own rounds as played, and the ones they never reached, the same for everyone", async () => {
-    const admin = await person("admin", { isAdmin: true });
+    const admin = await person("admin", { adminRole: "admin" });
     const before = (await call(admin, "GET", "/admin/climb/ladder")).json();
     expect((await call(admin, "PUT", "/admin/climb/ladder", { ladder: everyType })).statusCode).toBe(200);
     try {
@@ -291,7 +291,7 @@ describe("a replay is identical round for round", () => {
 
 describe("the console", () => {
   it("lists challenges newest first with every answer and score, admins only", async () => {
-    const admin = await person("admin", { isAdmin: true });
+    const admin = await person("admin", { adminRole: "admin" });
     const ada = await person("ada");
     const kemi = await person("kemi");
     const c = await challenge(ada, (await ownRun(ada)).id, [kemi]);
@@ -320,7 +320,7 @@ describe("declining", () => {
 
 describe("the admin config", () => {
   it("is read and changed with a reason, logged, and the new range applies", async () => {
-    const admin = await person("admin", { isAdmin: true });
+    const admin = await person("admin", { adminRole: "admin" });
     const ada = await person("ada");
     const kemi = await person("kemi");
     const before = await getChallengeConfig();

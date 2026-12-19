@@ -56,7 +56,7 @@ const reload = async (u: User) => (await db.select().from(users).where(eq(users.
 
 beforeAll(async () => {
   ({ app } = await testApp());
-  admin = await makeUser("safeadmin", { isAdmin: true });
+  admin = await makeUser("safeadmin", { adminRole: "admin" });
 });
 afterAll(async () => {
   await app.close();

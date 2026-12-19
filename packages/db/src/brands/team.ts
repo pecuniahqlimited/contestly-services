@@ -9,6 +9,7 @@ import {
   BRAND_MAX_TEAM, BRAND_ROLE_FORBIDDEN, NOT_A_MEMBER, OWNER_MUST_HAND_OVER, brandRoleCan, normaliseCac, partyHasPrize,
   type AssignableBrandRole, type BrandCapability, type BrandEventKind, type BrandRole, type CreateBrandInput, type InviteBrandMemberInput, type UpdateBrandInput,
 } from "@contestly/shared";
+import { PLATFORM_BRAND_LOCKED } from "@contestly/shared/adminRoles";
 import { db, type Tx } from "../client.js";
 import { brandEvents, brandInvites, brandMembers, brands, users, type Brand, type Party, type User } from "../schema.js";
 import { liveUser } from "../accounts.js";
@@ -42,11 +43,16 @@ export interface Acting { account: User; brand: Brand; role: BrandRole }
  * not_a_member (a live brand they're not on, or none at all: never say which) or 403 brand_role_forbidden.
  * A banned brand is refused like a banned person.
  */
+/** What nobody does as the platform brand through the brand routes. */
+const PLATFORM_LOCKED: readonly BrandCapability[] = ["team.manage", "wallet.topup", "wallet.withdraw", "payout_accounts", "ownership", "delete"];
+
 export async function assertBrandCan(conn: Conn, brandId: string, person: Pick<User, "id">, capability: BrandCapability): Promise<Acting> {
   const [found, role] = await Promise.all([liveBrand(conn, brandId), roleIn(conn, brandId, person.id)]);
   if (!found || !role) throw brandError(404, NOT_A_MEMBER);
   if (isBanned(found.account)) throw brandError(403, "account_banned", { category: found.account.banCategory ?? null, until: found.account.bannedUntil?.toISOString() ?? null });
   if (!brandRoleCan(role, capability)) throw brandError(403, BRAND_ROLE_FORBIDDEN, { capability, role });
+  // Contestly (the platform brand): super admins run its team, and its wallet is never used (decided 19 Dec 2026).
+  if (found.brand.isPlatform && PLATFORM_LOCKED.includes(capability)) throw brandError(403, PLATFORM_BRAND_LOCKED, { capability });
   return { ...found, role };
 }
 

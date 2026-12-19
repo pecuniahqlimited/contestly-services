@@ -15,7 +15,7 @@ let admin: User, player: User;
 
 beforeAll(async () => {
   ({ app } = await testApp());
-  admin = await makeUser("wordadmin", { isAdmin: true });
+  admin = await makeUser("wordadmin", { adminRole: "admin" });
   player = await makeUser("wordplayer");
 });
 

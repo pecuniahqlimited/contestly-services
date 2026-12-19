@@ -37,13 +37,20 @@
 import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { and, eq, inArray, isNotNull, like, sql as dsql } from "drizzle-orm";
-import { adminAlert, db, sql as appSql, ledger, users, userIdentities, ledgerEntries, ledgerAccounts, withdrawalBlocks, type Tx } from "@contestly/db";
+import { adminAlert, db, sql as appSql, ledger, users, userIdentities, ledgerEntries, ledgerAccounts, withdrawalBlocks, makePlatformBrandIn, platformAccountValues, platformBrandId, PLATFORM_BRAND, type Tx } from "@contestly/db";
 import type { WithdrawalBlockSource } from "@contestly/shared";
 import { DEMOGRAPHICS_MAX_ASKS, MAX_AGE_YEARS, ageStatus, type Gender } from "@contestly/shared/demographics";
 
 const COMMIT = process.argv.includes("--commit");
 const ATTACH_EXISTING = process.argv.includes("--attach-existing");
 const FUNDING = { system: "platform_funds" as const, scope: "legacy_migration" };
+/**
+ * The old app's Contestly_HQ (owner of the official corner "contestly") arrives as the platform brand "Contestly"
+ * (decided 19 Dec 2026): a verified brand account nobody signs in as (no email, no Google/Apple sign-in; the old id
+ * is kept so the corners import finds its owner), with its cash carried like anyone's and no team.
+ */
+const PLATFORM_OLD_EMAIL = "contestly070@gmail.com";
+const PLATFORM_IMPORT_REASON = "Contestly_HQ in the current app (migration)";
 const CASH_KEY = (legacyId: string) => `migration:${legacyId}:cash`;
 const LEGACY_PROVIDER = "supabase";
 const OAUTH = ["google", "apple"] as const;
@@ -272,7 +279,7 @@ async function run(legacy: Awaited<ReturnType<typeof readLegacy>>) {
 
 async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { provider: string; subject: string }[]>, legacyBlocks: LegacyBlock[]): Promise<string> {
   // What's here already: handles, emails, live identities.
-  const existing = await tx.select({ id: users.id, handle: users.handle, email: users.email, isBrand: users.isBrand, isSystem: users.isSystem, isGuest: users.isGuest, isAdmin: users.isAdmin }).from(users);
+  const existing = await tx.select({ id: users.id, handle: users.handle, email: users.email, isBrand: users.isBrand, isSystem: users.isSystem, isGuest: users.isGuest, adminRole: users.adminRole }).from(users);
   const taken = new Set(existing.map((u) => u.handle));
   const userByEmail = new Map(existing.filter((u) => u.email).map((u) => [u.email!, u]));
   const idents = await tx.select({ provider: userIdentities.provider, externalId: userIdentities.externalId, userId: userIdentities.userId })
@@ -309,15 +316,27 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
     };
   };
 
+  const platformHere = await platformBrandId(tx);
+  let platformNew: string | null = null;
   for (const r of toImport) {
     const already = identOwner.get(`${LEGACY_PROVIDER}:${r.id}`);
     if (already) { target.set(r.id, already); counts.alreadyHere++; continue; }
+    if (r.email === PLATFORM_OLD_EMAIL) {
+      // A database that already has the platform brand (npm run contestly:brand on staging) joins it; else it's made.
+      if (platformHere) { target.set(r.id, platformHere); counts.attached++; continue; }
+      if (taken.has(PLATFORM_BRAND.handle)) throw new Stop(`the handle "${PLATFORM_BRAND.handle}" belongs to another account here; Contestly_HQ needs it`);
+      taken.add(PLATFORM_BRAND.handle);
+      platformNew = randomUUID();
+      newRows.push({ id: platformNew, ...platformAccountValues(), createdAt: r.createdAt });
+      target.set(r.id, platformNew); counts.created++;
+      continue;
+    }
     const same = userByEmail.get(r.email!);
     if (same) {
       if (!ATTACH_EXISTING || same.isBrand || same.isSystem || same.isGuest) { clash.push(r.id); continue; }
       // Joined to an account here: the old standing comes along too, adding to what's there, never clearing it.
       const st = standingOf(r);
-      if (st.bannedAt && same.isAdmin) adminBans.push(r.id);
+      if (st.bannedAt && same.adminRole) adminBans.push(r.id);
       const set = Object.fromEntries(Object.entries(st).filter(([, v]) => v !== null));
       if (Object.keys(set).length) attachedStanding.push({ id: same.id, set });
       target.set(r.id, same.id); attachedIds.add(r.id); counts.attached++; continue;
@@ -334,6 +353,7 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
   if (adminBans.length) throw new Stop(`${adminBans.length} old account(s) were deactivated or banned, and their email belongs to an admin here; the import won't ban an admin. Sort these out by hand first: ${sample(adminBans)}`);
 
   for (let i = 0; i < newRows.length; i += CHUNK) await tx.insert(users).values(newRows.slice(i, i + CHUNK));
+  if (platformNew) await makePlatformBrandIn(tx, platformNew, PLATFORM_IMPORT_REASON);
   for (const a of attachedStanding) await tx.update(users).set(a.set).where(eq(users.id, a.id));
   // Joined accounts take the old answers only where they have none of their own.
   for (const r of toImport) {
@@ -349,7 +369,9 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
   const identClash: string[] = [];
   for (const r of toImport) {
     const userId = target.get(r.id)!;
-    for (const { provider, subject } of [{ provider: LEGACY_PROVIDER, subject: r.id }, ...(oauthByLegacy.get(r.id) ?? [])]) {
+    // The platform brand keeps only its old id (for the corners import): nobody signs in as a brand.
+    const oauth = r.email === PLATFORM_OLD_EMAIL ? [] : (oauthByLegacy.get(r.id) ?? []);
+    for (const { provider, subject } of [{ provider: LEGACY_PROVIDER, subject: r.id }, ...oauth]) {
       const owner = identOwner.get(`${provider}:${subject}`);
       if (owner === userId) continue;
       if (owner) { identClash.push(`${provider} of ${r.id}`); continue; }

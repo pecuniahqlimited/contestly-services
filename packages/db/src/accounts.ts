@@ -5,13 +5,14 @@
  * There's no sign-up bonus (open question 5).
  */
 import { randomBytes } from "node:crypto";
-import { TransactionRollbackError, and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { TransactionRollbackError, and, asc, eq, isNotNull, isNull } from "drizzle-orm";
 import { GUEST_HANDLE_PREFIX, type IdentityProvider } from "@contestly/shared";
 import { db, type Tx } from "./client.js";
 import { userIdentities, users, type User } from "./schema.js";
 import { payHeldAwards } from "./climb.js";
 import { attributeAtSignUp } from "./corners.js";
 import { claimEmailInvites } from "./brands/team.js";
+import { grantSuperAdminsIn, superAdminEmails } from "./adminRoles.js";
 
 type Conn = Tx | typeof db;
 
@@ -79,17 +80,6 @@ export async function firebaseUidFor(userId: string, conn: Tx): Promise<string> 
   return userId;
 }
 
-/** Comma-separated in ADMIN_EMAILS; an account with one of these verified emails is an admin. */
-const adminEmails = () => new Set((process.env.ADMIN_EMAILS ?? "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean));
-
-/** At start-up: accounts whose verified email is in ADMIN_EMAILS become admins (grant only; revoking is a database change). */
-export async function grantConfiguredAdmins(): Promise<number> {
-  const emails = [...adminEmails()];
-  if (!emails.length) return 0;
-  const rows = await db.update(users).set({ isAdmin: true }).where(and(inArray(users.email, emails), eq(users.isGuest, false), eq(users.isAdmin, false))).returning({ id: users.id });
-  return rows.length;
-}
-
 export interface SignUpResult {
   user: User;
   awardsPaid: number;
@@ -104,14 +94,17 @@ export async function becomeMember(tx: Tx, userId: string, email: string): Promi
   const [locked] = await tx.select().from(users).where(eq(users.id, userId)).for("update");
   if (!locked.isGuest) throw Object.assign(new Error("already_signed_up"), { statusCode: 409 }); // two sign-ups racing
   const [user] = await tx.update(users)
-    .set({ isGuest: false, email, emailVerifiedAt: new Date(), isAdmin: locked.isAdmin || adminEmails().has(email) })
+    .set({ isGuest: false, email, emailVerifiedAt: new Date() })
     .where(eq(users.id, userId)).returning();
+  // An email in SUPER_ADMIN_EMAILS signing up becomes a super admin now, logged (as at start-up).
+  if (superAdminEmails().has(email)) await grantSuperAdminsIn(tx, eq(users.id, userId));
   const awardsPaid = await payHeldAwards(tx, userId);
   // Whose new player they are: the invite they signed up from, or the party they finished as a guest (ADR 0012).
   await attributeAtSignUp(tx, userId);
   // Invites to a brand's team sent to this email before the account existed now wait for them (ADR 0017).
   await claimEmailInvites(tx, userId, email);
-  return { user, awardsPaid };
+  const [now] = await tx.select().from(users).where(eq(users.id, userId));
+  return { user: now ?? user, awardsPaid };
 }
 
 /**

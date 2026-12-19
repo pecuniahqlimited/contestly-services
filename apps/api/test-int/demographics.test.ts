@@ -42,7 +42,7 @@ const freeBody = (over: Record<string, unknown> = {}) => ({ title: `Night ${tag}
 
 beforeAll(async () => {
   ({ app } = await testApp());
-  admin = await makeUser(`dgadmin`, { isAdmin: true });
+  admin = await makeUser(`dgadmin`, { adminRole: "admin" });
   host = await person();
   configWas = await getDemographicsConfig();
   await setDemographicsConfig({ onboardingStep: true, secondAskAfterFinishedParties: 1 });

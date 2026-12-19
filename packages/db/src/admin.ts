@@ -3,7 +3,9 @@
  * transaction (who, what, target, before, after, why). The log is append-only: nothing here or
  * anywhere updates or deletes it.
  */
-import { and, count, desc, eq, isNull, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import { LAST_SUPER_ADMIN } from "@contestly/shared/adminRoles";
+import { isLastSuperAdmin, removeRoleIn } from "./adminRoles.js";
 import { db, type Tx } from "./client.js";
 import { adminActions, adminPermissions, paymentPermissionGrants, users, type AdminActionRow, type User } from "./schema.js";
 import { treasuryUserId } from "./ledger.js";
@@ -61,10 +63,13 @@ export async function banUserIn(tx: Tx, adminUserId: string, userId: string, rea
   // Already banned for good: nothing changes, nothing logged. A suspension can be lengthened, or made a ban.
   if (u.bannedAt && !u.bannedUntil) return u;
   if (u.bannedAt && u.bannedUntil && until && until <= u.bannedUntil) return u;
+  // There is always a super admin who can act (decided 19 Dec 2026).
+  if (!u.bannedAt && (await isLastSuperAdmin(tx, u))) throw httpError(409, LAST_SUPER_ADMIN);
   const [after] = await tx.update(users).set({ bannedAt: u.bannedAt ?? new Date(), bannedUntil: until, banReason: reason, banCategory: terms.category ?? "other" }).where(eq(users.id, userId)).returning();
   await recordAdminAction(tx, { adminUserId, action: until ? "user.suspend" : "user.ban", targetType: "user", targetId: userId, reason, before: banState(u), after: banState(after) });
-  await removePaymentPermissions(tx, adminUserId, userId, reason);
-  return after;
+  // The role goes, with the payment permissions and the Contestly team place; an unban gives none of them back.
+  await removeRoleIn(tx, adminUserId, u, reason, "admin.role_removed_by_ban");
+  return { ...after, adminRole: null, adminRoleSince: null, adminRoleGrantedBy: null };
 }
 
 /**
@@ -79,7 +84,7 @@ export const CONFIG_HOLDER_FLOOR = 2;
 /** payments.config held by admins who can still act: not deleted, not banned. One userId: just theirs (0 or 1). */
 export async function configHolderCount(conn: Conn, userId?: string) {
   const [{ n }] = await conn.select({ n: count() }).from(adminPermissions).innerJoin(users, eq(users.id, adminPermissions.userId))
-    .where(and(eq(adminPermissions.permission, "payments.config"), eq(users.isAdmin, true), isNull(users.deletedAt), isNull(users.bannedAt), userId ? eq(users.id, userId) : undefined));
+    .where(and(eq(adminPermissions.permission, "payments.config"), isNotNull(users.adminRole), isNull(users.deletedAt), isNull(users.bannedAt), userId ? eq(users.id, userId) : undefined));
   return Number(n);
 }
 
@@ -94,13 +99,13 @@ export async function isConfigHolderAtFloor(conn: Conn, userId: string) {
  * revoke still waiting on the person. An unban gives nothing back: they return only through the
  * two-admin grant (ADR 0013).
  */
-async function removePaymentPermissions(tx: Tx, adminUserId: string, userId: string, reason: string) {
+export async function removePaymentPermissions(tx: Tx, adminUserId: string, userId: string, reason: string, action = "payments.permissions_removed_by_ban") {
   const removed = await tx.delete(adminPermissions).where(eq(adminPermissions.userId, userId)).returning({ permission: adminPermissions.permission });
   const superseded = await tx.update(paymentPermissionGrants).set({ status: "superseded" })
     .where(and(eq(paymentPermissionGrants.userId, userId), eq(paymentPermissionGrants.status, "awaiting_second_admin"))).returning({ id: paymentPermissionGrants.id });
   if (!removed.length && !superseded.length) return;
   await recordAdminAction(tx, {
-    adminUserId, action: "payments.permissions_removed_by_ban", targetType: "user", targetId: userId, reason,
+    adminUserId, action, targetType: "user", targetId: userId, reason,
     before: { permissions: removed.map((r) => r.permission).sort() }, after: { permissions: [], supersededGrants: superseded.map((g) => g.id) },
   });
 }

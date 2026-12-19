@@ -15,7 +15,7 @@ let admin: User, member: User;
 
 beforeAll(async () => {
   ({ app } = await testApp());
-  admin = await makeUser("phoneadmin", { isAdmin: true });
+  admin = await makeUser("phoneadmin", { adminRole: "admin" });
   member = await makeUser("phonemember");
   await setPhoneConfig(DEFAULT_PHONE_CONFIG);
 });

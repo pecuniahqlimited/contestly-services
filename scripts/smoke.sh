@@ -74,4 +74,7 @@ sleep 3
 echo "credited: $(curl "${H[@]}" $API/wallet/topups/$TREF | j "d['status'], d['creditedAt'] is not None")"
 echo "bad sig:  $(curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' -H 'x-mock-signature: 00' -X POST $API/webhooks/mock -d '{"event":"topup.paid","data":{}}')"
 echo "payments: $(curl "${H[@]}" $API/admin/payments | j "d['settings']['collections'], d['topups']")"
+# Admin roles (19 Dec 2026): who holds one, and Contestly's prize month (platform money).
+echo "admins:   $(curl "${H[@]}" $API/admin/admins | j "d['superAdminCount'], [(a['handle'], a['role']) for a in d['admins']][:3]")"
+echo "official: $(curl "${H[@]}" $API/admin/official-prizes | j "d['month'], d['config'], d['spentKobo']")"
 echo "In ~3 min the worker will flip this party to 'live'. Watch the worker log, then: curl -H 'x-dev-user: tunde' $API/parties/$PID"

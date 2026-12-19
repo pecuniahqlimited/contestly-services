@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ADMIN_ROLES } from "./adminRole.js";
 import { personSchema } from "./person.js";
 import { AGE_STATUSES } from "./ageRule.js";
 import { DEFAULT_PARTY_LIMITS, goodsPlaceSchema, MAX_WINNERS, partyLimitsSchema, PRIZE_KINDS, SPLIT_IDS, type SplitId } from "./stakes.js";
@@ -12,6 +13,7 @@ export * from "./lanes.js";
 export * from "./accounts.js";
 export * from "./about.js";
 export * from "./admin.js";
+export * from "./adminRole.js";
 export * from "./chat.js";
 export * from "./social.js";
 export * from "./corners.js";
@@ -385,7 +387,9 @@ export const meResponseSchema = publicUserSchema.extend({ wallet: walletSchema }
 /** GET /me: the session's own account, guests included (their wallet is empty: coins arrive at sign-up). */
 export const sessionMeResponseSchema = meResponseSchema.extend({
   isGuest: z.boolean(),
+  /** Either admin role (kept for the app; adminRole says which). */
   isAdmin: z.boolean(),
+  adminRole: z.enum(ADMIN_ROLES).nullable(),
   email: z.string().nullable(),
   /** A verified number is on the account (it's never shown). */
   phoneAdded: z.boolean(),
@@ -690,6 +694,11 @@ export const partyLimitsResponseSchema = z.object({
   freeOnly: z.boolean(),
   /** The host's shown corner, for the Doors scene: a public party goes up on it (postsToCorner). Null without one. */
   corner: cornerReachSchema.nullable(),
+  /**
+   * Acting as Contestly (the platform brand; 19 Dec 2026): its cash prize is platform money, with no fee, inside the
+   * per-party limit and what's left of this Lagos month's budget (hostPrizeCapKobo already the lowest of them). Null otherwise.
+   */
+  official: z.object({ maxPrizePerPartyKobo: z.number().int(), leftKobo: z.number().int() }).nullable().default(null),
 });
 export type PartyLimitsResponse = z.infer<typeof partyLimitsResponseSchema>;
 /** GET and PUT /admin/party-limits: the limits as stored, quick picks outside their range included. */

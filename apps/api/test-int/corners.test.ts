@@ -64,7 +64,7 @@ async function unlockedCorner(owner: User) {
 
 beforeAll(async () => {
   ({ app } = await testApp());
-  admin = await makeUser("cadmin", { isAdmin: true });
+  admin = await makeUser("cadmin", { adminRole: "admin" });
   await db.transaction((tx) => saveCornerConfig(tx, TEST_UNLOCK, admin.id));
 });
 

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, gt, inArray, sql as dsql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, like, or, sql as dsql } from "drizzle-orm";
 import { WELCOME_BONUS_KOBO } from "@contestly/shared";
 import { db, type Tx } from "./client.js";
 import { ledgerAccounts, ledgerEntries, payoutContradictions, users } from "./schema.js";
@@ -334,14 +334,28 @@ export async function refund(tx: Tx, p: { chargeKey: string; type: string; refTy
 export const hold = (tx: Tx, p: { userId: string; amountKobo: number; type: string; refType: string; refId: string; idempotencyKey: string }) =>
   post(tx, { ...p, kind: "cash", amountKobo: -p.amountKobo });
 
-/** Give back exactly what a hold() took under `holdKey`, and nothing if it never took anything. Idempotent. */
+/**
+ * Give back exactly what was taken under `holdKey`, to where it came from, and nothing if nothing was taken.
+ * Idempotent. A host's hold() goes back to their cash; a Contestly prize (officialPrizes.ts) goes back to the
+ * platform's prize_funding: the journal is reversed leg by leg. Returns the amount given back.
+ */
 export async function release(tx: Tx, p: { holdKey: string; type: string; refType: string; refId: string; idempotencyKey: string }) {
-  const [held] = await tx.select({ userId: ledgerAccounts.userId, amountKobo: ledgerEntries.amountKobo })
+  const legs = await tx.select({ key: ledgerEntries.idempotencyKey, journalId: ledgerEntries.journalId, userId: ledgerAccounts.userId, kind: ledgerAccounts.kind, scope: ledgerAccounts.scope, amountKobo: ledgerEntries.amountKobo })
     .from(ledgerEntries).innerJoin(ledgerAccounts, eq(ledgerEntries.accountId, ledgerAccounts.id))
-    .where(eq(ledgerEntries.idempotencyKey, p.holdKey));
-  if (!held) return 0;
-  await post(tx, { userId: held.userId, kind: "cash", amountKobo: -held.amountKobo, type: p.type, refType: p.refType, refId: p.refId, idempotencyKey: p.idempotencyKey });
-  return -held.amountKobo;
+    .where(or(eq(ledgerEntries.idempotencyKey, p.holdKey), like(ledgerEntries.idempotencyKey, `${p.holdKey}#%`)))
+    .then((rows) => rows.filter((l) => l.key === p.holdKey || l.key.startsWith(`${p.holdKey}#`)));
+  const first = legs.find((l) => l.key === p.holdKey);
+  if (!first) return 0;
+  // A hold from before double entry has only the person's leg: given back through post(), as it was taken.
+  if (first.journalId === null || legs.length === 1) {
+    await post(tx, { userId: first.userId, kind: "cash", amountKobo: -first.amountKobo, type: p.type, refType: p.refType, refId: p.refId, idempotencyKey: p.idempotencyKey });
+    return -first.amountKobo;
+  }
+  const ordered = [first, ...legs.filter((l) => l !== first).sort((a, b) => a.key.localeCompare(b.key))];
+  const refOf = (l: (typeof legs)[number]): AccountRef =>
+    (USER_ACCOUNT_KINDS as readonly string[]).includes(l.kind) ? { userId: l.userId, kind: l.kind as Kind } : { system: l.kind as SystemKind, scope: l.scope };
+  await journal(tx, { type: p.type, refType: p.refType, refId: p.refId, idempotencyKey: p.idempotencyKey, legs: ordered.map((l) => ({ account: refOf(l), amountKobo: -l.amountKobo })) });
+  return ordered.filter((l) => l.amountKobo < 0).reduce((n, l) => n - l.amountKobo, 0);
 }
 
 export async function balances(userId: string) {

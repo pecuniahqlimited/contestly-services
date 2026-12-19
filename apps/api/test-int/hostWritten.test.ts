@@ -86,7 +86,7 @@ async function playOut(partyId: string, order: User[]): Promise<Party> {
 
 beforeAll(async () => {
   ({ app } = await testApp());
-  admin = await makeUser("hwadmin", { isAdmin: true });
+  admin = await makeUser("hwadmin", { adminRole: "admin" });
   const current = await currentPartyTemplates();
   before = current.config;
   version = (await db.transaction((tx) => savePartyTemplates(tx, { templates: [BIRTHDAY, HIDDEN], rules: RULES }, admin.id))).version;
@@ -345,8 +345,8 @@ describe("the linked-winner hold", () => {
   });
 
   it("one admin clears it, with a reason, logged; a replay says so; never the host or the winner", async () => {
-    const host = await person("chost", { isAdmin: true });
-    const w = await person("cwin", { isAdmin: true });
+    const host = await person("chost", { adminRole: "admin" });
+    const w = await person("cwin", { adminRole: "admin" });
     await db.insert(contactMatches).values({ userId: host.id, contactUserId: w.id });
     const p = await prizeParty(host, [w, await person("cx")]);
     const [held] = await heldIn(p.id);

@@ -1,6 +1,7 @@
 import { pgTable, uuid, text, integer, bigint, real, boolean, timestamp, date, jsonb, primaryKey, uniqueIndex, index, pgEnum, serial, check, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { Gender, StateId } from "@contestly/shared/demographics";
+import type { AdminRole } from "@contestly/shared";
 import { ALERT_SEVERITIES, CREW_ROLES, FEED_KINDS, CHAT_MEMBER_STATES, CHAT_MESSAGE_KINDS, CHAT_THREAD_KINDS, CLIMB_AWARD_STATUSES, CLIMB_RUN_STATUSES, PRIZE_KINDS, type CancelledBy, type CancelReason, type CancelCounts, type ChallengeQuestion, type ClimbLadder, type ClimbWordGame, type AboutAnswers, type AboutConfig, type PartyLimits, FEE_BEARERS, PAYMENT_PERMISSIONS, WITHDRAWAL_BLOCK_SOURCES, WITHDRAWAL_BLOCK_STATUSES, PAYOUT_STATUSES, TOPUP_STATUSES, CORNER_STATUSES, CORNER_COLORS, type CornerColor, type CornerUnlockConfig, type NewPlayerExclusion, type NewPlayerStatus, type NewPlayerVia, DEFAULT_TIME_ZONE, type NudgeActor, type NudgeCategory, type NudgeChannel, type NudgeKind, type NudgeSkipReason, type NudgeStatus, HELD_PRIZE_STATUSES, type HeldPrizeEvidence, type HeldPrizeOutcome, type HostWrittenRules, type PartyTemplateCopy, type PartyTemplatesConfig, BRAND_ROLES, BRAND_VERIFICATION_STATUSES, BRAND_INVITE_STATUSES, BRAND_EVENT_KINDS, type BrandEventKind } from "@contestly/shared";
 
 export const partyStatus = pgEnum("party_status", ["open", "live", "finished", "cancelled"]);
@@ -27,7 +28,14 @@ export const fulfilmentStatus = pgEnum("fulfilment_status", ["awarded", "arrange
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   isGuest: boolean("is_guest").notNull().default(false),
-  isAdmin: boolean("is_admin").notNull().default(false),
+  /**
+   * The console role (decided 19 Dec 2026): null, admin or super_admin. Either runs the console; only a super admin
+   * manages roles, the Contestly team and Contestly's prize limits. Payment permissions are separate (ADR 0013).
+   */
+  adminRole: text("admin_role").$type<AdminRole>(),
+  /** When the current role was given, and by whom (null: the migration or SUPER_ADMIN_EMAILS). */
+  adminRoleSince: timestamp("admin_role_since", { withTimezone: true }),
+  adminRoleGrantedBy: uuid("admin_role_granted_by").references((): AnyPgColumn => users.id),
   /** Lowercased; the account key. Set only once verified (email code, Google or Apple). */
   email: text("email").unique(),
   emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
@@ -1767,9 +1775,15 @@ export const brands = pgTable("brands", {
   decidedAt: timestamp("decided_at", { withTimezone: true }),
   decidedByUserId: uuid("decided_by_user_id").references(() => users.id),
   createdByUserId: uuid("created_by_user_id").notNull().references(() => users.id),
+  /**
+   * The platform's own brand, Contestly (decided 19 Dec 2026): at most one, set only by the import or
+   * `npm run contestly:brand`, never through the API. Its cash prizes are platform money (official_prizes).
+   */
+  isPlatform: boolean("is_platform").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index("brands_status_idx").on(t.verificationStatus, t.submittedAt),
+  uniqueIndex("brands_one_platform_idx").on(t.isPlatform).where(sql`is_platform`),
   index("brands_pending_logo_idx").on(t.pendingLogoAt).where(sql`pending_logo_key is not null`),
 ]);
 export type Brand = typeof brands.$inferSelect;

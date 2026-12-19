@@ -33,7 +33,7 @@ beforeAll(async () => {
   delete process.env.PAYMENTS_PROVIDER;
   resetProviders();
   ({ app } = await testApp());
-  admin = await makeUser("brandadmin", { isAdmin: true });
+  admin = await makeUser("brandadmin", { adminRole: "admin" });
 });
 afterAll(async () => {
   await app.close();
@@ -221,9 +221,9 @@ describe("logo uploads", () => {
 
     // The decision names the logo the admin looked at; an admin on the team can't decide it.
     expect((await decide("approve", first, "fine")).json()).toMatchObject({ error: "pending_logo_changed", details: { pendingKey: second } });
-    await db.update(users).set({ isAdmin: true }).where(eq(users.id, t.viewer.id));
+    await db.update(users).set({ adminRole: "admin" }).where(eq(users.id, t.viewer.id));
     expect((await decide("approve", second, "fine", await reload(t.viewer))).json().error).toBe("own_brand");
-    await db.update(users).set({ isAdmin: false }).where(eq(users.id, t.viewer.id));
+    await db.update(users).set({ adminRole: null }).where(eq(users.id, t.viewer.id));
 
     // Rejected: the live logo stays, the team sees the note, the rejected one is deleted.
     expect((await decide("reject", second, "The logo is a different brand's")).json()).toEqual({ status: "rejected", logoKey: live });
@@ -383,10 +383,10 @@ describe("verification", () => {
     expect(queue.some((b: { id: string }) => b.id === id)).toBe(true);
     // Not an admin: refused. An admin on the brand's own team: refused too (own_brand).
     expect((await call({ method: "POST", url: `/admin/brands/${id}/approve`, headers: as(t.owner), payload: { reason: "looks fine" } })).statusCode).toBe(403);
-    await db.update(users).set({ isAdmin: true }).where(eq(users.id, t.viewer.id));
+    await db.update(users).set({ adminRole: "admin" }).where(eq(users.id, t.viewer.id));
     const own = await call({ method: "POST", url: `/admin/brands/${id}/approve`, headers: as(await reload(t.viewer)), payload: { reason: "looks fine" } });
     expect([own.statusCode, own.json().error]).toEqual([403, "own_brand"]);
-    await db.update(users).set({ isAdmin: false }).where(eq(users.id, t.viewer.id));
+    await db.update(users).set({ adminRole: null }).where(eq(users.id, t.viewer.id));
     // Changes needed, with a note the team sees and a nudge to the owner and admins (not hosts or viewers).
     expect((await call({ method: "POST", url: `/admin/brands/${id}/request-changes`, headers: as(admin), payload: { reason: "The logo is blurry" } })).json()).toEqual({ status: "changes_needed", note: "The logo is blurry" });
     expect((await call({ method: "GET", url: `/brands/${id}/settings`, headers: as(t.viewer) })).json().verification).toMatchObject({ status: "changes_needed", note: "The logo is blurry" });

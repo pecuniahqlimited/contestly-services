@@ -42,11 +42,17 @@ export const adminActionsQuerySchema = z.object({ targetType: z.string().optiona
 // ---------------------------------------------------------------- responses
 
 /** permissions: the payment permissions this admin holds (ADR 0013); dev sessions hold all of them. */
-export const adminSessionSchema = z.object({ admin: personSchema.extend({ email: z.string().nullable() }), permissions: z.array(z.enum(PAYMENT_PERMISSIONS)) });
+/** role: admin or super_admin (null only for a dev-header session without one); super-admin-only pages read it. */
+export const adminSessionSchema = z.object({
+  admin: personSchema.extend({ email: z.string().nullable() }), role: z.enum(["admin", "super_admin"]).nullable().default(null),
+  permissions: z.array(z.enum(PAYMENT_PERMISSIONS)),
+});
 
 export const adminUserRowSchema = z.object({
   id: uuid, handle: z.string(), displayName: z.string(), avatarEmoji: z.string(),
   email: z.string().nullable(), isGuest: z.boolean(), isAdmin: z.boolean(), isBrand: z.boolean(),
+  /** Which admin role, if any (either passes as isAdmin). */
+  adminRole: z.enum(["admin", "super_admin"]).nullable(),
   bannedAt: isoOrNull, createdAt: iso,
   /** Deleted by its owner (ADR 0010): the row stays; handle and email above are the archived ones. */
   deletedAt: isoOrNull,

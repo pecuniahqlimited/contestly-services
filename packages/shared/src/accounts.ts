@@ -189,6 +189,8 @@ export const PAYMENT_ISSUE = "payment_issue";
 export const CONFIG_HOLDER_FLOOR_BLOCKER = "config_holder_floor";
 /** 409: owns a live brand (ADR 0017): hand it over or delete it first. */
 export const OWNS_BRAND = "owns_brand";
+/** The last super admin: another super admin first (decided 19 Dec 2026). */
+export const LAST_SUPER_ADMIN_BLOCKER = "last_super_admin";
 /** What the app shows for each blocker. */
 export const DELETION_BLOCKER_MESSAGES = {
   [CASH_BALANCE]: "Withdraw your cash first",
@@ -198,6 +200,7 @@ export const DELETION_BLOCKER_MESSAGES = {
   [PAYMENT_ISSUE]: "You have an open payment issue. Contact support",
   [CONFIG_HOLDER_FLOOR_BLOCKER]: "You're one of the last two payments admins. Ask another admin to take over first",
   [OWNS_BRAND]: "You own a brand. Hand it over or delete it first",
+  [LAST_SUPER_ADMIN_BLOCKER]: "You're the only super admin. Make someone else a super admin first",
 } as const;
 export type DeletionBlocker = keyof typeof DELETION_BLOCKER_MESSAGES;
 /** active_party when one of the parties can't be left right now (it starts within the lock, or is live). */
@@ -215,7 +218,7 @@ export const blockingPartySchema = z.object({
 export type BlockingParty = z.infer<typeof blockingPartySchema>;
 /** A blocker as GET /me/deletion lists it and DELETE /me's 409 carries it in `details`. */
 export const deletionBlockerViewSchema = z.object({
-  code: z.enum([CASH_BALANCE, WITHDRAWAL_IN_PROGRESS, ACTIVE_PARTY, AMOUNT_OWED, PAYMENT_ISSUE, CONFIG_HOLDER_FLOOR_BLOCKER, OWNS_BRAND]), message: z.string(),
+  code: z.enum([CASH_BALANCE, WITHDRAWAL_IN_PROGRESS, ACTIVE_PARTY, AMOUNT_OWED, PAYMENT_ISSUE, CONFIG_HOLDER_FLOOR_BLOCKER, OWNS_BRAND, LAST_SUPER_ADMIN_BLOCKER]), message: z.string(),
   /** active_party only. */
   parties: z.array(blockingPartySchema).optional(),
 });

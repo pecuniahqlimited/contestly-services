@@ -32,7 +32,7 @@ export async function meRoutes(app: FastifyInstance) {
   app.get("/me", async (req) => {
     const u = requireSession(req);
     return {
-      ...publicUser(u), isGuest: u.isGuest, isAdmin: u.isAdmin, email: u.email, phoneAdded: !!u.phoneVerifiedAt,
+      ...publicUser(u), isGuest: u.isGuest, isAdmin: u.adminRole !== null, adminRole: u.adminRole, email: u.email, phoneAdded: !!u.phoneVerifiedAt,
       canWithdraw: canWithdraw(u, await withdrawContext(db, u)), wallet: await ledger.balances(u.id),
       // Whether cash is open to them (ADR 0018 §9), so lists can mark prize parties for under-18s; never the answers themselves.
       ageStatus: userAgeStatus(u),

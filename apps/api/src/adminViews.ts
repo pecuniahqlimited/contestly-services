@@ -10,7 +10,7 @@ export const adminUserRow = (u: User): AdminUserRow => ({
   displayName: u.deletedAt ? (u.archivedDisplayName ?? u.displayName) : u.displayName,
   avatarEmoji: u.deletedAt ? (u.archivedAvatarEmoji ?? u.avatarEmoji) : u.avatarEmoji,
   email: u.deletedAt ? u.archivedEmail : u.email,
-  isGuest: u.isGuest, isAdmin: u.isAdmin, isBrand: u.isBrand, bannedAt: u.bannedAt?.toISOString() ?? null, createdAt: u.createdAt.toISOString(),
+  isGuest: u.isGuest, isAdmin: u.adminRole !== null, adminRole: u.adminRole, isBrand: u.isBrand, bannedAt: u.bannedAt?.toISOString() ?? null, createdAt: u.createdAt.toISOString(),
   deletedAt: u.deletedAt?.toISOString() ?? null,
 });
 

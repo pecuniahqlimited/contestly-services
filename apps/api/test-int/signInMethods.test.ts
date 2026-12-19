@@ -17,7 +17,7 @@ let admin: User, member: User;
 
 beforeAll(async () => {
   ({ app } = await testApp());
-  admin = await makeUser("signinadmin", { isAdmin: true });
+  admin = await makeUser("signinadmin", { adminRole: "admin" });
   member = await makeUser("signinmember");
   await setSignInConfig(DEFAULT_SIGN_IN_CONFIG);
 });

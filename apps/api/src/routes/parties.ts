@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { and, eq, inArray, asc, count } from "drizzle-orm";
-import { db, users, parties, partyPlayers, publicHostId, getPartyConfig, hostCancelParty, leaveSeat, takeSeat, joinPartyThread, messagesPage, partyThreadId, prospectiveHost, canOfferNonCashPrize, curateHostType, systemLine, simVisibleTo, cornerReach, cashAgeCheck } from "@contestly/db";
+import { db, users, parties, partyPlayers, publicHostId, getPartyConfig, hostCancelParty, leaveSeat, takeSeat, joinPartyThread, messagesPage, partyThreadId, prospectiveHost, canOfferNonCashPrize, curateHostType, systemLine, simVisibleTo, cornerReach, cashAgeCheck, platformBrandId, officialAllowance } from "@contestly/db";
 import { type ChatMessage, type LeavePartyResponse, type PartyCancelledEvent, type SeatsChangedEvent, type PartyEditedEvent, editPartySchema, hostCancelMessage, hostCancelSchema, partiesTabOrder, SIGN_UP_REQUIRED, partyHasPrize, createPartySchema, partyLimitsResponseSchema, inviteToPartySchema, questionDisclosure, visibleLimits, postsToCorner } from "@contestly/shared";
 import { notifyQueue, partyQueue, PARTY_EVENTS_CHANNEL } from "@contestly/queue";
 import { requireSession, requireUser, uuidParam } from "../auth.js";
@@ -46,8 +46,12 @@ export async function partiesRoutes(app: FastifyInstance) {
     const { person, as } = await actor(req);
     // As a brand (ADR 0017): its goods, its corner's reach, and whether it's verified (an unverified brand hosts free parties only).
     const [cfg, host, corner, rules] = await Promise.all([getPartyConfig(), prospectiveHost(person.id, as.isBrand ? as.id : null), cornerReach(as.id), currentHostRules()]);
-    const hostPrizeCapKobo = Math.min(cfg.limits.hostPrizeMaxKobo, rules.capsByHost[curateHostType(host)].maxHostPrizeKobo);
-    return partyLimitsResponseSchema.parse({ limits: visibleLimits(cfg.limits), hostPrizeCapKobo, rakeBps: cfg.rakeBps, hostCutBps: cfg.hostCutBps, canOfferGoods: canOfferNonCashPrize(host), freeOnly: host.isBrand && !host.isVerified, corner });
+    // Contestly (the platform brand): its cash prizes are platform money, inside its own limits and with no fee.
+    const official = as.isBrand && as.id === (await platformBrandId(db)) ? await officialAllowance(as.id) : null;
+    const hostPrizeCapKobo = official
+      ? Math.min(cfg.limits.hostPrizeMaxKobo, official.maxPrizePerPartyKobo, official.leftKobo)
+      : Math.min(cfg.limits.hostPrizeMaxKobo, rules.capsByHost[curateHostType(host)].maxHostPrizeKobo);
+    return partyLimitsResponseSchema.parse({ limits: visibleLimits(cfg.limits), hostPrizeCapKobo, rakeBps: cfg.rakeBps, hostCutBps: cfg.hostCutBps, canOfferGoods: canOfferNonCashPrize(host), freeOnly: host.isBrand && !host.isVerified, corner, official });
   });
 
   /** The builder's publish: the host's own questions (ADR 0020). With `template`, a pace or cover left out is the template's. */

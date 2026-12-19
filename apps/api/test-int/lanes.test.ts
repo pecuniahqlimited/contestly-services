@@ -27,7 +27,7 @@ const patch = (u: User, id: string, body: Record<string, unknown>) => app.inject
 
 beforeAll(async () => {
   ({ app } = await testApp());
-  admin = await makeUser(`lnadmin${tag}`, { isAdmin: true });
+  admin = await makeUser(`lnadmin${tag}`, { adminRole: "admin" });
   host = await makeUser(`lnhost${tag}`);
   viewer = await makeUser(`lnview${tag}`, { interests: ["Maths"] });
   lanesBefore = await getLanesConfig();

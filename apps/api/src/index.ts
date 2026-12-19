@@ -1,5 +1,5 @@
 import { assertAuthConfig } from "@contestly/auth";
-import { grantConfiguredAdmins } from "@contestly/db";
+import { grantConfiguredSuperAdmins } from "@contestly/db";
 import { QUEUE_PREFIX, startHeartbeat } from "@contestly/queue";
 import { buildApp } from "./app.js";
 import { assertPublicWebUrl } from "./publicWebUrl.js";
@@ -10,8 +10,8 @@ assertAuthConfig();
 assertPublicWebUrl();
 
 const app = await buildApp();
-const admins = await grantConfiguredAdmins();
-if (admins) app.log.info(`granted the admin role to ${admins} account(s) from ADMIN_EMAILS`);
+const superAdmins = await grantConfiguredSuperAdmins();
+if (superAdmins) app.log.info(`made ${superAdmins} account(s) super admins from SUPER_ADMIN_EMAILS`);
 
 const port = Number(process.env.API_PORT ?? 4000);
 await app.listen({ port, host: "0.0.0.0" });

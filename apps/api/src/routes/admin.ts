@@ -30,7 +30,7 @@ export async function adminRoutes(app: FastifyInstance) {
   app.get("/admin/session", async (req) => {
     const admin = requireAdmin(req);
     const permissions = req.auth!.via === "dev" ? [...PAYMENT_PERMISSIONS] : await permissionsOf(admin.id);
-    return adminSessionSchema.parse({ admin: { ...toPerson(admin), email: admin.email }, permissions });
+    return adminSessionSchema.parse({ admin: { ...toPerson(admin), email: admin.email }, role: admin.adminRole, permissions });
   });
 
   /** The admin log, newest first; ?targetType=&targetId= for one user, party, question or config. */

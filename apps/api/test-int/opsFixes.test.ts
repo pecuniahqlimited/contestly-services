@@ -66,7 +66,7 @@ describe("why a party was cancelled", () => {
     const [toHost] = await nudgesOf(host, "party_cancelled");
     expect(toHost.body).toBe(`1 of the ${minPlayers} players it needed joined. Reschedule it or start a new one.`);
 
-    const admin = await person({ isAdmin: true });
+    const admin = await person({ adminRole: "admin" });
     const view = (await app.inject({ method: "GET", url: `/admin/parties/${p.id}`, headers: as(admin) })).json();
     expect(view.party.cancellation).toMatchObject({ reason: "not_enough_players", joined: 1 });
   });
@@ -80,7 +80,7 @@ describe("why a party was cancelled", () => {
     expect(JSON.stringify(detail)).not.toContain("rain");
     expect(await nudgesOf(ada, "party_cancelled")).toHaveLength(1);
     expect(await nudgesOf(host, "party_cancelled")).toHaveLength(0);
-    const admin = await person({ isAdmin: true });
+    const admin = await person({ adminRole: "admin" });
     expect((await app.inject({ method: "GET", url: `/admin/parties/${p.id}`, headers: as(admin) })).json().party.cancelNote).toBe("rain");
   });
 });
@@ -238,7 +238,7 @@ describe("the fill prompt", () => {
 
 describe("the admin's party config", () => {
   it("reads and changes start now's countdown and the fill prompt, logged with a reason", async () => {
-    const admin = await person({ isAdmin: true });
+    const admin = await person({ adminRole: "admin" });
     const before = await getPartyConfig();
     try {
       const got = (await app.inject({ method: "GET", url: "/admin/party-config", headers: as(admin) })).json();

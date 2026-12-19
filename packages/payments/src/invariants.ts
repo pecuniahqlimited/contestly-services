@@ -16,6 +16,8 @@
  * 6. Every platform account points the way it should: money in (topup_in, dev_mint, bonus_issued,
  *    prize_funding, platform_funds, payout_owed) at or below zero, money held or out (pots, payout_pending,
  *    payout_settled, payout_fees, contradiction holds) at or above; fee_variance either way.
+ * 7. Contestly's prizes (prize_funding, scope official_parties; decided 19 Dec 2026): every movement is a
+ *    party's, the party is the platform brand's, and its net is its prize while it isn't cancelled, else zero.
  *
  * Admins can acknowledge a breach (payments.config and a second admin, with a reason): for
  * invariants.acknowledgmentDays (default 7), one of the same kind with exactly the same items and signed
@@ -154,6 +156,22 @@ export async function findBreaches(conn: Tx | typeof db): Promise<Breach[]> {
            and not (a.kind = 'party_pot' and exists (select 1 from ledger_entries e where e.ref_type = 'party' and e.ref_id = a.scope and e.journal_id is null)))
     order by a.id limit ${LIMIT}`);
   if (wrongWay.length) out.push({ kind: "platform_direction", detail: { accounts: wrongWay.map((r) => ({ id: r.id, kind: r.kind, scope: r.scope, balance: num(r.balance) })) }, items: itemsOf(wrongWay, "id", (r) => num(r.balance)), ...overflowed(wrongWay) });
+
+  // 7. Contestly's prizes: platform money moves only for the platform brand's parties, by exactly their prize.
+  const official = await rows(conn, sql`select coalesce(e.ref_id, e.id::text) as item, p.status, coalesce(b.is_platform, false) as platform,
+      coalesce(p.host_pool_kobo, 0)::bigint as prize, sum(e.amount_kobo)::bigint as net,
+      (case when p.status = 'cancelled' then 0 else -coalesce(p.host_pool_kobo, 0) end)::bigint as expected
+    from ledger_entries e join ledger_accounts a on a.id = e.account_id and a.kind = 'prize_funding' and a.scope = 'official_parties'
+    left join parties p on e.ref_type = 'party' and p.id::text = e.ref_id
+    left join brands b on b.id = p.brand_id
+    group by 1, p.status, b.is_platform, p.host_pool_kobo, p.id
+    having p.id is null or not coalesce(b.is_platform, false)
+        or sum(e.amount_kobo) <> (case when p.status = 'cancelled' then 0 else -coalesce(p.host_pool_kobo, 0) end)
+    order by 1 limit ${LIMIT}`);
+  if (official.length) out.push({
+    kind: "official_prizes", detail: { parties: official.map((r) => ({ ref: r.item, status: r.status ?? null, platform: r.platform, net: num(r.net), expected: num(r.expected) })) },
+    items: itemsOf(official, "item", (r) => num(r.net) - num(r.expected)), ...overflowed(official),
+  });
   return out;
 }
 

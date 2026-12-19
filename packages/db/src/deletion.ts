@@ -19,6 +19,7 @@ import { heldPrizeKobo } from "./templates/heldPrizes.js";
 import { removeDevicesOf } from "./nudges/devices.js";
 import { deleteHostContent } from "./hostBank.js";
 import { isConfigHolderAtFloor, recordAdminAction, systemActorId } from "./admin.js";
+import { isLastSuperAdmin, removeRoleIn } from "./adminRoles.js";
 
 type Conn = Tx | typeof db;
 
@@ -50,6 +51,9 @@ export async function deletionBlockers(conn: Conn, userId: string): Promise<Dele
   const [owned] = await conn.select({ id: brandMembers.brandId }).from(brandMembers).innerJoin(users, eq(users.id, brandMembers.brandId))
     .where(and(eq(brandMembers.userId, userId), eq(brandMembers.role, "owner"), isNull(users.deletedAt))).limit(1);
   if (owned) blockers.push("owns_brand");
+  // There is always a super admin (decided 19 Dec 2026); the delete counts them under the permissions lock too.
+  const [me] = await conn.select({ id: users.id, adminRole: users.adminRole }).from(users).where(eq(users.id, userId));
+  if (me && (await isLastSuperAdmin(conn, me))) blockers.push("last_super_admin");
   return blockers;
 }
 
@@ -109,6 +113,8 @@ export async function archiveAccount(tx: Tx, user: User, reason: string | null, 
   await archiveFollows(tx, user.id, now);
   await archiveCrewInvites(tx, user.id, now);
   await tx.update(partyInvites).set({ status: "dismissed", respondedAt: now }).where(and(eq(partyInvites.inviteeId, user.id), eq(partyInvites.status, "pending")));
+  // The admin role goes with the account, logged, and the Contestly team place with it (before the brand teams below).
+  await removeRoleIn(tx, await systemActorId(tx), user, ACCOUNT_DELETED_REASON, "admin.role_removed_by_deletion");
   await leaveBrandsOnDelete(tx, user.id, now);
   // The question bank and own templates are the host's private working copies (ADR 0021): they go with the account.
   await deleteHostContent(tx, user.id);

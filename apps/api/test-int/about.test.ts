@@ -14,7 +14,7 @@ let admin: User, guest: User, brand: User, both: User;
 
 beforeAll(async () => {
   ({ app } = await testApp());
-  admin = await makeUser("aboutadmin", { isAdmin: true });
+  admin = await makeUser("aboutadmin", { adminRole: "admin" });
   guest = await makeUser("aboutguest", { isGuest: true, email: null, emailVerifiedAt: null });
   brand = await makeUser("aboutbrand");
   both = await makeUser("aboutboth");

@@ -2,6 +2,7 @@ import fp from "fastify-plugin";
 import type { FastifyRequest } from "fastify";
 import { assertNotBanned, DEV_SIM_HEADER, NoCredentials, resolveUser, Unauthorized, type Session } from "@contestly/auth";
 import { SIGN_UP_REQUIRED, TOO_MANY_GUESTS, MISSING_PERMISSION, type PaymentPermission } from "@contestly/shared";
+import { SUPER_ADMIN_ONLY, hasAdminRole, isSuperAdmin } from "@contestly/shared/adminRoles";
 import { limit } from "./redis.js";
 import { noteSeen, noteSignals } from "./signals.js";
 import { hasPermission } from "@contestly/payments";
@@ -68,13 +69,24 @@ export function requireUser(req: FastifyRequest): User {
 }
 
 /**
- * The admin console: an account with the admin role (users.is_admin; ADMIN_EMAILS grants it). With
- * AUTH_MODE=dev, any x-dev-user also passes, so the sims and local console work without sign-in.
+ * The admin console: an account with either admin role (users.admin_role; a super admin gives it, and
+ * SUPER_ADMIN_EMAILS makes super admins). With AUTH_MODE=dev, any x-dev-user also passes, so the sims and local
+ * console work without sign-in.
  */
 export function requireAdmin(req: FastifyRequest): User {
   const user = requireUser(req);
-  if (user.isAdmin || req.auth!.via === "dev") return user;
+  if (hasAdminRole(user) || req.auth!.via === "dev") return user;
   throw Object.assign(new Error("admin_only"), { statusCode: 403 });
+}
+
+/**
+ * Super admins only (roles, the Contestly team, Contestly's prize limits): admin_only for anyone without a role,
+ * super_admin_only for an admin. Never passed by the dev header alone: DEV_ADMIN_HANDLES' first handle holds it.
+ */
+export function requireSuperAdmin(req: FastifyRequest): User {
+  const user = requireAdmin(req);
+  if (isSuperAdmin(user)) return user;
+  throw Object.assign(new Error(SUPER_ADMIN_ONLY), { statusCode: 403 });
 }
 
 /**

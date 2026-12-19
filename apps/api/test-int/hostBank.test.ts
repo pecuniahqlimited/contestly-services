@@ -112,7 +112,7 @@ describe("the question bank", () => {
   });
 
   it("loses a question the moderation queue removes", async () => {
-    const [host, admin] = [await person(), await person({ isAdmin: true })];
+    const [host, admin] = [await person(), await person({ adminRole: "admin" })];
     const id = await publish(as(host), hostQuestions(3, "Rude"));
     const [row] = await db.select().from(partyQuestions).where(eq(partyQuestions.partyId, id)).limit(1);
     await queueQuestionForReview(db, { questionId: row.id, partyId: id, hostUserId: host.id, cause: "inappropriate", snapshot: row.payload });

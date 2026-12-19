@@ -50,7 +50,7 @@ async function openParty(host: User, seated: User[] = []) {
 
 beforeAll(async () => {
   ({ app } = await testApp());
-  admin = await makeUser("deladmin", { isAdmin: true });
+  admin = await makeUser("deladmin", { adminRole: "admin" });
   friend = await makeUser("delfriend");
   crewmate = await makeUser("delcrew");
   guest = await makeUser("delguest", { isGuest: true, email: null, emailVerifiedAt: null });

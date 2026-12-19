@@ -6,7 +6,7 @@
  */
 import { and, eq, isNull, ne } from "drizzle-orm";
 import { checkPartyLanes, cleanName,
-  canOfferNonCashPrize, curateHostType, crewMembers, crews, db, getPartyConfig, joinPartyThread, ledger, parties, partyCardLine,
+  canOfferNonCashPrize, curateHostType, crewMembers, fundOfficialPrize, crews, db, getPartyConfig, joinPartyThread, ledger, parties, partyCardLine,
   partyPrizes, prospectiveHost, syncQuestionBank, systemLine, crewThreadId, cashAgeCheck, type Acting, type Party, type Tx, type User,
 } from "@contestly/db";
 import { notifyQueue, partyQueue } from "@contestly/queue";
@@ -62,12 +62,18 @@ export async function createParty(me: User, input: CreatePartyInput, opts: Creat
   }
   /** Whose wallet the prize comes from: the party's public host. */
   const funder = brandId ?? me.id;
-  // The host has seen every answer (they wrote them), so every party with money stays inside its host type's caps.
-  const [overCap] = checkPrizeCaps(body, hostRules.capsByHost[curateHostType(host)]);
+  /**
+   * A cash prize from Contestly (the platform brand) is platform money (decided 19 Dec 2026): funded from
+   * prize_funding within its own limits (official_prizes), with no fee, never from the brand's wallet.
+   */
+  const official = !!brand?.brand.isPlatform && body.funding === "host" && body.prizeKind === "cash";
+  // The host has seen every answer (they wrote them), so every party with money stays inside its host type's caps
+  // (Contestly's cash prizes inside official_prizes instead).
+  const [overCap] = official ? [] : checkPrizeCaps(body, hostRules.capsByHost[curateHostType(host)]);
   if (overCap) throw httpError(422, overCap);
   const template = opts.template ?? null;
   // The platform fee on a host's cash prize, charged to the host on top of it and held with it (ADR 0020 §6).
-  const feeKobo = platformFeeKobo(body, cfg.limits);
+  const feeKobo = official ? 0 : platformFeeKobo(body, cfg.limits);
   const lines: ChatMessage[] = [];
   const { party, invited } = await db.transaction(async (tx) => {
     // Hosting a prize party (a cash prize, or a brand's goods) is for 18+ (ADR 0018 §9): the person making it, also
@@ -77,7 +83,8 @@ export async function createParty(me: User, input: CreatePartyInput, opts: Creat
     const [p] = await tx.insert(parties).values({ createdByUserId: me.id, brandId, title: body.title, lanes: body.lanes, laneOther: body.laneOther, entryKobo: body.entryKobo, maxPlayers: body.maxPlayers, questionCount: body.questions.length, questionSeconds: body.secondsPerQuestion, funding: body.funding, hostPoolKobo: body.hostPoolKobo, feeKobo, prizeKind: body.prizeKind, split: [...SPLITS[body.split].shares], limits: cfg.limits, visibility: body.visibility, coverColor: body.coverColor, coverEmoji: body.coverEmoji, startsAt, crewId: crew?.id, isSim: me.isSim, template, hostRules }).returning();
     // The host's cash prize and its fee are held now, so they can't be spent elsewhere: the prize paid out by place and
     // the fee taken at settlement, both released if cancelled. Goods move no money: one fulfilment record per winning place.
-    if (body.funding === "host" && body.prizeKind === "cash") await ledger.hold(tx, { userId: funder, amountKobo: body.hostPoolKobo + feeKobo, type: "party_fund", refType: "party", refId: p.id, idempotencyKey: `party_fund:${p.id}` });
+    if (official) await fundOfficialPrize(tx, p);
+    else if (body.funding === "host" && body.prizeKind === "cash") await ledger.hold(tx, { userId: funder, amountKobo: body.hostPoolKobo + feeKobo, type: "party_fund", refType: "party", refId: p.id, idempotencyKey: `party_fund:${p.id}` });
     if (isGoods(body.prizeKind)) await tx.insert(partyPrizes).values(body.places.map((g, i) => ({ partyId: p.id, place: i + 1, text: g.text, valueKobo: g.valueKobo ?? null })));
     // The host wrote the set, so they host and never play (ADR 0020 §4): nobody is seated for hosting it.
     await writePartyQuestions(tx, p, body.questions, me.id);

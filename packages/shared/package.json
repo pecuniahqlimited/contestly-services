@@ -25,6 +25,11 @@
       "import": "./dist/templates.js",
       "default": "./dist/templates.js"
     },
+    "./adminRoles": {
+      "types": "./dist/adminRoles.d.ts",
+      "import": "./dist/adminRoles.js",
+      "default": "./dist/adminRoles.js"
+    },
     "./brands": {
       "types": "./dist/brands.d.ts",
       "import": "./dist/brands.js",

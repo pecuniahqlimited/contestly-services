@@ -57,7 +57,7 @@ const rowsOf = (k: string) => db.select().from(adminAlerts).where(eq(adminAlerts
 let admin: User;
 let app: Awaited<ReturnType<typeof testApp>>["app"];
 beforeAll(async () => {
-  admin = await makeUser("alertadm", { isAdmin: true });
+  admin = await makeUser("alertadm", { adminRole: "admin" });
   app = (await testApp()).app;
 });
 afterAll(async () => {

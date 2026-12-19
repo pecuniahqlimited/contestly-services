@@ -7,6 +7,9 @@
  * 2. Flagged questions (ADR 0020 §8): the voided one and the inappropriate one in the admin's view, each with its
  *    flags and its item in the moderation queue (the host as its subject); the admin dismisses one with a reason.
  * 3. An admin cancels a live party: asked twice, cancelled once, the host's prize released through the worker.
+ * 4. Roles and Contestly (19 Dec 2026): tunde (DEV_ADMIN_HANDLES' first, a super admin) in the admins list, a sim's
+ *    account refused a role, tunde on the Contestly team hosting as Contestly, a cash prize funded from platform money
+ *    within the limits (set, then put back), its cancel refunding it, and the team place put back as it was.
  * Every action is in the admin log with its reason.
  *
  * TEST-ONLY: reads correct answers from Postgres to drive its players. Run with the stack up: npm run sim:admin
@@ -14,9 +17,9 @@
 import { randomBytes } from "node:crypto";
 import { Client, type Room } from "colyseus.js";
 import { eq } from "drizzle-orm";
-import { db, partyQuestions, sql } from "@contestly/db";
+import { db, ensurePlatformBrand, partyQuestions, sql } from "@contestly/db";
 import { MSG, PARTY_ROOM, kobo, type QuestionFormat } from "@contestly/shared";
-import { promoteStart, putBack, RT, api, call, confirmAdults, correctAnswer, failureCount, hostCashPrize, ok, partyBody, partyNetKobo, sleep, waitFor, wrongAnswer } from "./sim-lib.js";
+import { promoteStart, putBack, putBackLater, RT, api, call, confirmAdults, correctAnswer, failureCount, hostCashPrize, ok, partyBody, partyNetKobo, sleep, waitFor, wrongAnswer } from "./sim-lib.js";
 
 const tag = randomBytes(3).toString("hex");
 const ADMIN = "tunde"; // any dev user passes requireAdmin in AUTH_MODE=dev
@@ -170,6 +173,31 @@ try {
   ok(!!refunds && detailB.actions.filter((a: any) => a.action === "party.cancel").length === 1, `the release in its settlement, one logged cancel (${JSON.stringify(detailB.settlement.byType)})`);
   ok((await api(ADMIN, "POST", `/admin/parties/${partyB}/cancel`, { reason: "again" })).status === "cancelled", "asking again later is a no-op");
   for (const r of roomsB) await leave(r);
+
+  // ================================================================ roles and Contestly
+  const admins = await api(ADMIN, "GET", "/admin/admins");
+  ok(admins.admins.some((a: any) => a.handle === ADMIN && a.role === "super_admin") && admins.superAdminCount >= 1, `${ADMIN} is a super admin (run npm run db:dev-admins after migrating)`);
+  const refused = await call(ADMIN, "PUT", `/admin/users/${ids.get(P3)}/role`, { role: "admin", reason: "sim" });
+  ok(refused.status === 409 && (refused.body as any).details?.why === "sim", "a sim's account can't hold a role");
+  await ensurePlatformBrand("sim:admin");
+  const adminId = await userId(ADMIN);
+  const wasOnTeam = (await api(ADMIN, "GET", "/admin/brands/contestly/team")).team.some((m: any) => m.id === adminId);
+  if (!wasOnTeam) {
+    await api(ADMIN, "PUT", `/admin/brands/contestly/team/${adminId}`, { action: "add", reason: "sim: host as Contestly" });
+    putBackLater("the Contestly team", () => api(ADMIN, "PUT", `/admin/brands/contestly/team/${adminId}`, { action: "remove", reason: "sim: put back" }));
+  }
+  const limitsBefore = (await api(ADMIN, "GET", "/admin/official-prizes")).config;
+  await api(ADMIN, "PUT", "/admin/official-prizes", { config: { maxPrizePerPartyKobo: kobo(2_000), monthlyBudgetKobo: kobo(1_000_000) }, reason: "sim: a Contestly prize" });
+  putBackLater("Contestly's prize limits", () => api(ADMIN, "PUT", "/admin/official-prizes", { config: limitsBefore, reason: "sim: put back" }));
+  const asContestly = { person: ADMIN, brand: "contestly" };
+  const over = await call(asContestly, "POST", "/parties", partyBody(`Contestly over ${tag}`, hostCashPrize(kobo(3_000))));
+  ok(over.status === 403 && (over.body as any).details?.limit === "per_party", `over the per-party limit is refused (${JSON.stringify(over.body)})`);
+  const spentBefore = (await api(ADMIN, "GET", "/admin/official-prizes")).spentKobo;
+  const official = await api(asContestly, "POST", "/parties", partyBody(`Contestly cash ${tag}`, hostCashPrize(kobo(1_000))));
+  const view = await api(ADMIN, "GET", "/admin/official-prizes");
+  ok(view.spentKobo === spentBefore + kobo(1_000) && view.parties.some((x: any) => x.id === official.id && x.publishedBy.handle === ADMIN), "funded from platform money, listed with who published it");
+  await api(ADMIN, "POST", `/parties/${official.id}/cancel`, {});
+  ok((await api(ADMIN, "GET", "/admin/official-prizes")).spentKobo === spentBefore, "cancelling gives it back");
 
   // ================================================================ the log
   const log = await api(ADMIN, "GET", `/admin/actions?targetId=${ids.get(WINNER)}`);

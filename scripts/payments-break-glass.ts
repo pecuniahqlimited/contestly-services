@@ -1,5 +1,5 @@
 /**
- * BREAK-GLASS: grant payments.config to an admin straight from the server, when the payments console is
+ * BREAK-GLASS: grant payments.config to an admin (either role: users.admin_role) straight from the server, when the payments console is
  * stuck (fewer than two unbanned config holders, so nobody can confirm a grant). Needs the server and the
  * database; there is no API route for it, by design (ADR 0013, docs/engineering/deploy-notes.md).
  *
@@ -8,7 +8,8 @@
  * Refused (not_stuck) while there are CONFIG_HOLDER_FLOOR or more unbanned holders: the console can grant
  * then. --force grants anyway, and says so in the log and the alert. Logged as the system in admin_actions
  * (with the reason and the OS user) and raised as a critical alert, in one transaction. Granting to
- * someone who already holds it changes nothing.
+ * someone who already holds it changes nothing. Someone without an admin role is refused (not_admin): a super
+ * admin gives the role first, or, with nobody left who can, SUPER_ADMIN_EMAILS and a restart.
  */
 import { userInfo } from "node:os";
 import { sql } from "@contestly/db";

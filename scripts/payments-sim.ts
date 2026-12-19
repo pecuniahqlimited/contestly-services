@@ -107,7 +107,7 @@ const overview = await api(ADMIN, "GET", "/admin/payments");
 ok(overview.providers.configured.includes("mock") && overview.settings.collections === "mock", "overview: mock provider");
 const ADMIN2 = `payadm.${tag}`;
 await api(ADMIN2, "GET", "/me");
-await db.update(users).set({ isAdmin: true }).where(eq(users.handle, ADMIN2));
+await db.update(users).set({ adminRole: "admin" }).where(eq(users.handle, ADMIN2));
 const cfg = (await api(ADMIN, "GET", "/admin/payments/config")).config;
 // Lowering back is one admin (it tightens), so the put-back needs no second admin, even after a failure.
 putBackLater("the payments config", async () => {

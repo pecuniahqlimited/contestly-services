@@ -16,8 +16,9 @@
  * through the two-admin grant, and a banned admin can't be granted any. A banned holder isn't counted, so
  * revoking from one never meets the floor. When the console is stuck anyway (holders left the company,
  * say), `npm run payments:break-glass` grants payments.config from the server, never over the API (ADR
- * 0013). Who is an admin at all (ADMIN_EMAILS) is outside this: whoever controls the environment controls
- * that list.
+ * 0013). Who holds an admin role at all is outside this: a super admin gives it in the console, and
+ * SUPER_ADMIN_EMAILS makes super admins, so whoever controls the environment controls that list. Losing the
+ * role (removed, a ban, a deletion) takes every payments permission with it.
  */
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
@@ -56,7 +57,7 @@ async function holdsIn(tx: Tx, userId: string, permission: PaymentPermission) {
 async function lockAdminTarget(tx: Tx, userId: string) {
   const [target] = await tx.select().from(users).where(eq(users.id, userId)).for("no key update");
   if (!target) throw paymentsError(404, "not_found");
-  if (!target.isAdmin) throw paymentsError(409, "not_admin");
+  if (!target.adminRole) throw paymentsError(409, "not_admin");
   return target;
 }
 
@@ -223,7 +224,7 @@ export async function breakGlassGrantConfig(handle: string, reason: string, osUs
     await lockPermissions(tx);
     const [target] = await tx.select().from(users).where(and(eq(users.handle, handle.replace(/^@/, "").toLowerCase()), liveUser)).for("no key update");
     if (!target) throw paymentsError(404, "not_found", { handle });
-    if (!target.isAdmin) throw paymentsError(409, "not_admin", { handle });
+    if (!target.adminRole) throw paymentsError(409, "not_admin", { handle });
     if (target.bannedAt) throw paymentsError(409, "banned", { handle });
     const before = await currentOf(tx, target.id);
     const holdersBefore = await configHolderCount(tx);

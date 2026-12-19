@@ -20,6 +20,7 @@ import { joinThread, partyThreadId, systemLine } from "./chat.js";
 import { takeSeat } from "./seats.js";
 import { insertPartyQuestions } from "./partyQuestions.js";
 import { devAdminHandles, grantDevAdmins } from "./devAdmins.js";
+import { ensurePlatformBrandIn, PLATFORM_TEAM_ROLE } from "./platformBrand.js";
 
 const uid = (n: number) => `00000000-0000-4000-8000-1000000000${String(n).padStart(2, "0")}`;
 
@@ -82,6 +83,10 @@ await db.transaction(async (tx) => {
 
   // Dev admins: DEV_ADMIN_HANDLES (default tunde) pass requireAdmin with a real sign-in too, holding every payment permission.
   await grantDevAdmins(tx, devAdminHandles());
+  // Contestly, the platform brand (as npm run contestly:brand makes it), with the first dev admin on its team.
+  const { brandId: contestlyId } = await ensurePlatformBrandIn(tx, "db:seed");
+  const firstDevAdmin = by[devAdminHandles()[0]];
+  if (firstDevAdmin) await tx.insert(brandMembers).values({ brandId: contestlyId, userId: firstDevAdmin, role: PLATFORM_TEAM_ROLE }).onConflictDoNothing();
 
   // Corners (ADR 0012): Tunde's and Afrobeats Weekly's unlocked with posts and followers; Kemi close to unlocking.
   await seedCorners(tx, by);
