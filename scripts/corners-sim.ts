@@ -208,7 +208,8 @@ try {
 
   const byName = await api(FAN, "GET", `/corners?q=${encodeURIComponent(`Corner ${tag}`)}`);
   ok(byName.corners.some((x: any) => x.corner.id === cornerId && x.corner.official === false), "corner search finds it by name");
-  ok((await api(null, "GET", `/corners?q=${HOST}`)).corners.some((x: any) => x.corner.id === cornerId), "and by the owner's handle, signed out too");
+  ok((await api(FAN, "GET", `/corners?q=${HOST}`)).corners.some((x: any) => x.corner.id === cornerId), "and by the owner's handle");
+  ok(!(await api(null, "GET", `/corners?q=${HOST}`)).corners.some((x: any) => x.corner.id === cornerId), "a sim's corner never shows to a real person (signed out here)");
   ok((await api(FAN, "GET", `/corners?q=${encodeURIComponent(`Corner ${tag}`)}&lane=${encodeURIComponent(CORNER_LANE)}`)).corners.length === 1, "filtered by its lane");
   ok((await api(FAN, "GET", `/corners?q=${encodeURIComponent(`Corner ${tag}`)}&lane=Tech`)).corners.length === 0, "and not by another");
   const tick = (official: boolean, reason: string) => api(ADMIN, "PUT", `/admin/corners/${cornerId}/official`, { official, reason });
