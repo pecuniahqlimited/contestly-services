@@ -43,6 +43,15 @@ for brands, versioned, never re-asked.
    exist); editing from Me answers the current version. A new question is offered (`hasNewQuestions`),
    never forced.
 6. **Switching who's playing** (person ↔ brand) clears the other set's answers and archetype; lanes stay.
+7. **The lanes question** (added 19 Dec 2026). A third kind, `lanes`, has no options of its own: it lists
+   the lanes the admin's lanes config offers (app_config `lanes`; `GET /onboarding/about` carries them as
+   `lanes`), min 1, no max, at most one per set, placed anywhere by the admin. Lanes that earlier
+   answers in the set add start ticked (`preTickedLanes()` in shared, the app's to run); once it's
+   answered, `users.interests` is exactly the picks there, and other options' lanes only pre-tick. A set
+   without one derives lanes as in 3. Person version 2 (migration 0079) puts it after "Saturday night.
+   Where are you?" ("Pick your lanes", "Pick what you're into"); the brand set has none. People who
+   answered an earlier version aren't asked again; editing from Me starts it from their current lanes.
+   An admin save names offered lanes only (`lane_not_offered`), spelled as the config spells them.
 
 ## Alternatives considered
 

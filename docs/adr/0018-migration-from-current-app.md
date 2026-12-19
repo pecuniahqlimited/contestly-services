@@ -23,7 +23,7 @@ The new app replaces the current one in both stores without a store release: the
 | `restricted` status | as above, from its restrictions |
 | `deactivated` (46, closed by admins) | **banned** accounts (category `legacy_admin_closure`, with the old reason in the admin note). Their cash is still imported, into a frozen wallet as every ban does (ADR 0014); nothing is confiscated |
 | `referral_code`, `referrals` | the code on the account; referrals as attribution records only, no rewards (decided 5 Nov) |
-| 29 corners, follows | corners unlocked as granted (reason "carried over from the current app"); the two official ones flagged as such; follows with alerts off where `muted`; lane, bio, slug; accent mapped to the nearest `CORNER_COLORS` |
+| 29 corners, follows | corners unlocked as granted (reason "carried over from the current app"); `is_official` carried as the official tick (`corners.official`, logged as the system with the reason "official in the current app"); `arena` (The Arena, the retired Payout Challenge's corner) left out with its follows and posts, and listed in the report; follows with alerts off where `muted`; lane, bio, slug; accent mapped to the nearest `CORNER_COLORS` |
 | corner posts (343) | **carried as text posts**, with their original dates, without reactions or replies (decided 8 Nov), so corners don't open empty. Posts that fail the name and safety filter are left out and listed in the report |
 | `device_tokens` (9,029) | `device_tokens` with platform, install id and permission state, so nudges reach people on day one |
 | notification preferences | mapped onto the six nudge toggles, defaulting on |
