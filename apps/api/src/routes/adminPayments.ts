@@ -5,12 +5,14 @@ import {
   PAYMENT_PERMISSIONS, type PaymentPermission, adminFreshCheckResponseSchema, adminPaymentsOverviewSchema, adminPayoutsResponseSchema, adminReconciliationResponseSchema,
   adminTopupsResponseSchema, adminWebhooksResponseSchema, invariantsRunResponseSchema, linkedIssueClearanceResponseSchema, adminPendingQuerySchema, adminPendingResponseSchema, adminFinalizeBodySchema, adminFinalizeResponseSchema, adminPaymentListQuerySchema, adminPaymentPermissionsBodySchema, adminPaymentSettingsBodySchema,
   adminPaymentsConfigBodySchema, adminReasonBodySchema, owedListSchema, owedWaiverSchema, paymentConfigChangeSchema, permissionGrantSchema, invariantAcknowledgmentSchema, acknowledgeBreachBodySchema, paymentSettingsSchema, payoutContradictionSchema, providerCheckSchema,
+  adminWithdrawalBlocksQuerySchema, adminWithdrawalBlocksResponseSchema, withdrawalBlockResponseSchema,
 } from "@contestly/shared";
 import {
   adminVerifyTopup, confirmLinkedIssueClearance, requestLinkedIssueClearance, approvePayout, confirmContradictionResolution, confirmControlChange, confirmFinalization, currentSettings, finalizationsFor, finalizationView, freshCheck,
   listContradictions, listControlChanges, listPayouts, pendingForViewer, listReconciliation, listTopups, listWebhooks, paymentsOverview, permissionsOf, proposeControlChange,
   rejectionSummary, rejectPayout, requestContradictionResolution, requestFinalization, resolveReconItem, runInvariants, setPermissions,
   confirmAcknowledgment, listAcknowledgments, requestAcknowledgment, confirmOwedWaiver, confirmPermissionGrant, listOwed, listOwedWaivers, listPermissionGrants, requestOwedWaiver,
+  confirmWithdrawalBlockClear, listWithdrawalBlocks, requestWithdrawalBlockClear,
 } from "@contestly/payments";
 import { holdsPermission, requirePermission, uuidParam } from "../auth.js";
 import { paymentsDeps } from "../payments.js";
@@ -150,6 +152,25 @@ export async function adminPaymentsRoutes(app: FastifyInstance) {
   app.post("/admin/payments/linked-issue-clearances/:id/confirm", async (req) => {
     const admin = await requirePermission(req, "payments.finalize");
     return linkedIssueClearanceResponseSchema.parse({ clearance: await confirmLinkedIssueClearance(admin.id, uuidParam(req)) });
+  });
+
+  /**
+   * Withdrawal blocks carried over from the old app (ADR 0022): the list, filtered by person, source or status
+   * (not_cleared: open or awaiting a second admin). Clearing one: an admin asks with a reason (202), a different
+   * admin confirms; neither may be the account holder. The person withdraws once none of theirs is left.
+   */
+  app.get("/admin/payments/withdrawal-blocks", async (req) => {
+    await requirePermission(req, "payments.view");
+    return adminWithdrawalBlocksResponseSchema.parse(await listWithdrawalBlocks(adminWithdrawalBlocksQuerySchema.parse(req.query)));
+  });
+  app.post("/admin/payments/withdrawal-blocks/:id/clear", async (req, reply) => {
+    const admin = await requirePermission(req, "payments.finalize");
+    const { reason } = adminReasonBodySchema.parse(req.body);
+    return reply.code(202).send(withdrawalBlockResponseSchema.parse({ block: await requestWithdrawalBlockClear(admin.id, uuidParam(req), reason) }));
+  });
+  app.post("/admin/payments/withdrawal-blocks/:id/confirm", async (req) => {
+    const admin = await requirePermission(req, "payments.finalize");
+    return withdrawalBlockResponseSchema.parse({ block: await confirmWithdrawalBlockClear(admin.id, uuidParam(req)) });
   });
 
   /** Run the invariant checks now (they also run hourly). A breach that repeats alerts and pauses payouts. */

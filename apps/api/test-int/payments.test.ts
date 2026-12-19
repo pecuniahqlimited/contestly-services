@@ -10,11 +10,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { and, count, desc, eq, gte, inArray, like, notInArray, sql as sqlRaw } from "drizzle-orm";
 import {
   accountHasPaymentIssue, devAdminHandles, grantDevAdmins, adminActions, adminBanRequests, linkedIssueClearances, owedWaivers, paymentFinalizations, paymentPermissionGrants, adminAlert, adminAlerts, adminPermissions, afterCommit, archiveAccount, clearExpiredArchives, moneyTransaction, invariantAcknowledgments, cancelIfUnplaceable, db, deletionBlockers, partyPlayers, potBalance, takeSeat, getPaymentsConfig, ledger, ledgerAccounts, ledgerEntries, parties, paymentConfigChanges, paymentReconItems, paymentSettings, paymentWebhookEvents, paymentWebhookRejections,
-  payoutAccounts, payoutContradictions, payouts, setPaymentsConfig, setPhoneConfig, sql, systemActorId, topups, users, type Payout, type Tx, type User,
+  payoutAccounts, payoutContradictions, payouts, withdrawalBlocks, setPaymentsConfig, setPhoneConfig, sql, systemActorId, topups, users, type Payout, type Tx, type User,
 } from "@contestly/db";
 import {
   DEFAULT_PAYMENTS_CONFIG, DEFAULT_PHONE_CONFIG, adminFreshCheckResponseSchema, adminPaymentsOverviewSchema, adminPayoutsResponseSchema, adminPendingResponseSchema, adminReconciliationResponseSchema,
-  adminTopupsResponseSchema, adminWebhooksResponseSchema, kobo, type PaymentsConfig, type PaymentsJob,
+  adminTopupsResponseSchema, adminWebhooksResponseSchema, adminWithdrawalBlocksResponseSchema, kobo, type PaymentsConfig, type PaymentsJob,
 } from "@contestly/shared";
 import {
   addBankAccount, applyOutcome, checkPayout, findBreaches, closeProviders, confirmTopup, createTopup, mockControlsOrNull, pausePayoutsBySystem, processWebhookEvent, reconcileDay,
@@ -1344,6 +1344,54 @@ describe("contradictions: resolved by two admins", () => {
     await db.transaction(async (tx) => archiveAccount(tx, (await tx.select().from(users).where(eq(users.id, second.u.id)))[0], null));
     await db.update(users).set({ phoneHmac: `hmac2-${tag}` }).where(eq(users.id, again.u.id)); // they verify the other account's old number
     await expect(request(await fresh(), again.account.id, kobo(1500))).rejects.toMatchObject({ details: { reason: "linked_payment_issue" } });
+  });
+
+  it("a withdrawal block from the old app holds withdrawals until two admins clear it, one block at a time (ADR 0022)", async () => {
+    const { u, account } = await withdrawer("wblock");
+    const fresh = async () => (await db.select().from(users).where(eq(users.id, u.id)))[0];
+    // TEST-ONLY: what migrate:legacy writes, written straight to the table.
+    const [pnd, hold] = await db.insert(withdrawalBlocks).values([
+      { userId: u.id, source: "legacy_restriction", ref: `r-${tag}`, requiredAction: "identity_verification", note: "Old app: withdrawals held (test)" },
+      { userId: u.id, source: "legacy_payout_hold", ref: `h-${tag}`, note: "Old app: a held withdrawal (test)" },
+    ]).returning();
+    await expect(request(await fresh(), account.id, kobo(1500))).rejects.toMatchObject({ details: { reason: "withdrawal_blocked" } });
+    expect((await app.inject({ method: "GET", url: "/me", headers: as(u) })).json().canWithdraw).toBe(false);
+    // Play is never blocked, and nothing else about them changed: the payments freeze is untouched.
+    expect((await fresh()).withdrawalsFrozenAt).toBeNull();
+
+    const list = await app.inject({ method: "GET", url: `/admin/payments/withdrawal-blocks?userId=${u.id}&status=not_cleared`, headers: as(admin) });
+    expect(list.statusCode).toBe(200);
+    expect(adminWithdrawalBlocksResponseSchema.parse(list.json()).blocks.map((b) => b.id).sort()).toEqual([pnd.id, hold.id].sort());
+
+    const clear = (id: string, who: User, reason = "checked ID with support") => app.inject({ method: "POST", url: `/admin/payments/withdrawal-blocks/${id}/clear`, headers: as(who), payload: { reason } });
+    const confirm = (id: string, who: User) => app.inject({ method: "POST", url: `/admin/payments/withdrawal-blocks/${id}/confirm`, headers: as(who) });
+    expect((await clear(pnd.id, u)).json().error).toBe("admin_only");
+    const asked = await clear(pnd.id, admin);
+    expect([asked.statusCode, asked.json().block.status]).toEqual([202, "awaiting_second_admin"]);
+    expect((await clear(pnd.id, admin2)).json().error).toBe("clearance_pending");
+    // Asking changes nothing for them; the request shows in the second admin's pending list, not the asker's.
+    await expect(request(await fresh(), account.id, kobo(1500))).rejects.toMatchObject({ details: { reason: "withdrawal_blocked" } });
+    const pendingIds = async (who: User) => (await app.inject({ method: "GET", url: "/admin/payments/pending?kind=withdrawal_block_clear", headers: as(who) })).json().pending.map((p: { id: string }) => p.id);
+    expect(await pendingIds(admin)).not.toContain(pnd.id);
+    expect(await pendingIds(admin2)).toContain(pnd.id);
+    expect((await confirm(pnd.id, admin)).json().error).toBe("second_admin_required");
+    // Neither admin may be the account holder.
+    await db.update(users).set({ isAdmin: true }).where(eq(users.id, u.id));
+    await db.insert(adminPermissions).values({ userId: u.id, permission: "payments.finalize" });
+    expect((await confirm(pnd.id, u)).json().error).toBe("own_transaction");
+    expect((await clear(hold.id, u)).json().error).toBe("own_transaction");
+    expect((await confirm(pnd.id, admin2)).json().block).toMatchObject({ status: "cleared", clearedBy: admin2.id, clearRequestedBy: admin.id });
+    expect((await confirm(pnd.id, admin2)).json().error).toBe("clearance_not_pending");
+    expect((await clear(pnd.id, admin)).json().error).toBe("block_cleared");
+    const [log] = await db.select().from(adminActions).where(and(eq(adminActions.targetId, u.id), eq(adminActions.action, "payments.withdrawal_block_cleared")));
+    expect([log.adminUserId, log.reason, (log.after as { requestedBy: string }).requestedBy]).toEqual([admin2.id, "checked ID with support", admin.id]);
+
+    // One block cleared, one left: still blocked. Clearing the last lets them withdraw.
+    await expect(request(await fresh(), account.id, kobo(1500))).rejects.toMatchObject({ details: { reason: "withdrawal_blocked" } });
+    expect((await clear(hold.id, admin)).statusCode).toBe(202);
+    expect((await confirm(hold.id, admin2)).statusCode).toBe(200);
+    expect((await request(await fresh(), account.id, kobo(1500))).payout.status).toBe("requested");
+    expect((await app.inject({ method: "GET", url: `/admin/payments/withdrawal-blocks?userId=${u.id}&status=not_cleared`, headers: as(admin) })).json().blocks).toEqual([]);
   });
 
   it("a deleted account whose contradiction dissolved (the transfer came back) blocks nobody who gets its number", async () => {
