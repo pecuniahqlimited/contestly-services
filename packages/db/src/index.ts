@@ -1,6 +1,7 @@
 export * from "./client.js";
 export * from "./schema.js";
 export * from "./config.js";
+export * from "./lanes.js";
 export * from "./host.js";
 export * from "./mentions.js";
 export * from "./chat.js";

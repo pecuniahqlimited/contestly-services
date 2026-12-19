@@ -28,9 +28,9 @@ QS='[{"question":"Which city is Nigeria'"'"'s capital?","options":["Lagos","Abuj
 IN3=$(date -u -v+3M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "+3 minutes" +%Y-%m-%dT%H:%M:%SZ)
 IN30=$(date -u -v+30M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "+30 minutes" +%Y-%m-%dT%H:%M:%SZ)
 # Entries are off (ADR 0020): a party is free or the host puts up a cash prize, held with the platform fee at creation.
-echo "entry:    $(curl "${H[@]}" -X POST $API/parties -d '{"title":"Smoke entry","category":"General knowledge","questions":'"$QS"',"entryKobo":20000,"maxPlayers":6,"funding":"pooled","split":"winner"}' | j "d['error']")"
-echo "unsafe:   $(curl "${H[@]}" -X POST $API/parties -d '{"title":"Smoke unsafe","category":"General knowledge","questions":[{"question":"Which word is rude?","options":["shit","Abuja","Kano","Ibadan"],"correctIndex":1},{"question":"Second one?","options":["A","B","C","D"],"correctIndex":0},{"question":"Third one?","options":["A","B","C","D"],"correctIndex":0}],"entryKobo":0,"maxPlayers":6,"funding":"pooled","split":"winner"}' | j "d['error'], d['details']")"
-PID=$(curl "${H[@]}" -X POST $API/parties -d '{"title":"Smoke test party","category":"General knowledge","questions":'"$QS"',"funding":"host","prizeKind":"cash","hostPoolKobo":50000,"entryKobo":0,"maxPlayers":6,"split":"70_30","startsAt":"'"$IN3"'"}' | j "d['id']")
+echo "entry:    $(curl "${H[@]}" -X POST $API/parties -d '{"title":"Smoke entry","lanes":["General knowledge"],"questions":'"$QS"',"entryKobo":20000,"maxPlayers":6,"funding":"pooled","split":"winner"}' | j "d['error']")"
+echo "unsafe:   $(curl "${H[@]}" -X POST $API/parties -d '{"title":"Smoke unsafe","lanes":["General knowledge"],"questions":[{"question":"Which word is rude?","options":["shit","Abuja","Kano","Ibadan"],"correctIndex":1},{"question":"Second one?","options":["A","B","C","D"],"correctIndex":0},{"question":"Third one?","options":["A","B","C","D"],"correctIndex":0}],"entryKobo":0,"maxPlayers":6,"funding":"pooled","split":"winner"}' | j "d['error'], d['details']")"
+PID=$(curl "${H[@]}" -X POST $API/parties -d '{"title":"Smoke test party","lanes":["General knowledge"],"questions":'"$QS"',"funding":"host","prizeKind":"cash","hostPoolKobo":50000,"entryKobo":0,"maxPlayers":6,"split":"70_30","startsAt":"'"$IN3"'"}' | j "d['id']")
 echo "created:  $PID"
 echo "host:     $(curl -s -H 'x-dev-user: tunde' -X POST $API/parties/$PID/join)"
 echo "set:      $(curl "${H[@]}" $API/parties/$PID/questions | j "len(d['questions']), [q['correctIndex'] for q in d['questions']]")"
@@ -49,7 +49,7 @@ echo "again:    $(curl -s -H 'x-dev-user: zee' -X POST $API/parties/$PID/leave)"
 echo "host:     $(curl -s -H 'x-dev-user: tunde' -X POST $API/parties/$PID/leave)"
 echo "rejoin:   $(curl -s -H 'x-dev-user: zee' -X POST $API/parties/$PID/join)"
 # The host cancels their own party: the held prize released, a retry answers the same, nobody else may.
-CID=$(curl "${H[@]}" -X POST $API/parties -d '{"title":"Smoke cancel","category":"General knowledge","questions":'"$QS"',"funding":"host","prizeKind":"cash","hostPoolKobo":50000,"entryKobo":0,"maxPlayers":6,"split":"winner","startsAt":"'"$IN30"'"}' | j "d['id']")
+CID=$(curl "${H[@]}" -X POST $API/parties -d '{"title":"Smoke cancel","lanes":["General knowledge"],"questions":'"$QS"',"funding":"host","prizeKind":"cash","hostPoolKobo":50000,"entryKobo":0,"maxPlayers":6,"split":"winner","startsAt":"'"$IN30"'"}' | j "d['id']")
 curl -s -H 'x-dev-user: zee' -X POST $API/parties/$CID/join >/dev/null
 echo "not host: $(curl -s -H 'x-dev-user: zee' -H 'content-type: application/json' -X POST $API/parties/$CID/cancel -d '{}')"
 echo "cancel:   $(curl "${H[@]}" -X POST $API/parties/$CID/cancel -d '{"reason":"smoke"}')"
@@ -60,7 +60,7 @@ TV=$(curl "${H[@]}" $API/party-templates | j "d['version']")
 TID=$(curl "${H[@]}" $API/party-templates | j "d['templates'][0]['id'] if d['templates'] else ''")
 echo "templates: $(curl "${H[@]}" $API/party-templates | j "len(d['templates']), [t['id'] for t in d['templates']]")"
 if [ -n "$TID" ]; then
-  echo "tpl:      $(curl "${H[@]}" -X POST $API/parties -d '{"template":{"id":"'"$TID"'","version":'"$TV"'},"title":"Smoke template","category":"General knowledge","questions":'"$QS"',"entryKobo":0,"maxPlayers":6,"funding":"pooled","split":"winner"}' | j "d['title'], d['coverEmoji'], d['questions']")"
+  echo "tpl:      $(curl "${H[@]}" -X POST $API/parties -d '{"template":{"id":"'"$TID"'","version":'"$TV"'},"title":"Smoke template","lanes":["General knowledge"],"questions":'"$QS"',"entryKobo":0,"maxPlayers":6,"funding":"pooled","split":"winner"}' | j "d['title'], d['coverEmoji'], d['questions']")"
 fi
 echo "climb:    $(curl "${H[@]}" $API/climb | j "d['ladder']['version'], len(d['ladder']['stages']), d['week']['week']")"
 RUN=$(curl "${H[@]}" -X POST $API/climb/runs | j "d['run']['id'], d['round']['type']")

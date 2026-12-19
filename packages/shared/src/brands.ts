@@ -3,7 +3,7 @@
  * profile goes on each request as ACT_AS_HEADER; what each role may do is BRAND_ROLE_CAPABILITIES, the one table.
  */
 import { z } from "zod";
-import { CATEGORIES } from "./categories.js";
+import { laneNameSchema } from "./lanes.js";
 import { handleSchema } from "./accounts.js";
 import { personSchema } from "./person.js";
 import { reasonSchema } from "./admin.js";
@@ -105,7 +105,7 @@ const brandFields = {
   /** The uploaded logo's key (POST /images/uploads, purpose brand_logo, acting as the brand). Null: the emoji shows. */
   logoKey: imageKeySchema.nullable(),
   bio: z.string().trim().max(200).nullable(),
-  lane: z.enum(CATEGORIES).nullable(),
+  lane: laneNameSchema.nullable(),
   siteUrl: urlSchema.nullable(),
   socials: socialsSchema,
   registrationNumber: z.string().trim().max(20).refine((v) => CAC_NUMBER_RE.test(v), "a CAC number: RC, BN or IT and its digits").nullable(),
@@ -146,7 +146,7 @@ export const publicBrandSchema = z.object({
   /** The uploaded logo, as a read URL that works for IMAGE_READ_URL_SECONDS (fetch the brand again for a fresh one). Null: show the emoji. */
   logoUrl: z.string().nullable(),
   bio: z.string().nullable(),
-  lane: z.enum(CATEGORIES).nullable(),
+  lane: z.string().nullable(),
   siteUrl: z.string().nullable(),
   socials: z.record(z.string()),
   isVerified: z.boolean(),

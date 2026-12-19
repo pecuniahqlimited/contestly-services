@@ -81,16 +81,22 @@ describe("partiesTabOrder (interim, until row 7)", () => {
 
 describe("mostlyAbout: a corner's default lane", () => {
   const at = (min: number) => new Date(Date.UTC(2026, 10, 1, 12, min));
+  const offered = ["Football", "Afrobeats", "Maths"];
   it("is the lane most parties were tagged with", () => {
-    expect(mostlyAbout([{ category: "Football", endedAt: at(1) }, { category: "Afrobeats", endedAt: at(2) }, { category: "Football", endedAt: at(3) }])).toBe("Football");
+    expect(mostlyAbout([{ lanes: ["Football"], endedAt: at(1) }, { lanes: ["Afrobeats"], endedAt: at(2) }, { lanes: ["Football"], endedAt: at(3) }], offered)).toBe("Football");
+  });
+  it("counts every lane of every party", () => {
+    expect(mostlyAbout([{ lanes: ["Football", "Afrobeats"], endedAt: at(1) }, { lanes: ["Afrobeats", "Maths"], endedAt: at(2) }, { lanes: ["Football"], endedAt: at(0) }, { lanes: ["Afrobeats"], endedAt: at(0) }], offered)).toBe("Afrobeats");
+    // A lane twice on one party counts once.
+    expect(mostlyAbout([{ lanes: ["Maths", "Maths"], endedAt: at(9) }, { lanes: ["Football"], endedAt: at(1) }, { lanes: ["Football"], endedAt: at(2) }], offered)).toBe("Football");
   });
   it("a tie goes to the lane played most recently", () => {
-    expect(mostlyAbout([{ category: "Football", endedAt: at(5) }, { category: "Afrobeats", endedAt: at(2) }, { category: "Afrobeats", endedAt: at(1) }, { category: "Football", endedAt: at(3) }])).toBe("Football");
-    expect(mostlyAbout([{ category: "Football", endedAt: at(1) }, { category: "Afrobeats", endedAt: at(2) }])).toBe("Afrobeats");
+    expect(mostlyAbout([{ lanes: ["Football"], endedAt: at(5) }, { lanes: ["Afrobeats"], endedAt: at(2) }, { lanes: ["Afrobeats"], endedAt: at(1) }, { lanes: ["Football"], endedAt: at(3) }], offered)).toBe("Football");
+    expect(mostlyAbout([{ lanes: ["Football"], endedAt: at(1) }, { lanes: ["Afrobeats"], endedAt: at(2) }], offered)).toBe("Afrobeats");
   });
-  it("ignores tags that aren't lanes; none at all is null", () => {
-    expect(mostlyAbout([{ category: "Knitting", endedAt: at(1) }, { category: "Knitting", endedAt: at(2) }, { category: "Maths", endedAt: at(0) }])).toBe("Maths");
-    expect(mostlyAbout([])).toBeNull();
-    expect(mostlyAbout([{ category: "Knitting", endedAt: at(1) }])).toBeNull();
+  it("only offered lanes count (not retired or unknown ones); none at all is null", () => {
+    expect(mostlyAbout([{ lanes: ["Knitting"], endedAt: at(1) }, { lanes: ["Knitting"], endedAt: at(2) }, { lanes: ["Maths"], endedAt: at(0) }], offered)).toBe("Maths");
+    expect(mostlyAbout([], offered)).toBeNull();
+    expect(mostlyAbout([{ lanes: ["Knitting"], endedAt: at(1) }, { lanes: [], endedAt: at(2) }], offered)).toBeNull();
   });
 });

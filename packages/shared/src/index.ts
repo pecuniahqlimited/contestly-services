@@ -8,7 +8,7 @@ export * from "./person.js";
 export * from "./climb.js";
 export * from "./climbSettings.js";
 export * from "./climbWords.js";
-export * from "./categories.js";
+export * from "./lanes.js";
 export * from "./accounts.js";
 export * from "./about.js";
 export * from "./admin.js";
@@ -36,7 +36,7 @@ import { profileSocialSchema } from "./social.js";
 import { BRAND_ROLES } from "./brandRoles.js";
 import { CORNER_STATUSES, cornerColorSchema, cornerPostsPageSchema, cornerRefSchema, cornerRegularSchema, cornerViewerCanSchema, cornerViewerSchema, cornerWinnerSchema, hostCornerSchema, yourPeopleFollowingSchema } from "./corners.js";
 import { chatMessageSchema, chatPreviewSchema } from "./chat.js";
-import { CATEGORIES, type Category } from "./categories.js";
+import { MAX_LANE_OTHER_CHARS, MAX_PARTY_LANES, laneNameSchema } from "./lanes.js";
 import { owedSchema } from "./payments.js";
 import { DELETED_HANDLE_PREFIX, GUEST_HANDLE_PREFIX, handleSchema } from "./accounts.js";
 import { MAX_PARTY_QUESTIONS, MIN_PARTY_QUESTIONS, partyQuestionSchema, templateRefSchema } from "./partyQuestions.js";
@@ -166,7 +166,8 @@ export const upsertMeSchema = z.object({
   // Left out = unchanged (the lanes picked in onboarding survive the Name and face screen).
   avatarEmoji: z.string().min(1).max(8).optional(),
   bio: z.string().max(160).optional(),
-  interests: z.array(z.enum(CATEGORIES)).max(10).optional(),
+  /** Lanes, each offered in the lanes config, at most as many as are offered (checked on the server). */
+  interests: z.array(laneNameSchema).max(100).optional(),
 });
 
 /** A new party starts this long after it's created unless the host picks a time. */
@@ -181,10 +182,18 @@ export const startWindowHolds = (startsAt: Date, now = Date.now()) =>
 /** When a party created now starts. */
 export const startsAtFor = (input: { startsAt?: string }, now = Date.now()) => (input.startsAt ? new Date(input.startsAt) : new Date(now + DEFAULT_START_MINUTES * MINUTE_MS));
 
+/** "Something else" (lanes.ts): trimmed, single spaces, 1 to MAX_LANE_OTHER_CHARS. */
+export const laneOtherSchema = z.string().transform((s) => s.trim().replace(/\s+/g, " ")).pipe(z.string().min(1).max(MAX_LANE_OTHER_CHARS));
+
 export const createPartySchema = z.object({
   title: z.string().min(3).max(60),
-  /** The party's lane, picked by hand in About. */
-  category: z.enum(CATEGORIES),
+  /**
+   * The party's lanes, picked by hand in About: 0 to 3 offered lanes (the lanes config; checked on the server), none
+   * twice. A public party needs at least one, or `laneOther`; a private party may have neither.
+   */
+  lanes: z.array(laneNameSchema).max(MAX_PARTY_LANES).default([]),
+  /** "Something else": free text when no lane fits, through the name filter. Kept on the party, shown to admins only. */
+  laneOther: laneOtherSchema.optional(),
   /**
    * Stakes. The ranges (entry, seats, host prize) and the allowed splits are the admin's party limits, checked by
    * checkStakes() on the server; this schema only holds the shape. Amounts are whole naira, in kobo.
@@ -444,7 +453,8 @@ export type PartyStatus = (typeof PARTY_STATUSES)[number];
 export const partyRowSchema = z.object({
   id: z.string().uuid(),
   title: z.string(),
-  category: z.string(),
+  /** Its lanes, as the host picked them (a retired lane stays). Never `laneOther`, which only admins see. */
+  lanes: z.array(z.string()),
   entryKobo: z.number().int(),
   maxPlayers: z.number().int(),
   questionCount: z.number().int(),
@@ -564,7 +574,7 @@ export const joinPartyResponseSchema = z.object({
 export const headToHeadSchema = z.object({ me: z.number().int(), them: z.number().int(), played: z.number().int() });
 
 /** One of someone's finished parties on their profile, with where they placed. */
-export const recentPartySchema = partyRowSchema.pick({ id: true, title: true, category: true, coverColor: true, coverEmoji: true, startsAt: true }).extend({
+export const recentPartySchema = partyRowSchema.pick({ id: true, title: true, lanes: true, coverColor: true, coverEmoji: true, startsAt: true }).extend({
   rank: z.number().int().nullable(),
   playerCount: z.number().int(),
 });

@@ -66,7 +66,7 @@ async function partyDetail(id: string) {
     actionsView({ targetType: "party", targetId: id }),
   ]);
   return adminPartyDetailSchema.parse({
-    party: { ...row, split: p.split, limits: p.limits, questionCount: p.questionCount, questionSeconds: p.questionSeconds, category: p.category },
+    party: { ...row, split: p.split, limits: p.limits, questionCount: p.questionCount, questionSeconds: p.questionSeconds, lanes: p.lanes, laneOther: p.laneOther },
     players: players.map(({ u, pp }) => ({ person: toPerson(u), isGuest: u.isGuest, banned: !!u.bannedAt, joinedAt: pp.joinedAt.toISOString(), score: pp.score, rank: pp.rank, prizeKobo: pp.prizeKobo })),
     questions: {
       total: setRows.length, played: setRows.filter((q) => q.status === "played").length, voided: setRows.filter((q) => q.status === "voided").length, flags: Number(flags.n),

@@ -19,7 +19,7 @@ const edit = (u: User, partyId: string, payload: object) => app.inject({ method:
 
 async function party(host: User, opts: { startsAt?: Date; split?: number[]; funding?: "pooled" | "host"; status?: "open" | "live"; players?: User[] } = {}) {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: "Edit test", category: "General knowledge", entryKobo: 0, maxPlayers: 6,
+    createdByUserId: host.id, title: "Edit test", lanes: ["General knowledge"], entryKobo: 0, maxPlayers: 6,
     funding: opts.funding ?? "pooled", hostPoolKobo: opts.funding === "host" ? 1_000_000 : 0, split: opts.split ?? [100],
     status: opts.status ?? "open", startsAt: opts.startsAt ?? inMinutes(60),
   }).returning();
@@ -92,7 +92,7 @@ describe("quick extend (ADR 0021)", () => {
     const res = await edit(host, p.id, { extendMinutes: 5 });
     expect(res.statusCode, res.body).toBe(200);
     const cfgCap = (await getPartyConfig()).extendCapMinutes;
-    expect(partyEditedSchema.parse(res.json())).toEqual({ maxPlayers: 6, startsAt: new Date(p.startsAt.getTime() + 5 * 60_000).toISOString(), extendLeftMinutes: cfgCap - 5 });
+    expect(partyEditedSchema.parse(res.json())).toEqual({ maxPlayers: 6, startsAt: new Date(p.startsAt.getTime() + 5 * 60_000).toISOString(), extendLeftMinutes: cfgCap - 5, lanes: p.lanes, visibility: p.visibility });
     const [row] = await db.select().from(parties).where(eq(parties.id, p.id));
     expect(row.extendedMinutes).toBe(5);
     const job = await partyQueue().getJob(`start-${p.id}`);

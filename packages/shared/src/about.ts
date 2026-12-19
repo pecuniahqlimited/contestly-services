@@ -3,9 +3,13 @@
  * (person, brand), versioned: every save is a new immutable version and the newest is current. Each
  * option can add lanes and archetype weights; the API derives a person's lanes and archetype from
  * their picks with the functions here, and the admin preview runs the same ones.
+ *
+ * A "lanes" question (19 Dec 2026) has no options of its own: it lists the offered lanes (the lanes config) and takes
+ * at least `min` (1) of them, with no most. The lanes earlier answers in the set add come pre-ticked
+ * (preTickedLanes); once a person answers it, their lanes are exactly what they picked there.
  */
 import { z } from "zod";
-import { CATEGORIES, type Category } from "./categories.js";
+import { MAX_LANE_CHARS, canonicalLane, laneNameSchema } from "./lanes.js";
 
 /** What Home leads with. The list and its order live in code: the order breaks ties, and each one changes Home. */
 export const ARCHETYPES = ["competitor", "host", "grinder", "fan"] as const;
@@ -19,13 +23,6 @@ export const ABOUT_AUDIENCES = ["person", "brand"] as const;
 export type AboutAudience = (typeof ABOUT_AUDIENCES)[number];
 export const aboutAudienceSchema = z.enum(ABOUT_AUDIENCES);
 
-const byLowercase = new Map<string, Category>(CATEGORIES.map((c) => [c.toLowerCase(), c]));
-/** A lane is one of the category tags, matched however it's cased or spaced ("hip  HOP" → "Hip hop"). */
-export const laneSchema = z.preprocess(
-  (v) => (typeof v === "string" ? byLowercase.get(v.trim().replace(/\s+/g, " ").toLowerCase()) ?? v : v),
-  z.enum(CATEGORIES),
-);
-
 const idSchema = z.string().trim().regex(/^[a-z0-9_-]{1,40}$/, "lowercase letters, digits, _ or -");
 const MAX_WEIGHT = 10;
 
@@ -33,22 +30,28 @@ export const aboutOptionSchema = z.object({
   id: idSchema,
   emoji: z.string().trim().min(1).max(16),
   label: z.string().trim().min(1).max(60),
-  lanes: z.array(laneSchema).max(6).optional(),
+  /** Lanes from the lanes config (the API checks they're offered when an admin saves the set). */
+  lanes: z.array(laneNameSchema).max(6).optional(),
   /** Archetype → a small integer. Only known archetypes; summed across a person's picks. */
   weights: z.record(z.string(), z.number().int().min(0).max(MAX_WEIGHT)).optional(),
 });
 export type AboutOption = z.infer<typeof aboutOptionSchema>;
 
+export const ABOUT_QUESTION_KINDS = ["single", "multi", "lanes"] as const;
+export type AboutQuestionKind = (typeof ABOUT_QUESTION_KINDS)[number];
+
 export const aboutQuestionSchema = z.object({
   id: idSchema,
   prompt: z.string().trim().min(1).max(120),
   hint: z.string().trim().max(80).default(""),
-  kind: z.enum(["single", "multi"]),
-  /** Multi only: the fewest picks to go on (default 1). */
+  /** "lanes": no options of its own; it lists the offered lanes. */
+  kind: z.enum(ABOUT_QUESTION_KINDS),
+  /** Multi and lanes: the fewest picks to go on (default 1). */
   min: z.number().int().min(1).optional(),
-  /** Multi only: the most picks allowed (default: all of them). */
+  /** Multi only: the most picks allowed (default: all of them). A lanes question has no most. */
   max: z.number().int().min(1).optional(),
-  options: z.array(aboutOptionSchema).min(2).max(12),
+  /** Single and multi: 2 to 12. A lanes question has none. */
+  options: z.array(aboutOptionSchema).max(12).default([]),
 });
 export type AboutQuestion = z.infer<typeof aboutQuestionSchema>;
 
@@ -58,6 +61,7 @@ const baseConfigSchema = z.object({ questions: z.array(aboutQuestionSchema).min(
 function checkConfig(audience: AboutAudience) {
   return (c: z.infer<typeof baseConfigSchema>, ctx: z.RefinementCtx) => {
     const qIds = new Set<string>();
+    let lanesQuestions = 0;
     c.questions.forEach((q, qi) => {
       const at = (...path: (string | number)[]) => ["questions", qi, ...path];
       if (qIds.has(q.id)) ctx.addIssue({ code: "custom", path: at("id"), message: `question id "${q.id}" is used twice` });
@@ -74,6 +78,13 @@ function checkConfig(audience: AboutAudience) {
         }
       });
       if (q.kind === "single" && (q.min !== undefined || q.max !== undefined)) ctx.addIssue({ code: "custom", path: at("kind"), message: "min and max are for multi questions" });
+      if (q.kind === "lanes") {
+        if (q.options.length) ctx.addIssue({ code: "custom", path: at("options"), message: "a lanes question lists the offered lanes, with no options of its own" });
+        if (q.max !== undefined) ctx.addIssue({ code: "custom", path: at("max"), message: "a lanes question has no most" });
+        if (lanesQuestions++) ctx.addIssue({ code: "custom", path: at("kind"), message: "a set has one lanes question at most" });
+        return;
+      }
+      if (q.options.length < 2) ctx.addIssue({ code: "custom", path: at("options"), message: "a question needs at least 2 options" });
       const { min, max } = pickRange(q);
       if (min > q.options.length) ctx.addIssue({ code: "custom", path: at("min"), message: "min is more than the number of options" });
       if (max < min) ctx.addIssue({ code: "custom", path: at("max"), message: "max is less than min" });
@@ -88,27 +99,34 @@ export const aboutConfigSchemas = {
 export type AboutConfig = z.infer<typeof baseConfigSchema>;
 export const aboutConfigSchemaFor = (audience: AboutAudience) => aboutConfigSchemas[audience];
 
-/** How many picks a question takes: a single is exactly one. */
-export function pickRange(q: Pick<AboutQuestion, "kind" | "min" | "max" | "options">): { min: number; max: number } {
+/** How many picks a question takes: a single is exactly one; a lanes question any number of the offered lanes, from its min. */
+export function pickRange(q: Pick<AboutQuestion, "kind" | "min" | "max" | "options">, offered: readonly string[] = []): { min: number; max: number } {
   if (q.kind === "single") return { min: 1, max: 1 };
+  if (q.kind === "lanes") return { min: q.min ?? 1, max: offered.length };
   return { min: q.min ?? 1, max: Math.min(q.max ?? q.options.length, q.options.length) };
 }
 
-/** { questionId: optionId[] }: a person's picks against one version. */
-export const aboutAnswersSchema = z.record(idSchema, z.array(idSchema).max(12));
+/** { questionId: optionId[] }: a person's picks against one version; a lanes question's picks are lane names. */
+export const aboutAnswersSchema = z.record(idSchema, z.array(z.string().trim().min(1).max(MAX_LANE_CHARS)).max(100));
 export type AboutAnswers = z.infer<typeof aboutAnswersSchema>;
 
 export interface AnswerProblem { questionId: string; problem: "unknown_question" | "unknown_option" | "duplicate_option" | "too_few" | "too_many" }
 
-/** Answers fit a version when every question is answered within its range, with its own options, and nothing else. */
-export function answerProblems(config: AboutConfig, answers: AboutAnswers): AnswerProblem[] {
+/** The ids a question's picks are checked against: its options, or for a lanes question the offered lanes. */
+const choicesOf = (q: AboutQuestion, offered: readonly string[]) => new Set(q.kind === "lanes" ? offered : q.options.map((o) => o.id));
+
+/**
+ * Answers fit a version when every question is answered within its range, with its own options (a lanes question:
+ * the offered lanes), and nothing else.
+ */
+export function answerProblems(config: AboutConfig, answers: AboutAnswers, offered: readonly string[]): AnswerProblem[] {
   const problems: AnswerProblem[] = [];
   const known = new Set(config.questions.map((q) => q.id));
   for (const id of Object.keys(answers)) if (!known.has(id)) problems.push({ questionId: id, problem: "unknown_question" });
   for (const q of config.questions) {
     const picks = answers[q.id] ?? [];
-    const options = new Set(q.options.map((o) => o.id));
-    const { min, max } = pickRange(q);
+    const options = choicesOf(q, offered);
+    const { min, max } = pickRange(q, offered);
     if (picks.some((p) => !options.has(p))) problems.push({ questionId: q.id, problem: "unknown_option" });
     else if (new Set(picks).size !== picks.length) problems.push({ questionId: q.id, problem: "duplicate_option" });
     else if (picks.length < min) problems.push({ questionId: q.id, problem: "too_few" });
@@ -140,26 +158,54 @@ export function scoreArchetype(config: AboutConfig, answers: AboutAnswers): { ar
   return { archetype, totals };
 }
 
-/** The lanes the picks add, each once, in the order first picked. */
-export const lanesFrom = (config: AboutConfig, answers: AboutAnswers): Category[] =>
+/** The lanes the picked options add, each once, in the order first picked. */
+export const lanesFrom = (config: AboutConfig, answers: AboutAnswers): string[] =>
   [...new Set(pickedOptions(config, answers).flatMap((o) => o.lanes ?? []))];
 
-/** What the API stores and the admin preview shows. A brand's archetype is always host. */
+/** The set's lanes question, if it has one. */
+export const lanesQuestionOf = (config: AboutConfig): AboutQuestion | undefined => config.questions.find((q) => q.kind === "lanes");
+
+/**
+ * What a lanes question starts with ticked: the lanes the answers to the questions before it add, offered ones only,
+ * spelled as the list spells them. The app runs this as the person reaches the question; GET /me/onboarding's prefill
+ * carries what they picked last time instead.
+ */
+export function preTickedLanes(config: AboutConfig, answers: AboutAnswers, offered: readonly string[]): string[] {
+  const at = config.questions.findIndex((q) => q.kind === "lanes");
+  const before: AboutConfig = { questions: at < 0 ? config.questions : config.questions.slice(0, at) };
+  return [...new Set(lanesFrom(before, answers).map((l) => canonicalLane(l, offered)).filter((l): l is string => !!l))];
+}
+
+/** A lanes question's picks spelled as the offered list spells them ("hip  HOP" → "Hip hop"); anything else as it came. */
+export function canonicalAnswers(config: AboutConfig, answers: AboutAnswers, offered: readonly string[]): AboutAnswers {
+  const q = lanesQuestionOf(config);
+  if (!q || !answers[q.id]) return answers;
+  return { ...answers, [q.id]: answers[q.id].map((l) => canonicalLane(l, offered) ?? l) };
+}
+
+/**
+ * What the API stores and the admin preview shows. With a lanes question answered, the lanes are exactly what was
+ * picked there; without one, what the picked options add. A brand's archetype is always host.
+ */
 export function deriveAbout(audience: AboutAudience, config: AboutConfig, answers: AboutAnswers) {
   const { archetype, totals } = scoreArchetype(config, answers);
-  return { lanes: lanesFrom(config, answers), archetype: audience === "brand" ? BRAND_ARCHETYPE : archetype, totals };
+  const q = lanesQuestionOf(config);
+  const lanes = q && answers[q.id] ? [...answers[q.id]] : lanesFrom(config, answers);
+  return { lanes, archetype: audience === "brand" ? BRAND_ARCHETYPE : archetype, totals };
 }
 
 /**
  * Editing from Me answers the current version: earlier picks carry over wherever the question and
- * the option ids still exist there. What's left is for the person to fill in.
+ * the option ids still exist there. A lanes question the person never answered (it came after they signed up)
+ * starts from their lanes as they stand, the offered ones. What's left is for the person to fill in.
  */
-export function prefillAnswers(config: AboutConfig, earlier: AboutAnswers | null): AboutAnswers {
+export function prefillAnswers(config: AboutConfig, earlier: AboutAnswers | null, opts: { offered: readonly string[]; lanes: readonly string[] }): AboutAnswers {
   if (!earlier) return {};
   const out: AboutAnswers = {};
   for (const q of config.questions) {
-    const options = new Set(q.options.map((o) => o.id));
-    const kept = (earlier[q.id] ?? []).filter((id) => options.has(id)).slice(0, pickRange(q).max);
+    const options = choicesOf(q, opts.offered);
+    const from = q.kind === "lanes" && !earlier[q.id] ? opts.lanes : earlier[q.id] ?? [];
+    const kept = from.filter((id) => options.has(id)).slice(0, pickRange(q, opts.offered).max);
     if (kept.length) out[q.id] = kept;
   }
   return out;
@@ -174,6 +220,8 @@ export const aboutVersionSchema = z.object({
   version: z.number().int().positive(),
   config: baseConfigSchema,
   createdAt: z.string().datetime(),
+  /** What a lanes question lists: the offered lanes, in order. preTickedLanes() says which start ticked. */
+  lanes: z.array(z.string()),
 });
 export type AboutVersion = z.infer<typeof aboutVersionSchema>;
 

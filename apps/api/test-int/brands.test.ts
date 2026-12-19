@@ -41,7 +41,7 @@ afterAll(async () => {
 });
 
 const call = (opts: InjectOptions) => app.inject(opts);
-const freeParty = (over: Record<string, unknown> = {}) => ({ title: "Brand quiz night", category: "Afrobeats", questions: hostQuestions(), funding: "pooled", entryKobo: 0, maxPlayers: 6, split: "winner", ...over });
+const freeParty = (over: Record<string, unknown> = {}) => ({ title: "Brand quiz night", lanes: ["Afrobeats"], questions: hostQuestions(), funding: "pooled", entryKobo: 0, maxPlayers: 6, split: "winner", ...over });
 const goodsParty = (over: Record<string, unknown> = {}) => freeParty({ funding: "host", prizeKind: "product", places: [{ text: "A branded hoodie" }], maxPlayers: 4, ...over });
 const reload = async (u: { id: string }) => (await db.select().from(users).where(eq(users.id, u.id)))[0];
 const nudgesOf = (userId: string, kind: NudgeKind) => db.select().from(nudges).where(and(eq(nudges.userId, userId), eq(nudges.kind, kind)));

@@ -42,7 +42,7 @@ export interface FoundPerson {
 }
 
 /** What LIKE treats as wildcards, escaped, so a typed % or _ is just a character. */
-const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+export const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 /** users.id, qualified: inside a select's subqueries Drizzle prints a bare "id", which a joined table's own id would take. */
 const userId = sql.raw(`"users"."id"`);

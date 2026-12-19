@@ -5,7 +5,7 @@
  * party made from a template keeps a copy of its name and occasion.
  */
 import { and, eq, isNull, ne } from "drizzle-orm";
-import { cleanName,
+import { checkPartyLanes, cleanName,
   canOfferNonCashPrize, curateHostType, crewMembers, crews, db, getPartyConfig, joinPartyThread, ledger, parties, partyCardLine,
   partyPrizes, prospectiveHost, syncQuestionBank, systemLine, crewThreadId, cashAgeCheck, type Acting, type Party, type Tx, type User,
 } from "@contestly/db";
@@ -42,7 +42,8 @@ async function crewForParty(tx: Tx, crewId: string, userId: string) {
 }
 
 export async function createParty(me: User, input: CreatePartyInput, opts: CreateOptions = {}): Promise<Created> {
-  const body = { ...input, title: await cleanName("partyTitle", input.title) };
+  const [title, { lanes, laneOther }] = await Promise.all([cleanName("partyTitle", input.title), checkPartyLanes(input)]);
+  const body = { ...input, title, lanes, laneOther };
   const startsAt = startsAtFor(body);
   assertQuestionsClean(body.questions);
   // The server decides: the current limits, and whether this host may offer goods (canOfferNonCashPrize, the one place that says).
@@ -73,7 +74,7 @@ export async function createParty(me: User, input: CreatePartyInput, opts: Creat
     // when they make it as a brand.
     if (partyHasPrize(body)) await cashAgeCheck(tx, me);
     const crew = body.crewId ? await crewForParty(tx, body.crewId, me.id) : null;
-    const [p] = await tx.insert(parties).values({ createdByUserId: me.id, brandId, title: body.title, category: body.category, entryKobo: body.entryKobo, maxPlayers: body.maxPlayers, questionCount: body.questions.length, questionSeconds: body.secondsPerQuestion, funding: body.funding, hostPoolKobo: body.hostPoolKobo, feeKobo, prizeKind: body.prizeKind, split: [...SPLITS[body.split].shares], limits: cfg.limits, visibility: body.visibility, coverColor: body.coverColor, coverEmoji: body.coverEmoji, startsAt, crewId: crew?.id, isSim: me.isSim, template, hostRules }).returning();
+    const [p] = await tx.insert(parties).values({ createdByUserId: me.id, brandId, title: body.title, lanes: body.lanes, laneOther: body.laneOther, entryKobo: body.entryKobo, maxPlayers: body.maxPlayers, questionCount: body.questions.length, questionSeconds: body.secondsPerQuestion, funding: body.funding, hostPoolKobo: body.hostPoolKobo, feeKobo, prizeKind: body.prizeKind, split: [...SPLITS[body.split].shares], limits: cfg.limits, visibility: body.visibility, coverColor: body.coverColor, coverEmoji: body.coverEmoji, startsAt, crewId: crew?.id, isSim: me.isSim, template, hostRules }).returning();
     // The host's cash prize and its fee are held now, so they can't be spent elsewhere: the prize paid out by place and
     // the fee taken at settlement, both released if cancelled. Goods move no money: one fulfilment record per winning place.
     if (body.funding === "host" && body.prizeKind === "cash") await ledger.hold(tx, { userId: funder, amountKobo: body.hostPoolKobo + feeKobo, type: "party_fund", refType: "party", refId: p.id, idempotencyKey: `party_fund:${p.id}` });

@@ -1,7 +1,7 @@
 import { pgTable, uuid, text, integer, bigint, real, boolean, timestamp, date, jsonb, primaryKey, uniqueIndex, index, pgEnum, serial, check, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { Gender, StateId } from "@contestly/shared/demographics";
-import { ALERT_SEVERITIES, CREW_ROLES, FEED_KINDS, CHAT_MEMBER_STATES, CHAT_MESSAGE_KINDS, CHAT_THREAD_KINDS, CLIMB_AWARD_STATUSES, CLIMB_RUN_STATUSES, PRIZE_KINDS, type CancelledBy, type CancelReason, type CancelCounts, type ChallengeQuestion, type ClimbLadder, type ClimbWordGame, type AboutAnswers, type AboutConfig, type PartyLimits, FEE_BEARERS, PAYMENT_PERMISSIONS, PAYOUT_STATUSES, TOPUP_STATUSES, CORNER_STATUSES, CORNER_COLORS, type CornerColor, type Category, type CornerUnlockConfig, type NewPlayerExclusion, type NewPlayerStatus, type NewPlayerVia, DEFAULT_TIME_ZONE, type NudgeActor, type NudgeCategory, type NudgeChannel, type NudgeKind, type NudgeSkipReason, type NudgeStatus, HELD_PRIZE_STATUSES, type HeldPrizeEvidence, type HeldPrizeOutcome, type HostWrittenRules, type PartyTemplateCopy, type PartyTemplatesConfig, BRAND_ROLES, BRAND_VERIFICATION_STATUSES, BRAND_INVITE_STATUSES, BRAND_EVENT_KINDS, type BrandEventKind } from "@contestly/shared";
+import { ALERT_SEVERITIES, CREW_ROLES, FEED_KINDS, CHAT_MEMBER_STATES, CHAT_MESSAGE_KINDS, CHAT_THREAD_KINDS, CLIMB_AWARD_STATUSES, CLIMB_RUN_STATUSES, PRIZE_KINDS, type CancelledBy, type CancelReason, type CancelCounts, type ChallengeQuestion, type ClimbLadder, type ClimbWordGame, type AboutAnswers, type AboutConfig, type PartyLimits, FEE_BEARERS, PAYMENT_PERMISSIONS, PAYOUT_STATUSES, TOPUP_STATUSES, CORNER_STATUSES, CORNER_COLORS, type CornerColor, type CornerUnlockConfig, type NewPlayerExclusion, type NewPlayerStatus, type NewPlayerVia, DEFAULT_TIME_ZONE, type NudgeActor, type NudgeCategory, type NudgeChannel, type NudgeKind, type NudgeSkipReason, type NudgeStatus, HELD_PRIZE_STATUSES, type HeldPrizeEvidence, type HeldPrizeOutcome, type HostWrittenRules, type PartyTemplateCopy, type PartyTemplatesConfig, BRAND_ROLES, BRAND_VERIFICATION_STATUSES, BRAND_INVITE_STATUSES, BRAND_EVENT_KINDS, type BrandEventKind } from "@contestly/shared";
 
 export const partyStatus = pgEnum("party_status", ["open", "live", "finished", "cancelled"]);
 export const fundingKind = pgEnum("funding_kind", ["pooled", "host"]);
@@ -285,8 +285,10 @@ export const parties = pgTable("parties", {
    */
   createdByUserId: uuid("created_by_user_id").notNull().references(() => users.id),
   title: text("title").notNull(),
-  /** The party's lane, picked by hand by the host (ADR 0020). */
-  category: text("category").notNull(),
+  /** The party's lanes (0 to 3, from the lanes config), picked by hand by the host; a public party has one or `laneOther`. */
+  lanes: text("lanes").array().notNull().default(sql`'{}'::text[]`),
+  /** "Something else": the host's own words when no lane fits. Admins only (GET /admin/lanes/suggestions); never in a public view. */
+  laneOther: text("lane_other"),
   entryKobo: integer("entry_kobo").notNull().default(0),
   maxPlayers: integer("max_players").notNull(),
   /** How many questions the party plays: its party_questions, kept in step with them (partyQuestions.ts in the API). */
@@ -1414,8 +1416,8 @@ export const corners = pgTable("corners", {
   ownerUserId: uuid("owner_user_id").notNull().unique().references(() => users.id),
   name: text("name").notNull(),
   bio: text("bio"),
-  /** One of the lanes (categories). Follows what the host's parties are mostly about until the owner picks one. */
-  lane: text("lane").$type<Category>(),
+  /** One of the lanes (the lanes config). Follows what the host's parties are mostly about until the owner picks one. */
+  lane: text("lane"),
   /** When the owner picked the lane; null while it's the default from their parties. */
   laneChosenAt: timestamp("lane_chosen_at", { withTimezone: true }),
   /** From the fixed palette (CORNER_COLORS). */
@@ -1440,6 +1442,8 @@ export const corners = pgTable("corners", {
   archivedAt: timestamp("archived_at", { withTimezone: true }),
   /** A sim user's corner (users.is_sim): never suggested to real people. */
   isSim: boolean("is_sim").notNull().default(false),
+  /** The official tick: set by an admin with a reason (PUT /admin/corners/:id/official, logged). Pinned first in suggestions and search. */
+  official: boolean("official").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("corners_status_idx").on(t.status)]);
 
@@ -1716,7 +1720,7 @@ export const brands = pgTable("brands", {
   /** The last rejected logo's note, shown to the team until a new one is sent or one is approved. */
   logoRejectedNote: text("logo_rejected_note"),
   logoRejectedAt: timestamp("logo_rejected_at", { withTimezone: true }),
-  lane: text("lane").$type<Category>(),
+  lane: text("lane"),
   siteUrl: text("site_url"),
   socials: jsonb("socials").$type<Record<string, string>>().notNull().default({}),
   registrationNumber: text("registration_number"),

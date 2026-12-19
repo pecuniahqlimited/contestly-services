@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { and, desc, eq, or, sql } from "drizzle-orm";
-import { canWithdraw, userAgeStatus, cleanName, cleanOptionalName, db, liveUser, playedWith, users, ledger } from "@contestly/db";
+import { canWithdraw, userAgeStatus, checkLanes, cleanName, cleanOptionalName, db, liveUser, playedWith, users, ledger } from "@contestly/db";
 import { addEmailResponseSchema, addPhoneSchema, contactsMatchSchema, emailStartResponseSchema, emailStartSchema, emailVerifySchema, deleteAccountResponseSchema, deleteAccountSchema, deletionStatusSchema, guestNameSchema, upsertMeSchema } from "@contestly/shared";
 import { requireSession, requireUser } from "../auth.js";
 import { httpError } from "../httpError.js";
@@ -10,8 +10,12 @@ import { personColumns } from "../people.js";
 import { publicUser } from "./users.js";
 
 /** Name and face through the name filter (ADR 0014): a slur anywhere is refused; milder words are masked, but refused in a handle. */
-async function cleanProfile<T extends { displayName: string; handle: string; bio?: string }>(body: T): Promise<T> {
-  return { ...body, handle: await cleanName("handle", body.handle), displayName: await cleanName("displayName", body.displayName), bio: await cleanOptionalName("bio", body.bio) };
+/** The name filter on what people see, and lanes as the config spells them: offered ones, none twice, at most as many as are offered. */
+async function cleanProfile<T extends { displayName: string; handle: string; bio?: string; interests?: string[] }>(body: T): Promise<T> {
+  return {
+    ...body, handle: await cleanName("handle", body.handle), displayName: await cleanName("displayName", body.displayName), bio: await cleanOptionalName("bio", body.bio),
+    ...(body.interests ? { interests: await checkLanes(body.interests) } : {}),
+  };
 }
 import { deleteAccount, deletionStatus } from "../accountDeletion.js";
 import { withdrawContext } from "@contestly/payments";

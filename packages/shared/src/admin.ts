@@ -116,7 +116,7 @@ export type AdminAction = z.infer<typeof adminActionSchema>;
 export const adminActionsResponseSchema = z.object({ actions: z.array(adminActionSchema) });
 
 export const adminPartyDetailSchema = z.object({
-  party: adminPartyRowSchema.extend({ split: z.array(z.number().int()), limits: z.unknown(), questionCount: z.number().int(), questionSeconds: z.number().int(), category: z.string() }),
+  party: adminPartyRowSchema.extend({ split: z.array(z.number().int()), limits: z.unknown(), questionCount: z.number().int(), questionSeconds: z.number().int(), lanes: z.array(z.string()), laneOther: z.string().nullable() }),
   players: z.array(z.object({ person: personSchema, isGuest: z.boolean(), banned: z.boolean(), joinedAt: iso, score: z.number().int().nullable(), rank: z.number().int().nullable(), prizeKobo: z.number().int().nullable() })),
   /** The set's counts only, never question content (a voided or inappropriate one is in Flagged questions). */
   questions: z.object({ total: z.number().int(), played: z.number().int(), voided: z.number().int(), flags: z.number().int() }),

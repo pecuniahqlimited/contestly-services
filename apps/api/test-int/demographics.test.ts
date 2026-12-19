@@ -32,13 +32,13 @@ const fund = (u: { id: string }, amountKobo: number) => db.transaction((tx) => l
 
 async function openParty(over: Partial<typeof parties.$inferInsert> = {}): Promise<Party> {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: `Demo ${++n}`, category: "General knowledge", entryKobo: 0, maxPlayers: 10,
+    createdByUserId: host.id, title: `Demo ${++n}`, lanes: ["General knowledge"], entryKobo: 0, maxPlayers: 10,
     funding: "host", hostPoolKobo: 0, prizeKind: "cash", split: [100], startsAt: new Date(Date.now() + 3_600_000), ...over,
   }).returning();
   return giveSet(p);
 }
 const join_ = (u: User, p: Party) => app.inject({ method: "POST", url: `/parties/${p.id}/join`, headers: as(u) });
-const freeBody = (over: Record<string, unknown> = {}) => ({ title: `Night ${tag}`, category: "General knowledge", questions: hostQuestions(), funding: "pooled", entryKobo: 0, maxPlayers: 6, split: "winner", ...over });
+const freeBody = (over: Record<string, unknown> = {}) => ({ title: `Night ${tag}`, lanes: ["General knowledge"], questions: hostQuestions(), funding: "pooled", entryKobo: 0, maxPlayers: 6, split: "winner", ...over });
 
 beforeAll(async () => {
   ({ app } = await testApp());
@@ -86,7 +86,7 @@ describe("GET/PATCH /me/demographics", () => {
   it("skipped in onboarding: asked once more after their first finished party, then never again", async () => {
     const u = await person({ dateOfBirth: null });
     expect((await patchMine(u, { ask: "onboarding" })).json().ask).toBeNull(); // skipped: no party finished yet
-    const [p] = await db.insert(parties).values({ createdByUserId: host.id, title: `Done ${++n}`, category: "General knowledge", entryKobo: 0, maxPlayers: 5, funding: "pooled", split: [100], status: "finished", startsAt: new Date() }).returning();
+    const [p] = await db.insert(parties).values({ createdByUserId: host.id, title: `Done ${++n}`, lanes: ["General knowledge"], entryKobo: 0, maxPlayers: 5, funding: "pooled", split: [100], status: "finished", startsAt: new Date() }).returning();
     await db.insert(partyPlayers).values({ partyId: p.id, userId: u.id });
     expect((await getMine(u)).json().ask).toBe("second");
     expect((await patchMine(u, { ask: "second" })).json().ask).toBeNull();

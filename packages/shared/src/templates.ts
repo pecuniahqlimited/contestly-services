@@ -10,6 +10,7 @@
  */
 import { z } from "zod";
 import { personSchema } from "./person.js";
+import { MAX_PARTY_LANES, laneNameSchema } from "./lanes.js";
 import { MAX_OPTION_CHARS, MAX_PARTY_QUESTIONS, MAX_QUESTION_CHARS, OPTION_COUNT, templateIdSchema as idSchema } from "./partyQuestions.js";
 
 const KOBO_PER_NAIRA = 100;
@@ -40,6 +41,8 @@ export const partyTemplateSchema = z.object({
   pitch: z.string().trim().min(3).max(120),
   /** What it's for, as data (birthday, wedding, …): recommendations and discovery read it. */
   occasion: idSchema,
+  /** The lanes a party made from it starts with (0 to 3, from the lanes config; the API checks they're offered on save). */
+  lanes: z.array(laneNameSchema).max(MAX_PARTY_LANES).default([]),
   /** Hidden templates stay in the config (and in parties made from them) but aren't offered. */
   hidden: z.boolean().default(false),
   /** A sample written for dev and testing (the dev seed's): never offered in production. */
@@ -127,7 +130,8 @@ export const templateCopy = (t: PartyTemplate, version: number): PartyTemplateCo
  * The create-party fields a template fills in when the host leaves them out: its pace and cover. Its questions are
  * the builder's head start; what's published is the host's own list (POST /parties `questions`).
  */
-export const templatePrefill = (t: PartyTemplate) => ({ secondsPerQuestion: t.secondsPerQuestion, coverColor: t.cover.color, coverEmoji: t.cover.emoji });
+/** What a template lays under a party made from it: its pace, cover and lanes (the API keeps only the ones still offered). */
+export const templatePrefill = (t: PartyTemplate) => ({ secondsPerQuestion: t.secondsPerQuestion, coverColor: t.cover.color, coverEmoji: t.cover.emoji, lanes: t.lanes });
 
 /** Why a party's stakes are refused by its host type's caps (checkPrizeCaps). */
 export const PRIZE_CAP_ERRORS = ["curate_entry_above_cap", "curate_prize_above_cap", "curate_pot_above_cap"] as const;
@@ -248,7 +252,7 @@ export const heldPrizeDecisionResponseSchema = z.object({ prize: adminHeldPrizeS
 
 export const DEFAULT_PARTY_TEMPLATES: PartyTemplatesConfig = { rules: DEFAULT_HOST_WRITTEN_RULES, templates: [] };
 
-const SAMPLE = { hidden: false, sample: true } as const;
+const SAMPLE = { hidden: false, sample: true, lanes: [] as string[] };
 export const SAMPLE_PARTY_TEMPLATES: PartyTemplate[] = [
   {
     ...SAMPLE, id: "birthday", name: "Birthday", occasion: "birthday", pitch: "How well does everyone know the birthday star?",
@@ -272,7 +276,7 @@ export const SAMPLE_PARTY_TEMPLATES: PartyTemplate[] = [
     ],
   },
   {
-    ...SAMPLE, id: "game-night", name: "Game night", occasion: "game-night", pitch: "Bragging rights and a few questions only your crew can answer.",
+    ...SAMPLE, id: "game-night", name: "Game night", occasion: "game-night", lanes: ["General knowledge"], pitch: "Bragging rights and a few questions only your crew can answer.",
     cover: { color: "#7B5CFF", emoji: "🎲" }, secondsPerQuestion: 15,
     questions: [
       { question: "Who won the last game night?", options: [] },

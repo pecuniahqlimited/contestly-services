@@ -23,7 +23,7 @@ const ENTRY = kobo(100);
 
 async function party(name: string, startsAt: Date, players: User[], status: "open" | "live" = "open") {
   const [p] = await db.insert(parties).values({
-    createdByUserId: players[0]?.id ?? (await makeUser(`sweephost${name}`)).id, title: `sweep ${name} ${tag}`, category: "General knowledge", maxPlayers: 10,
+    createdByUserId: players[0]?.id ?? (await makeUser(`sweephost${name}`)).id, title: `sweep ${name} ${tag}`, lanes: ["General knowledge"], maxPlayers: 10,
     funding: "pooled", entryKobo: ENTRY, split: [100], status, startsAt,
   }).returning();
   for (const u of players) {

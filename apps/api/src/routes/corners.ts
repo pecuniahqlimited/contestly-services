@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import {
   cornerFollowAlertSchema, cornerFollowersQuerySchema, cornerMuteBodySchema, cornerPageQuerySchema, cornerPostBodySchema, cornerPostDetailSchema, cornerReactionBodySchema, cornerReplyBodySchema,
-  cornerUpdateSchema, followerInviteOptionsSchema, followerInviteQuerySchema, followerInviteResultSchema, followerInviteSchema, suggestedCornersQuerySchema,
+  cornerUpdateSchema, followerInviteOptionsSchema, followerInviteQuerySchema, followerInviteResultSchema, followerInviteSchema, suggestedCornersQuerySchema, cornerSearchQuerySchema,
 } from "@contestly/shared";
 import { askToFollow, followAskOptions } from "@contestly/db";
 import { countSearch } from "../peopleSearch.js";
@@ -10,15 +10,18 @@ import { requireUser, uuidParam } from "../auth.js";
 import { actAsHeader, actor } from "../acting.js";
 import {
   cornerPage, createPost, deletePost, deleteReply, follow, followersPage, mute, mutesOf, myFollows, postDetail, postsPage, progressOf, react, reply, repliesPage, setAlerts, shownCorner,
-  unfollow, unmute, unreact, updateMyCorner, celebrationSeen, suggestedCorners,
+  unfollow, unmute, unreact, updateMyCorner, celebrationSeen, suggestedCorners, searchCorners,
 } from "../corners.js";
 
 const userIdParam = (params: unknown) => z.object({ userId: z.string().uuid() }).parse(params).userId;
 
 /** Corners (ADR 0012): a host's page, follows, the public follower list, posts, reactions, replies and mutes. */
 export async function cornersRoutes(app: FastifyInstance) {
-  /** Corners to follow, for onboarding and Home (interim until row 7): your lanes first, then the most followed. Public. */
+  /** Corners to follow, for onboarding and Home (interim until row 7): official ones, then your lanes, then the most followed. Public. */
   app.get("/corners/suggested", async (req) => suggestedCorners(req.auth?.user, suggestedCornersQuerySchema.parse(req.query ?? {}).limit));
+
+  /** Corner search and the full list (?q=&lane=&cursor=): shown corners, official first, then your lanes, then most followed. Public. */
+  app.get("/corners", async (req) => searchCorners(req.auth?.user, cornerSearchQuerySchema.parse(req.query ?? {})));
 
   /** Up next, winners, this week's Regulars, followers and posts. Public. */
   app.get("/corners/:id", { config: { actAs: "view" } }, async (req) => cornerPage(uuidParam(req), req.auth?.user, actAsHeader(req) ? (await actor(req)).brand : null));

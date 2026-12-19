@@ -11,7 +11,7 @@
  */
 import { PROFANITY } from "./safety.js";
 
-export const NAME_FIELDS = ["handle", "displayName", "bio", "partyTitle", "cornerName", "cornerBio", "crewName"] as const;
+export const NAME_FIELDS = ["handle", "displayName", "bio", "partyTitle", "cornerName", "cornerBio", "crewName", "laneOther"] as const;
 export type NameField = (typeof NAME_FIELDS)[number];
 
 /** Refused wherever they appear. */

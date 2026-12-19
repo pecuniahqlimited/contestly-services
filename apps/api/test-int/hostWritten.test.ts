@@ -36,7 +36,7 @@ const RULES: HostWrittenRules = {
   linkedHoldThresholdKobo: 0, recentBlockDays: 7, newAccountDays: 14, ipWindowHoursBefore: 24, maxAccountsPerIp: 5,
 };
 const BIRTHDAY: PartyTemplate = {
-  id: "test-birthday", name: "Birthday", pitch: "How well do you know the birthday star?", occasion: "birthday", hidden: false, sample: true,
+  id: "test-birthday", name: "Birthday", pitch: "How well do you know the birthday star?", occasion: "birthday", lanes: [], hidden: false, sample: true,
   cover: { color: "#FF5A5F", emoji: "🎂" }, secondsPerQuestion: 25,
   questions: [{ question: "Where was the birthday star born?", options: [] }, { question: "Their favourite food?", options: ["Jollof", "Amala", "Suya", "Egusi"] }, { question: "Their first job?", options: [] }],
 };
@@ -48,7 +48,7 @@ const bonus = async (u: { id: string }) => (await ledger.balances(u.id)).bonusKo
 const hold = async (u: User) => (await db.select().from(ledgerAccounts).where(and(eq(ledgerAccounts.kind, "prize_hold"), eq(ledgerAccounts.scope, u.id))))[0]?.balanceKobo ?? 0;
 const partyRow = async (id: string) => (await db.select().from(parties).where(eq(parties.id, id)))[0];
 const create = (u: User, body: Record<string, unknown>, headers: Record<string, string> = as(u)) => app.inject({ method: "POST", url: "/parties", headers, payload: body });
-const free = (over: Record<string, unknown> = {}) => ({ title: `Ada's 25th ${tag}`, category: "General knowledge", questions: hostQuestions(), funding: "pooled", entryKobo: 0, maxPlayers: 8, split: "winner", ...over });
+const free = (over: Record<string, unknown> = {}) => ({ title: `Ada's 25th ${tag}`, lanes: ["General knowledge"], questions: hostQuestions(), funding: "pooled", entryKobo: 0, maxPlayers: 8, split: "winner", ...over });
 const prized = (prizeKobo: number, over: Record<string, unknown> = {}) => free({ funding: "host", hostPoolKobo: prizeKobo, maxPlayers: 4, ...over });
 const heldIn = (partyId: string) => db.select().from(heldPrizes).where(eq(heldPrizes.partyId, partyId));
 const decide = (kind: "clear" | "reject", id: string, u: User, reason?: string) =>

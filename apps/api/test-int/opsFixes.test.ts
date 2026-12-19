@@ -25,7 +25,7 @@ const startDeps: StartDeps = { emit: async () => undefined, publishLine: async (
 
 async function party(host: User, opts: { startsAt?: Date; players?: User[]; maxPlayers?: number; set?: boolean; status?: "open" | "live" } = {}): Promise<Party> {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: `Ops ${++n}`, category: "General knowledge", entryKobo: 0, maxPlayers: opts.maxPlayers ?? 5,
+    createdByUserId: host.id, title: `Ops ${++n}`, lanes: ["General knowledge"], entryKobo: 0, maxPlayers: opts.maxPlayers ?? 5,
     funding: "pooled", split: [100], status: opts.status ?? "open", startsAt: opts.startsAt ?? inMinutes(60),
   }).returning();
   for (const u of opts.players ?? []) await db.transaction((tx) => takeSeat(tx, p, u.id, 0));

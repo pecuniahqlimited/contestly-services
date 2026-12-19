@@ -24,6 +24,15 @@ New env with this release (ADR 0013): `PAYSTACK_SECRET_KEY` (a `sk_test_…` key
 `PAYMENTS_RETURN_URL`, optionally `PAYMENTS_WEBHOOK_IP_ALLOWLIST`. Staging and production leave
 `PAYMENTS_DEV_TOOLS` unset (and set `NODE_ENV=production` in production).
 
+## 0079 (lanes and the official tick) — stop, migrate, start
+
+0079 replaces `parties.category` with `parties.lanes` (each party's category moved into it) and adds `parties.lane_other`
+and `corners.official`. An old API or worker reads `category` by name and fails on any party read once it's gone. Stop
+the API, realtime and worker instances, run `npm run db:migrate`, and start them on the new code. 0079 also saves a new
+launch-templates version with lanes on the templates that have none (game night, Afrobeats and Nollywood; an admin's
+lanes are left alone) and a new person About you version with the lanes question after "Saturday night" (only where
+that question is still there and the set has room). Both are system changes with a reason, like 0074's.
+
 ## 0076 (rematch removed) — stop, migrate, start
 
 0076 drops `parties.rematch_of` (ADR 0021). An old API or worker reads every party column by name, so it fails

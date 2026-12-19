@@ -35,7 +35,7 @@ const partyJobs = partyQueue();
 
 const idOf = async (h: string) => (await db.select({ id: users.id }).from(users).where(eq(users.handle, h)))[0]?.id;
 const as = (person: string): ActingAs => ({ person, brand: BRAND });
-const free = (over: Record<string, unknown> = {}) => partyBody("Brand sim quiz", { category: "Food", questions: simQuestions(3, "Food night"), visibility: "public", ...over });
+const free = (over: Record<string, unknown> = {}) => partyBody("Brand sim quiz", { lanes: ["Food"], questions: simQuestions(3, "Food night"), visibility: "public", ...over });
 const nudgesFor = async (handle: string, kind: NudgeKind) => db.select().from(nudges).where(and(eq(nudges.userId, (await idOf(handle))!), eq(nudges.kind, kind)));
 
 for (const h of [OWNER, ADMIN, HOST, VIEWER, STRANGER, ...PLAYERS]) await api(h, "GET", "/me");

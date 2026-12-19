@@ -10,6 +10,7 @@ import {
   type CornerCounts, type CornerReach, type CornerUnlockConfig,
 } from "@contestly/shared";
 import { db, type Tx } from "./client.js";
+import { offeredLaneNames } from "./lanes.js";
 import { nudge } from "./nudges/record.js";
 import {
   cornerConfigs, cornerNewPlayers, cornerParties, cornerPartyPlayers, corners, follows, parties, partyAnswers, partyPlayers, userSignals, users, type Corner, type Party,
@@ -78,11 +79,14 @@ export async function cornerOf(q: Conn, ownerUserId: string): Promise<Corner | n
   return row ?? null;
 }
 
-/** The lane a host's finished parties are mostly about (mostlyAbout in shared), or null. */
+/** The offered lane a host's finished parties are mostly about, every lane of each counted (mostlyAbout in shared), or null. */
 export async function defaultLaneOf(q: Conn, hostId: string) {
-  const rows = await q.select({ category: parties.category, endedAt: cornerParties.finishedAt }).from(cornerParties)
-    .innerJoin(parties, eq(parties.id, cornerParties.partyId)).where(eq(cornerParties.hostUserId, hostId));
-  return mostlyAbout(rows);
+  const [rows, offered] = await Promise.all([
+    q.select({ lanes: parties.lanes, endedAt: cornerParties.finishedAt }).from(cornerParties)
+      .innerJoin(parties, eq(parties.id, cornerParties.partyId)).where(eq(cornerParties.hostUserId, hostId)),
+    offeredLaneNames(q),
+  ]);
+  return mostlyAbout(rows, offered);
 }
 
 /** Until its owner picks a lane, a corner's lane follows what their parties are mostly about. */
@@ -371,6 +375,21 @@ export async function restoreCorner(adminUserId: string, cornerId: string, reaso
       before: { status: c.status, revokedByUserId: c.revokedByUserId, revokedAt: c.revokedAt?.toISOString(), revokedReason: c.revokedReason },
       after: { status: after.status },
     });
+    return after;
+  });
+}
+
+/**
+ * The official tick (19 Dec 2026): on or off, with a reason, logged. A ticked corner is pinned first in suggestions and
+ * search; it's still shown only while cornerShown holds. Setting what's already set changes nothing and logs nothing.
+ */
+export async function setCornerOfficial(adminUserId: string, cornerId: string, official: boolean, reason: string): Promise<Corner> {
+  return db.transaction(async (tx) => {
+    const [c] = await tx.select().from(corners).where(eq(corners.id, cornerId)).for("update");
+    if (!c) throw httpError(404, "not_found");
+    if (c.official === official) return c;
+    const [after] = await tx.update(corners).set({ official }).where(eq(corners.id, cornerId)).returning();
+    await recordAdminAction(tx, { adminUserId, action: "corner.official", targetType: "corner", targetId: cornerId, reason, before: { official: c.official }, after: { official } });
     return after;
   });
 }

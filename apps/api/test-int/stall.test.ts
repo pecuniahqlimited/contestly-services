@@ -31,7 +31,7 @@ const at = (base: Date, seconds: number) => new Date(base.getTime() + seconds * 
 /** A live party with seats paid from bonus and cash; liveAt is when it went live. */
 async function liveParty(liveAt: Date, players: User[]) {
   const [p] = await db.insert(parties).values({
-    createdByUserId: players[0].id, title: `Stall ${randomUUID().slice(0, 6)}`, category: "General knowledge", entryKobo: ENTRY, maxPlayers: 10,
+    createdByUserId: players[0].id, title: `Stall ${randomUUID().slice(0, 6)}`, lanes: ["General knowledge"], entryKobo: ENTRY, maxPlayers: 10,
     funding: "pooled", split: [100], status: "live", startsAt: liveAt, liveAt, questionSeconds: QUESTION_SECONDS,
   }).returning();
   for (const [i, u] of players.entries()) {

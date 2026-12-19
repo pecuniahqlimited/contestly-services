@@ -31,7 +31,8 @@ The reason people come to Contestly is the hosts who run good parties. Following
 10. **Parties tab.** Public parties from hosts without a corner still show. Until the recommendation service (row 7) defines ranking, the tab sorts by starting soonest, with parties filling up first.
 11. **Levels.** Unlocking gives level 1. Levels after unlock (thresholds and perks) are admin config, built over time; none ship with perks at launch. Perks will never be money perks.
 12. **Corners are not taken away for inactivity.** A corner that goes quiet drops out of recommendations. A ban removes it, and so can an admin revoking a farmed unlock.
-13. **Migration (row 11b).** The current app's corners (Contestly_HQ, Prince, Chika, August, Sammie) are created already unlocked, with their followers carried over as corner follows.
+13. **Corner search and the official tick** (added 19 Dec 2026). `GET /corners?q=&lane=&cursor=` searches shown corners only (unlocked, not archived, the owner not banned; sims only for sims): `q` is a folded prefix of the corner's name, of a word of it or of the owner's handle, `lane` filters by lane; official corners first, then the caller's lanes, then most followed; 20 a page, with the same rows as suggested plus `official`. `corners.official` is set by an admin only (`PUT /admin/corners/:id/official { official, reason }`, logged as `corner.official`); it's on every corner shape (the page, suggested, search, follows, a party's host corner), and official corners are always shown and pinned first in suggested (reason `official`, followed or not) and in search. It's a mark of who runs the corner (Contestly or a partner), not a level or a perk.
+14. **Migration (row 11b).** The current app's corners (Contestly_HQ, Prince, Chika, August, Sammie) are created already unlocked, with their followers carried over as corner follows.
 
 ## Consequences
 

@@ -3,7 +3,7 @@
  * a party is made from it (its pace and cover; the questions are the host's own). The config is versioned admin
  * data (currentPartyTemplates); a party keeps its own copy of the template's name and occasion.
  */
-import { currentPartyTemplates, partyTemplatesVersion, type PartyTemplatesRow } from "@contestly/db";
+import { currentPartyTemplates, offeredLaneNames, partyTemplatesVersion, type PartyTemplatesRow } from "@contestly/db";
 import { templateCopy, templatePrefill, type HostWrittenRules, type PartyTemplate, type PartyTemplateCopy, type PartyTemplatesResponse, type PartyTemplatesVersion } from "@contestly/shared";
 import { httpError } from "./httpError.js";
 
@@ -39,9 +39,11 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 export async function withTemplate(raw: unknown): Promise<{ body: unknown; copy: PartyTemplateCopy | null }> {
   if (!isObject(raw) || !isObject(raw.template)) return { body: raw, copy: null };
   const ref = { id: String(raw.template.id ?? ""), version: Number(raw.template.version) };
-  const t = await templateAt(ref);
+  const [t, offered] = await Promise.all([templateAt(ref), offeredLaneNames()]);
   const sent = Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== undefined));
-  return { body: { ...templatePrefill(t), ...sent }, copy: templateCopy(t, ref.version) };
+  // A lane retired since the template was saved isn't laid under the party (the host picks again).
+  const prefill = templatePrefill(t);
+  return { body: { ...prefill, lanes: prefill.lanes.filter((l) => offered.includes(l)), ...sent }, copy: templateCopy(t, ref.version) };
 }
 
 /** The prize rules new parties are checked against and keep a copy of. */

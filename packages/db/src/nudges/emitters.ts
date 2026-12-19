@@ -4,7 +4,7 @@
  * jobs or inside the transaction that caused them; times come from the worker's sweeps. All idempotent: a
  * replayed job or a second sweep finds the dedupe key taken.
  */
-import { and, count, desc, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, arrayOverlaps, count, desc, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import {
   CLIMB_TIME_ZONE, PARTY_LEAVE_LOCK_SECONDS, addDays, lagosDay, localClock, mentionedHandles, postsToCorner, type NudgeActor, type NudgeConfig, type NudgeThread,
 } from "@contestly/shared";
@@ -102,7 +102,7 @@ export async function emitPeopleJoined(partyId: string, joinerId: string): Promi
 
 /**
  * Every minute: public parties starting within fillingUpMinutes with fillingUpShare of their seats taken tell
- * people in their lane (not in it already; most recently seen first, up to fillingUpMaxAudience). Once per
+ * people whose lanes overlap the party's (not in it already; most recently seen first, up to fillingUpMaxAudience). Once per
  * party; delivery holds each person to one a day and skips anyone with a party of their own within the hour.
  * A sim's party is only for sim accounts, and a real one only for real accounts.
  */
@@ -121,14 +121,16 @@ export async function emitFillingUp(now = new Date()): Promise<number> {
   });
   let n = 0;
   for (const p of filling) {
-    const audience = await db.select({ id: users.id }).from(users).where(and(
+    if (!p.lanes.length) continue;
+    const audience = await db.select({ id: users.id, interests: users.interests }).from(users).where(and(
       liveUser, isNull(users.bannedAt), eq(users.isGuest, false), eq(users.isSystem, false), eq(users.isSim, p.isSim),
-      sql`${p.category} = any(${users.interests})`, ne(users.id, p.createdByUserId),
+      arrayOverlaps(users.interests, p.lanes), ne(users.id, p.createdByUserId),
       sql`not exists (select 1 from ${partyPlayers} s where s.party_id = ${p.id} and s.user_id = ${users.id})`,
     )).orderBy(sql`${users.lastSeenAt} desc nulls last`).limit(cfg.fillingUpMaxAudience);
     for (const u of audience) {
       const r = await nudge(db, {
-        userId: u.id, kind: "party_filling", data: { partyId: p.id, title: p.title, lane: p.category }, ref: { type: "party", id: p.id },
+        // The push names a lane they share: the party's first one in their lanes.
+        userId: u.id, kind: "party_filling", data: { partyId: p.id, title: p.title, lane: p.lanes.find((l) => u.interests.includes(l))! }, ref: { type: "party", id: p.id },
         dedupeKey: `party_filling:${p.id}`,
       }, now);
       if (r === "recorded") n++;

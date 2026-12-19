@@ -5,8 +5,7 @@
  */
 import { z } from "zod";
 import { personSchema } from "./person.js";
-import { laneSchema } from "./about.js";
-import { CATEGORIES, type Category } from "./categories.js";
+import { laneNameSchema } from "./lanes.js";
 
 export const CORNER_STATUSES = ["locked", "unlocked", "revoked"] as const;
 export type CornerStatus = (typeof CORNER_STATUSES)[number];
@@ -19,18 +18,20 @@ export type CornerColor = (typeof CORNER_COLORS)[number];
 export const cornerColorSchema = z.enum(CORNER_COLORS);
 
 /**
- * A corner's lane until its owner picks one: the lane most of the host's finished parties were tagged with
- * (ties to the most recent), or null when none of them is a lane.
+ * A corner's lane until its owner picks one: the lane most of the host's finished parties were tagged with, every
+ * lane of every party counted (ties to the most recent), among `known` (the offered lanes); null when none is.
  */
-export function mostlyAbout(parties: { category: string; endedAt: Date }[]): Category | null {
-  const tally = new Map<Category, { n: number; last: number }>();
+export function mostlyAbout(parties: { lanes: readonly string[]; endedAt: Date }[], known: readonly string[]): string | null {
+  const offered = new Set(known);
+  const tally = new Map<string, { n: number; last: number }>();
   for (const p of parties) {
-    const lane = (CATEGORIES as readonly string[]).includes(p.category) ? (p.category as Category) : null;
-    if (!lane) continue;
-    const t = tally.get(lane) ?? { n: 0, last: 0 };
-    tally.set(lane, { n: t.n + 1, last: Math.max(t.last, p.endedAt.getTime()) });
+    for (const lane of new Set(p.lanes)) {
+      if (!offered.has(lane)) continue;
+      const t = tally.get(lane) ?? { n: 0, last: 0 };
+      tally.set(lane, { n: t.n + 1, last: Math.max(t.last, p.endedAt.getTime()) });
+    }
   }
-  let best: [Category, { n: number; last: number }] | null = null;
+  let best: [string, { n: number; last: number }] | null = null;
   for (const e of tally) if (!best || e[1].n > best[1].n || (e[1].n === best[1].n && e[1].last > best[1].last)) best = e;
   return best?.[0] ?? null;
 }
@@ -159,13 +160,13 @@ export const cornerMuteBodySchema = z.object({ userId: z.string().uuid() });
 export const cornerUpdateSchema = z.object({
   name: z.string().trim().min(2).max(40).optional(),
   bio: z.string().trim().max(280).nullable().optional(),
-  lane: laneSchema.nullable().optional(),
+  lane: laneNameSchema.nullable().optional(),
   color: cornerColorSchema.optional(),
 });
 export type CornerUpdate = z.infer<typeof cornerUpdateSchema>;
 /** What PATCH /me/corner answers. `laneChosen`: the owner picked the lane (false: it follows their parties). */
 export const myCornerSchema = z.object({
-  id: z.string().uuid(), name: z.string(), bio: z.string().nullable(), lane: z.enum(CATEGORIES).nullable(), laneChosen: z.boolean(), color: cornerColorSchema,
+  id: z.string().uuid(), name: z.string(), bio: z.string().nullable(), lane: z.string().nullable(), laneChosen: z.boolean(), color: cornerColorSchema,
 });
 export const cornerFollowAlertSchema = z.object({ notify: z.boolean() });
 
@@ -203,7 +204,9 @@ export const POST_REPLIES_INLINE = 3;
 /** A corner as a card, a profile or a party shows it. Only unlocked corners of hosts in good standing are ever shown. */
 export const cornerRefSchema = z.object({
   id: z.string().uuid(), name: z.string(), owner: personSchema, level: z.number().int(), followerCount: z.number().int(),
-  lane: z.enum(CATEGORIES).nullable(), color: cornerColorSchema,
+  lane: z.string().nullable(), color: cornerColorSchema,
+  /** The official tick, set by an admin (PUT /admin/corners/:id/official). */
+  official: z.boolean(),
 });
 export type CornerRef = z.infer<typeof cornerRefSchema>;
 /** The viewer and a corner: following it (with party alerts on or off). All false signed out. */
@@ -216,7 +219,7 @@ export const cornerViewerSchema = z.object({ following: z.boolean(), notify: z.b
 export const cornerViewerCanSchema = z.object({ follow: z.boolean(), post: z.boolean(), manage: z.boolean() });
 export type CornerViewerCan = z.infer<typeof cornerViewerCanSchema>;
 /** On a profile and in a party's lobby: the host's corner, if they have one (its colour and lane to dress the link), and whether the viewer follows it. */
-export const hostCornerSchema = cornerRefSchema.pick({ id: true, name: true, color: true, lane: true }).extend({ following: z.boolean() });
+export const hostCornerSchema = cornerRefSchema.pick({ id: true, name: true, color: true, lane: true, official: true }).extend({ following: z.boolean() });
 /** POST/DELETE/PATCH /corners/:id/follow. */
 export const cornerFollowStateSchema = cornerViewerSchema.extend({ followerCount: z.number().int() });
 
@@ -234,18 +237,41 @@ export const cornerFollowersPageSchema = z.object({
 export const cornerFollowersQuerySchema = z.object({ before: z.string().max(100).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
 
 /**
- * GET /corners/suggested (interim until recommendations, row 7): unlocked corners in the viewer's lanes, most
- * followed first, then the most-followed others, never one they follow or their own; if that leaves none
- * (they follow every corner), the most followed anyway. Empty only when no corner is unlocked at all.
- * `reason` is why it's there, for the UI to say ("Football, your lane" / "popular").
+ * GET /corners/suggested (interim until recommendations, row 7): official corners first, always (followed or not),
+ * then unlocked corners in the viewer's lanes, most followed first, then the most-followed others, never one they
+ * follow or their own; if that leaves none (they follow every corner), the most followed anyway. Empty only when no
+ * corner is unlocked at all. `reason` is why it's there, for the UI to say ("Official" / "Football, your lane" / "popular").
  */
-export const CORNER_SUGGESTION_REASONS = ["your_lane", "popular"] as const;
+export const CORNER_SUGGESTION_REASONS = ["official", "your_lane", "popular"] as const;
+export type CornerSuggestionReason = (typeof CORNER_SUGGESTION_REASONS)[number];
 export const SUGGESTED_CORNERS_DEFAULT = 10;
 export const suggestedCornersQuerySchema = z.object({ limit: z.coerce.number().int().min(1).max(30).default(SUGGESTED_CORNERS_DEFAULT) });
 export const suggestedCornersSchema = z.object({
   corners: z.array(z.object({ corner: cornerRefSchema, reason: z.enum(CORNER_SUGGESTION_REASONS), following: z.boolean() })),
 });
 export type SuggestedCorners = z.infer<typeof suggestedCornersSchema>;
+
+/**
+ * GET /corners?q=&lane=&cursor= (ADR 0012, 19 Dec 2026): every shown corner, a page at a time. `q` matches the start of
+ * the corner's name or a word of it, or of the owner's handle, folded like people search; `lane` keeps one lane's.
+ * Official first, then corners in the viewer's lanes, then most followed. Each row as suggestions carry it.
+ */
+export const CORNER_SEARCH_PAGE = 20;
+export const cornerSearchQuerySchema = z.object({
+  q: z.string().trim().max(40).optional(),
+  lane: z.string().trim().max(30).optional(),
+  cursor: z.string().regex(/^\d{1,6}$/).optional(),
+});
+export const cornerSearchSchema = z.object({
+  corners: suggestedCornersSchema.shape.corners,
+  /** Pass back as `cursor` for the next page; null on the last. */
+  cursor: z.string().nullable(),
+});
+export type CornerSearch = z.infer<typeof cornerSearchSchema>;
+
+/** PUT /admin/corners/:id/official: the tick on or off, with a reason (logged). */
+export const adminCornerOfficialSchema = z.object({ official: z.boolean(), reason: z.string().trim().min(3).max(500) });
+export const adminCornerOfficialViewSchema = z.object({ cornerId: z.string().uuid(), official: z.boolean() });
 
 /** GET /me/follows: the corners you follow, newest first. */
 export const myFollowsSchema = z.array(z.object({ corner: cornerRefSchema, notify: z.boolean(), followedAt: z.string().datetime() }));
@@ -283,7 +309,7 @@ export const cornerProgressSchema = z.object({
     celebrationSeenAt: z.string().datetime().nullable(),
     /** When an admin granted it (ADR 0012 §4), else null: word the celebration around the grant, not the stats. Who and why stay admin-only. */
     grantedAt: z.string().datetime().nullable(),
-    lane: z.enum(CATEGORIES).nullable(), laneChosen: z.boolean(), color: cornerColorSchema,
+    lane: z.string().nullable(), laneChosen: z.boolean(), color: cornerColorSchema,
   }).nullable(),
   config: cornerUnlockConfigSchema.extend({ version: z.number().int() }),
   thresholds: z.object({ partiesHosted: cornerThresholdSchema, distinctPlayers: cornerThresholdSchema, newPlayers: cornerThresholdSchema }),

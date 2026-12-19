@@ -36,7 +36,7 @@ const inHour = () => new Date(Date.now() + 3_600_000);
 
 async function party(host: User, opts: { entryKobo?: number; visibility?: "public" | "private" } = {}) {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: "Safety test", category: "General knowledge", entryKobo: opts.entryKobo ?? 0,
+    createdByUserId: host.id, title: "Safety test", lanes: ["General knowledge"], entryKobo: opts.entryKobo ?? 0,
     maxPlayers: 10, funding: "pooled", split: [100], status: "open", startsAt: inHour(), visibility: opts.visibility ?? "public",
   }).returning();
   await joinPartyThread(db, p.id, host.id);
@@ -568,7 +568,7 @@ describe("the name filter", () => {
     expect((await me({ displayName: "omo ale" })).json().error).toBe("name_not_allowed");
     const masked = (await me({ displayName: "Mumu Tolu", bio: "no werey here" })).json();
     expect(masked).toMatchObject({ displayName: "M*** Tolu", bio: "no w**** here" });
-    const created = await app.inject({ method: "POST", url: "/parties", headers: as(u), payload: { title: "Shege night", category: "General knowledge", questions: hostQuestions(), maxPlayers: 4, entryKobo: 0, funding: "pooled", split: "winner" } });
+    const created = await app.inject({ method: "POST", url: "/parties", headers: as(u), payload: { title: "Shege night", lanes: ["General knowledge"], questions: hostQuestions(), maxPlayers: 4, entryKobo: 0, funding: "pooled", split: "winner" } });
     expect(created.json().error).toBe("name_not_allowed");
     expect((await app.inject({ method: "POST", url: "/crews", headers: as(u), payload: { name: "Nyamiri squad" } })).json().error).toBe("name_not_allowed");
     const c = await unlockedCorner(u);

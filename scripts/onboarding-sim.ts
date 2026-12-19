@@ -16,7 +16,7 @@ import { isDeepStrictEqual as same } from "node:util";
 import { eq, desc } from "drizzle-orm";
 import { climbAwards, db, emailSends, sql, users } from "@contestly/db";
 import { makeRedis } from "@contestly/queue";
-import { SIGN_UP_REQUIRED, aboutVersionSchema, kobo, phoneHash, type AboutConfig, type AboutVersion } from "@contestly/shared";
+import { SIGN_UP_REQUIRED, aboutVersionSchema, kobo, phoneHash, preTickedLanes, type AboutConfig, type AboutVersion } from "@contestly/shared";
 import { API, api, call, simHeaders, failureCount, hostCashPrize, ok, partyBody, putBack, putBackLater, sleep } from "./sim-lib.js";
 
 const EMULATOR = process.env.FIREBASE_AUTH_EMULATOR_HOST;
@@ -233,6 +233,21 @@ try {
   ok(chiState.aboutVersion === next.version && chiState.archetype === "fan", "with the new version's answers and archetype");
   const oldAnswersNewGuest = await answerAbout(await anonymous(), person.version, { saturday: ["quiz"], rather: ["beat"] });
   ok(oldAnswersNewGuest.status === 200 && oldAnswersNewGuest.body.aboutVersion === person.version, "answers against the version a client was shown still save (it was current when they saw it)");
+
+  console.log("\n==== the lanes question: the picks there are the lanes ====");
+  const withLanes = await saveSet("person", { questions: [
+    next.config.questions[0],
+    { id: "lanes", prompt: "Pick your lanes", hint: "Pick what you're into", kind: "lanes", min: 1, options: [] },
+    ...next.config.questions.slice(1),
+  ] }, `sim:onboarding ${tag}: the lanes question`);
+  const lanesSet = await aboutSet("person");
+  ok(lanesSet.version === withLanes.version && lanesSet.lanes.includes("Football") && same(lanesSet.lanes, (await (await fetch(`${API}/config`)).json()).lanes), "the set lists the offered lanes for its lanes question");
+  ok(same(preTickedLanes(lanesSet.config, { saturday: ["match", "afrobeats"] }, lanesSet.lanes), ["Football", "Afrobeats", "Hip hop"]), "earlier picks pre-tick their lanes");
+  const eze = await anonymous();
+  const ezePicks = await answerAbout(eze, lanesSet.version, { saturday: ["match", "afrobeats"], lanes: ["Football", "Tech"], rather: ["beat"], when: ["late"] });
+  ok(ezePicks.status === 200 && same(ezePicks.body.lanes, ["Football", "Tech"]), `the lanes are exactly the picks (${ezePicks.body.lanes})`);
+  ok((await answerAbout(eze, lanesSet.version, { saturday: ["match"], lanes: [], rather: ["beat"], when: ["late"] })).status === 422, "at least one lane");
+  ok(!(await http(adaMember, "GET", "/me/onboarding")).body.answered.answers.lanes, "people who answered before it aren't asked again: their answers stay as they were");
 
   console.log("\n==== a brand answers the brand set, and is always host ====");
   const brandSet = await aboutSet("brand");

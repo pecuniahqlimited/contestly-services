@@ -22,7 +22,7 @@ const contact = (a: User, b: User) => db.insert(contactMatches).values({ userId:
 /** A finished party written straight to the database, with these seats and ranks. */
 async function finishedParty(host: User, seats: [User, number][], over: Partial<typeof parties.$inferInsert> = {}): Promise<Party> {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: "Test party", category: "General knowledge", entryKobo: 0, maxPlayers: 10,
+    createdByUserId: host.id, title: "Test party", lanes: ["General knowledge"], entryKobo: 0, maxPlayers: 10,
     funding: "pooled", split: [100], status: "finished", startsAt: new Date(), endedAt: new Date(), ...over,
   }).returning();
   for (const [u, rank] of seats) await db.insert(partyPlayers).values({ partyId: p.id, userId: u.id, rank, score: 100 - rank });

@@ -57,8 +57,8 @@ export const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60
 
 // ---- host-written questions and parties (ADR 0020) ------------------------------------------
 
-/** The lane the sims' parties take (POST /parties needs one, picked by hand). */
-export const SIM_CATEGORY = "General knowledge";
+/** The lane the sims' parties take (a public party needs one, picked by hand). */
+export const SIM_LANE = "General knowledge";
 const SIM_FACTS: [string, string[], number][] = [
   ["Which city is Nigeria's capital?", ["Lagos", "Abuja", "Kano", "Ibadan"], 1],
   ["Which river joins the Niger at Lokoja?", ["Benue", "Ogun", "Cross", "Kaduna"], 0],
@@ -89,7 +89,7 @@ export function simQuestions(n = 3, topic?: string): PartyQuestion[] {
  * replaces any field (the stakes, the seats, the questions…).
  */
 export const partyBody = <T extends Record<string, unknown>>(title: string, over: T = {} as T) => ({
-  title, category: SIM_CATEGORY, questions: simQuestions(3), secondsPerQuestion: 5, maxPlayers: 6,
+  title, lanes: [SIM_LANE], questions: simQuestions(3), secondsPerQuestion: 5, maxPlayers: 6,
   funding: "pooled", entryKobo: 0, split: "winner", visibility: "private", startsAt: inMinutes(30), ...over,
 });
 /** The stakes of a host-funded cash prize (ADR 0020): free to enter, the host's prize (plus the fee) held at creation. */

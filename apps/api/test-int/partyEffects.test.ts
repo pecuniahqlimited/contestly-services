@@ -48,7 +48,7 @@ const systemLines = async (partyId: string) => db.select({ id: chatMessages.id, 
 async function party(status: "open" | "live", players: User[], extra: Partial<typeof parties.$inferInsert> = {}): Promise<Party> {
   const host = players[0] ?? (await makeUser(`fxhost${++n}`));
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: `effects ${++n} ${tag}`, category: "General knowledge", maxPlayers: 10,
+    createdByUserId: host.id, title: `effects ${++n} ${tag}`, lanes: ["General knowledge"], maxPlayers: 10,
     funding: "pooled", entryKobo: ENTRY, split: [100], status, startsAt: new Date(Date.now() - 60_000),
     ...(status === "live" ? { liveAt: new Date() } : {}), ...extra,
   }).returning();

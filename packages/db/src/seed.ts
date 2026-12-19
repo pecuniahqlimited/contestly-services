@@ -96,10 +96,10 @@ await db.transaction(async (tx) => {
   const limits = DEFAULT_PARTY_CONFIG.limits;
   const common = { limits, visibility: "public" as const, questionCount: 3, questionSeconds: 15, prizeKind: "cash" as "cash" | "product" };
   const demoParties = [
-    { ...common, id: randomUUID(), createdByUserId: by["funmi"], brandId: by["afrobeatsweekly"], title: "Afrobeats 2010s throwback", category: "Afrobeats", entryKobo: 0, maxPlayers: 10, funding: "pooled" as const, hostPoolKobo: 0, split: split("60_30_10"), coverColor: "#7B5CFF", coverEmoji: "🎶", startsAt: soon(15) },
-    { ...common, id: randomUUID(), createdByUserId: by["tunde"], brandId: null, title: "Friday night football", category: "Football", entryKobo: 0, maxPlayers: 6, funding: "pooled" as const, hostPoolKobo: 0, split: split("70_30"), coverColor: "#0FA97A", coverEmoji: "⚽", startsAt: soon(30) },
-    { ...common, id: randomUUID(), createdByUserId: by["chidi"], brandId: by["jollofrepublic"], title: "Jollof Republic lunch break", category: "Food", entryKobo: 0, maxPlayers: 50, funding: "host" as const, hostPoolKobo: kobo(20_000), split: split("60_30_10"), coverColor: "#FF8A3D", coverEmoji: "🍛", startsAt: soon(60) },
-    { ...common, id: randomUUID(), createdByUserId: by["funmi"], brandId: by["afrobeatsweekly"], title: "Afrobeats Weekly giveaway", category: "Afrobeats", entryKobo: 0, maxPlayers: 30, funding: "host" as const, hostPoolKobo: 0, prizeKind: "product" as const, split: split("60_30_10"), coverColor: "#E8467C", coverEmoji: "🎧", startsAt: soon(90) },
+    { ...common, id: randomUUID(), createdByUserId: by["funmi"], brandId: by["afrobeatsweekly"], title: "Afrobeats 2010s throwback", lanes: ["Afrobeats"], entryKobo: 0, maxPlayers: 10, funding: "pooled" as const, hostPoolKobo: 0, split: split("60_30_10"), coverColor: "#7B5CFF", coverEmoji: "🎶", startsAt: soon(15) },
+    { ...common, id: randomUUID(), createdByUserId: by["tunde"], brandId: null, title: "Friday night football", lanes: ["Football"], entryKobo: 0, maxPlayers: 6, funding: "pooled" as const, hostPoolKobo: 0, split: split("70_30"), coverColor: "#0FA97A", coverEmoji: "⚽", startsAt: soon(30) },
+    { ...common, id: randomUUID(), createdByUserId: by["chidi"], brandId: by["jollofrepublic"], title: "Jollof Republic lunch break", lanes: ["Food"], entryKobo: 0, maxPlayers: 50, funding: "host" as const, hostPoolKobo: kobo(20_000), split: split("60_30_10"), coverColor: "#FF8A3D", coverEmoji: "🍛", startsAt: soon(60) },
+    { ...common, id: randomUUID(), createdByUserId: by["funmi"], brandId: by["afrobeatsweekly"], title: "Afrobeats Weekly giveaway", lanes: ["Afrobeats"], entryKobo: 0, maxPlayers: 30, funding: "host" as const, hostPoolKobo: 0, prizeKind: "product" as const, split: split("60_30_10"), coverColor: "#E8467C", coverEmoji: "🎧", startsAt: soon(90) },
   ];
   const [afro, football, jollof, giveaway] = demoParties;
   await tx.insert(parties).values(demoParties);

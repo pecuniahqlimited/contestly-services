@@ -37,7 +37,7 @@ async function headToHeadWith(meId: string, themId: string) {
 
 async function recentParties(userId: string, viewerId: string | undefined) {
   const rows = await db.select({
-    id: parties.id, title: parties.title, category: parties.category, coverColor: parties.coverColor, coverEmoji: parties.coverEmoji, startsAt: parties.startsAt,
+    id: parties.id, title: parties.title, lanes: parties.lanes, coverColor: parties.coverColor, coverEmoji: parties.coverEmoji, startsAt: parties.startsAt,
     rank: partyPlayers.rank, playerCount: sql<number>`(select count(*) from ${partyPlayers} pc where pc.party_id = ${parties.id})`,
   }).from(partyPlayers).innerJoin(parties, eq(parties.id, partyPlayers.partyId))
     .where(and(finishedSeatOf(userId), visibleTo(viewerId)))
