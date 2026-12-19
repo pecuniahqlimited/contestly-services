@@ -3,6 +3,7 @@
  * brand_members, exactly one owner. Every change is a brand_events row in the same transaction. What a role may do
  * is brandRoleCan() in shared; assertBrandCan() is the one check every brand action goes through.
  */
+import { checkLane } from "../lanes.js";
 import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
   BRAND_MAX_TEAM, BRAND_ROLE_FORBIDDEN, NOT_A_MEMBER, OWNER_MUST_HAND_OVER, brandRoleCan, normaliseCac, partyHasPrize,
@@ -92,14 +93,14 @@ function assertCanCreate(person: User) {
  */
 export async function createBrand(person: User, input: CreateBrandInput): Promise<{ account: User; brand: Brand }> {
   assertCanCreate(person);
-  const [name, handle, bio] = await Promise.all([cleanName("displayName", input.name), cleanName("handle", input.handle), cleanOptionalName("bio", input.bio ?? null)]);
+  const [name, handle, bio, lane] = await Promise.all([cleanName("displayName", input.name), cleanName("handle", input.handle), cleanOptionalName("bio", input.bio ?? null), checkLane(input.lane ?? null)]);
   try {
     return await db.transaction(async (tx) => {
       const [account] = await tx.insert(users).values({
-        handle, displayName: name, avatarEmoji: input.logoEmoji, bio, isBrand: true, who: "brand", interests: input.lane ? [input.lane] : [], isSim: person.isSim,
+        handle, displayName: name, avatarEmoji: input.logoEmoji, bio, isBrand: true, who: "brand", interests: lane ? [lane] : [], isSim: person.isSim,
       }).returning();
       const [brand] = await tx.insert(brands).values({
-        id: account.id, lane: input.lane ?? null, siteUrl: input.siteUrl ?? null, socials: input.socials ?? {},
+        id: account.id, lane, siteUrl: input.siteUrl ?? null, socials: input.socials ?? {},
         registrationNumber: input.registrationNumber ? normaliseCac(input.registrationNumber) : null, cashPrizes: input.cashPrizes, createdByUserId: person.id,
       }).returning();
       await tx.insert(brandMembers).values({ brandId: account.id, userId: person.id, role: "owner" });
@@ -161,9 +162,10 @@ export async function updateBrand(brandId: string, person: User, input: UpdateBr
   if (input.name !== undefined) account.displayName = await cleanName("displayName", input.name);
   if (input.logoEmoji !== undefined) account.avatarEmoji = input.logoEmoji;
   if (input.bio !== undefined) account.bio = await cleanOptionalName("bio", input.bio);
-  if (input.lane !== undefined) account.interests = input.lane ? [input.lane] : [];
+  const lane = input.lane !== undefined ? await checkLane(input.lane) : undefined;
+  if (lane !== undefined) account.interests = lane ? [lane] : [];
   const row: Partial<typeof brands.$inferInsert> = {};
-  if (input.lane !== undefined) row.lane = input.lane;
+  if (lane !== undefined) row.lane = lane;
   if (input.siteUrl !== undefined) row.siteUrl = input.siteUrl;
   if (input.socials !== undefined) row.socials = input.socials;
   if (input.registrationNumber !== undefined) row.registrationNumber = input.registrationNumber ? normaliseCac(input.registrationNumber) : null;

@@ -86,7 +86,7 @@
       ]
     },
     {
-      "id": "game-night", "name": "Game night", "occasion": "game-night",
+      "id": "game-night", "name": "Game night", "occasion": "game-night", "lanes": ["General knowledge"],
       "pitch": "Naija general knowledge for the whole room.",
       "cover": { "color": "#7B5CFF", "emoji": "🎲" }, "secondsPerQuestion": 12,
       "questions": [
@@ -154,7 +154,7 @@
       ]
     },
     {
-      "id": "afrobeats-nollywood", "name": "Afrobeats & Nollywood", "occasion": "music-film",
+      "id": "afrobeats-nollywood", "name": "Afrobeats & Nollywood", "occasion": "music-film", "lanes": ["Afrobeats", "Nollywood"],
       "pitch": "Music and movie night: prove you know the culture.",
       "cover": { "color": "#F2994A", "emoji": "🎶" }, "secondsPerQuestion": 12,
       "questions": [

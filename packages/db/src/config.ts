@@ -2,7 +2,7 @@ import { and, desc, eq } from "drizzle-orm";
 import type { z } from "zod";
 import { challengeConfigSchema, DEFAULT_CHALLENGE_CONFIG, signInConfigSchema, DEFAULT_SIGN_IN_CONFIG, phoneConfigSchema, DEFAULT_PHONE_CONFIG,
   DEFAULT_ABOUT, DEFAULT_ACCOUNTS_CONFIG, DEFAULT_CHAT_CONFIG, DEFAULT_PAYMENTS_CONFIG, DEFAULT_CLIMB_SETTINGS, DEFAULT_SOCIAL_CONFIG, DEFAULT_PARTY_CONFIG, DEFAULT_QUESTIONS_CONFIG, DEFAULT_NUDGE_CONFIG, nudgeConfigSchema, DEFAULT_SAFETY_CONFIG, safetyConfigSchema,
-  DEFAULT_PARTY_TEMPLATES, partyTemplatesConfigSchema, type PartyTemplatesConfig,
+  DEFAULT_PARTY_TEMPLATES, partyTemplatesConfigSchema, type PartyTemplatesConfig, DEFAULT_LANES_CONFIG, lanesConfigSchema, offeredLanes, pickLanes,
   aboutConfigSchemaFor, accountsConfigSchema, chatConfigSchema, paymentsConfigSchema, climbSettingsSchema, socialConfigSchema, partyConfigSchema, questionsConfigSchema,
   type AboutAudience, type AboutConfig,
 } from "@contestly/shared";
@@ -78,6 +78,11 @@ const signIn = configEntry("sign_in", signInConfigSchema, DEFAULT_SIGN_IN_CONFIG
 export const getSignInConfig = signIn.get;
 export const setSignInConfig = signIn.set;
 
+/** Lanes (19 Dec 2026): the list in order, each offered or retired. lanes.ts has the helpers that read it. */
+const lanes = configEntry("lanes", lanesConfigSchema, DEFAULT_LANES_CONFIG);
+export const getLanesConfig = lanes.get;
+export const setLanesConfig = lanes.set;
+
 /** The optional phone number (decided 18 Dec 2026): off until an admin turns it on; off, nothing asks for or needs one. */
 const phone = configEntry("phone", phoneConfigSchema, DEFAULT_PHONE_CONFIG);
 export const getPhoneConfig = phone.get;
@@ -97,6 +102,17 @@ export const setSafetyConfig = safety.set;
 const demographics = configEntry("demographics", demographicsConfigSchema, DEFAULT_DEMOGRAPHICS_CONFIG);
 export const getDemographicsConfig = demographics.get;
 export const setDemographicsConfig = demographics.set;
+
+/**
+ * Lanes in a saved About you option or template, spelled as the lanes config spells them: an admin saving a set picks
+ * offered lanes only (422 lane_not_offered or lane_twice, with the lane). A retired lane already saved is never re-checked.
+ */
+function savedLanes(lanes: readonly string[], offered: readonly string[]): string[] {
+  const out = pickLanes(lanes, offered, lanes.length);
+  if ("lanes" in out) return out.lanes;
+  const { problem, ...details } = out;
+  throw Object.assign(new Error(problem), { statusCode: 422, details });
+}
 
 export interface AboutConfigRow { audience: AboutAudience; version: number; config: AboutConfig; createdAt: Date }
 const asRow = (r: typeof aboutConfigs.$inferSelect): AboutConfigRow => ({ audience: r.audience as AboutAudience, version: r.version, config: r.config, createdAt: r.createdAt });
@@ -123,6 +139,8 @@ export async function aboutConfigVersion(audience: AboutAudience, version: numbe
  */
 export async function saveAboutConfig(tx: Tx, audience: AboutAudience, config: unknown, byUserId: string | null): Promise<AboutConfigRow> {
   const parsed = aboutConfigSchemaFor(audience).parse(config);
+  const offered = offeredLanes(await getLanesConfig(tx));
+  for (const q of parsed.questions) for (const o of q.options) if (o.lanes) o.lanes = savedLanes(o.lanes, offered);
   const current = await currentAboutConfig(audience, tx);
   const [row] = await tx.insert(aboutConfigs).values({ audience, version: current.version + 1, config: parsed, createdByUserId: byUserId }).returning();
   return asRow(row);
@@ -164,6 +182,8 @@ export async function partyTemplatesVersion(version: number, conn: Conn = db): P
  */
 export async function savePartyTemplates(tx: Tx, config: unknown, byUserId: string | null, reason: string | null = null): Promise<PartyTemplatesRow> {
   const parsed = partyTemplatesConfigSchema.parse(config);
+  const offered = offeredLanes(await getLanesConfig(tx));
+  for (const t of parsed.templates) t.lanes = savedLanes(t.lanes, offered);
   const current = await currentPartyTemplates(tx);
   const [row] = await tx.insert(partyTemplateConfigs).values({ version: current.version + 1, config: parsed, createdByUserId: byUserId, reason }).returning();
   return templatesRow(row);

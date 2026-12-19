@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { eq, inArray } from "drizzle-orm";
-import { cornerOf, currentCornerConfig, db, grantCorner, recordAdminAction, restoreCorner, revokeCorner, saveCornerConfig, users } from "@contestly/db";
-import { adminCornerConfigBodySchema, adminCornerConfigSchema, adminCornerGrantSchema, adminCornerViewSchema } from "@contestly/shared";
+import { cornerOf, currentCornerConfig, db, grantCorner, setCornerOfficial, recordAdminAction, restoreCorner, revokeCorner, saveCornerConfig, users } from "@contestly/db";
+import { adminCornerConfigBodySchema, adminCornerConfigSchema, adminCornerGrantSchema, adminCornerOfficialSchema, adminCornerOfficialViewSchema, adminCornerViewSchema } from "@contestly/shared";
 import { requireAdmin, uuidParam } from "../auth.js";
 import { progressOf } from "../corners.js";
 import { httpError } from "../httpError.js";
@@ -74,5 +74,13 @@ export async function adminCornersRoutes(app: FastifyInstance) {
     const { reason } = adminCornerConfigBodySchema.pick({ reason: true }).parse(req.body);
     const corner = await restoreCorner(admin.id, uuidParam(req), reason);
     return hostView(corner.ownerUserId);
+  });
+
+  /** The official tick on or off, with a reason (logged). Pinned first in suggested corners and corner search. */
+  app.put("/admin/corners/:id/official", async (req) => {
+    const admin = requireAdmin(req);
+    const { official, reason } = adminCornerOfficialSchema.parse(req.body);
+    const corner = await setCornerOfficial(admin.id, uuidParam(req), official, reason);
+    return adminCornerOfficialViewSchema.parse({ cornerId: corner.id, official: corner.official });
   });
 }

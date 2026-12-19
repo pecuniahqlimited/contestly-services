@@ -8,12 +8,12 @@ import { and, asc, count, desc, eq, inArray, isNull, lt, ne, or, sql, type SQL }
 import {
   cornerMutes, cornerNewPlayers, cornerParties, cornerPostReactions, cornerPostReplies, cornerPosts, corners, cornerShown, currentCornerConfig, db, follows, getChatConfig,
   getSocialConfig, hostCounts, liveUser, moderationItems, parties, partyPlayers, publiclyHostedBy, users, addFeedEvent, cornerOf, refreshDefaultLane, simVisibleTo, type Corner, type User,
-  assertCanChat, blockedEitherWay, cleanName, cleanOptionalName, notBlockedWith, onCorner, roleIn, visibleAuthorTo, type Acting,
+  assertCanChat, checkLane, likeEscape, blockedEitherWay, cleanName, cleanOptionalName, notBlockedWith, onCorner, roleIn, visibleAuthorTo, type Acting,
 } from "@contestly/db";
 import { notifyQueue, valkeyCounter } from "@contestly/queue";
 import {
   CORNER_REGULARS_SHOWN, CORNER_UP_NEXT_SHOWN, CORNER_WINNERS_SHOWN, POST_REPLIES_INLINE, YOUR_PEOPLE_FACES, chatRateCheck, isBraggingRights, lagosDay, maskProfanity,
-  brandRoleCan, partyPointsFor, unlockProgress, weekOf, type BrandCapability, type CornerPost, type CornerPostDetail, type CornerProgress, type CornerReaction, type CornerUpdate, type Person, type SuggestedCorners,
+  CORNER_SEARCH_PAGE, searchText, type CornerSearch, type CornerSuggestionReason, brandRoleCan, partyPointsFor, unlockProgress, weekOf, type BrandCapability, type CornerPost, type CornerPostDetail, type CornerProgress, type CornerReaction, type CornerUpdate, type Person, type SuggestedCorners,
 } from "@contestly/shared";
 import { httpError } from "./httpError.js";
 import { peopleOf, personColumns } from "./people.js";
@@ -43,7 +43,7 @@ async function followOf(viewerId: string | undefined, cornerId: string) {
 
 /** The host's corner as a profile or a lobby shows it ("Follow corner"), or null when they have none to show. */
 export async function hostCornerOf(hostId: string, viewerId: string | undefined) {
-  const [c] = await db.select({ id: corners.id, name: corners.name, color: corners.color, lane: corners.lane }).from(corners).where(and(eq(corners.ownerUserId, hostId), cornerShown));
+  const [c] = await db.select({ id: corners.id, name: corners.name, color: corners.color, lane: corners.lane, official: corners.official }).from(corners).where(and(eq(corners.ownerUserId, hostId), cornerShown));
   if (!c) return null;
   return { ...c, following: !!(await followOf(viewerId, c.id)) };
 }
@@ -123,31 +123,67 @@ async function followerCounts(ids: string[]) {
   return new Map(rows.map((r) => [r.id, Number(r.n)]));
 }
 
-const cornerRef = (c: Corner, owner: Person, followerCount: number) => ({ id: c.id, name: c.name, owner, level: c.level, followerCount, lane: c.lane, color: c.color });
+const cornerRef = (c: Corner, owner: Person, followerCount: number) => ({ id: c.id, name: c.name, owner, level: c.level, followerCount, lane: c.lane, color: c.color, official: c.official });
 
 /** Most corners the interim suggestions look at; plenty while corners are few, and row 7 replaces it. */
 const SUGGESTION_POOL = 500;
 
+/** Followers who haven't deleted their account, as a column to sort by. */
+const followersOfCorner = sql<number>`(select count(*) from ${follows} f join ${users} fu on fu.id = f.follower_id and fu.deleted_at is null where f.corner_id = ${corners.id})`.mapWith(Number);
+
+/** The corners a viewer may be shown: shown ones (cornerShown), sims only to sims, never anyone blocked either way. */
+const shownTo = (viewer: User | undefined) => and(cornerShown, simVisibleTo(viewer, corners.isSim), viewer ? notBlockedWith(viewer.id, corners.ownerUserId) : undefined);
+
+/** Why a corner is in a list: official, in the viewer's lanes, or just followed by many. */
+const reasonFor = (c: Corner, lanes: Set<string>): CornerSuggestionReason => (c.official ? "official" : c.lane && lanes.has(c.lane) ? "your_lane" : "popular");
+
+const followedBy = async (viewer: User | undefined) =>
+  new Set(viewer ? (await db.select({ id: follows.cornerId }).from(follows).where(eq(follows.followerId, viewer.id))).map((r) => r.id) : []);
+
 /**
- * Corners to follow (interim, until row 7): shown corners in the viewer's lanes by followers, then the most
- * followed others, leaving out their own, those they follow and those of anyone blocked either way; never empty
- * while any corner is shown.
+ * Corners to follow (interim, until row 7): official corners first, always (followed or not), then shown corners in
+ * the viewer's lanes by followers, then the most followed others, leaving out their own, those they follow and those
+ * of anyone blocked either way; never empty while any corner is shown.
  */
 export async function suggestedCorners(viewer: User | undefined, limit: number): Promise<SuggestedCorners> {
-  const n = sql<number>`(select count(*) from ${follows} f join ${users} fu on fu.id = f.follower_id and fu.deleted_at is null where f.corner_id = ${corners.id})`.mapWith(Number);
-  const pool = await db.select({ c: corners, owner: personColumns, followers: n }).from(corners).innerJoin(users, eq(users.id, corners.ownerUserId))
-    .where(and(cornerShown, simVisibleTo(viewer, corners.isSim), viewer ? notBlockedWith(viewer.id, corners.ownerUserId) : undefined)).orderBy(desc(n), asc(corners.unlockedAt), asc(corners.id)).limit(SUGGESTION_POOL);
-  const followed = new Set(viewer ? (await db.select({ id: follows.cornerId }).from(follows).where(eq(follows.followerId, viewer.id))).map((r) => r.id) : []);
+  const pool = await db.select({ c: corners, owner: personColumns, followers: followersOfCorner }).from(corners).innerJoin(users, eq(users.id, corners.ownerUserId))
+    .where(shownTo(viewer)).orderBy(desc(corners.official), desc(followersOfCorner), asc(corners.unlockedAt), asc(corners.id)).limit(SUGGESTION_POOL);
+  const followed = await followedBy(viewer);
   const lanes = new Set<string>(viewer?.interests ?? []);
-  const open = pool.filter((r) => r.c.ownerUserId !== viewer?.id && !followed.has(r.c.id));
+  const notMine = pool.filter((r) => r.c.ownerUserId !== viewer?.id);
+  const official = notMine.filter((r) => r.c.official);
+  const open = notMine.filter((r) => !r.c.official && !followed.has(r.c.id));
   const yours = (r: (typeof pool)[number]) => !!r.c.lane && lanes.has(r.c.lane);
-  const picked = [
-    ...open.filter(yours).map((r) => ({ r, reason: "your_lane" as const })),
-    ...open.filter((r) => !yours(r)).map((r) => ({ r, reason: "popular" as const })),
-  ];
-  const fallback = picked.length ? picked : pool.filter((r) => r.c.ownerUserId !== viewer?.id).map((r) => ({ r, reason: "popular" as const }));
+  const picked = [...official, ...open.filter(yours), ...open.filter((r) => !yours(r))];
+  const fallback = picked.length ? picked : notMine;
   return {
-    corners: fallback.slice(0, limit).map(({ r, reason }) => ({ corner: cornerRef(r.c, r.owner, r.followers), reason, following: followed.has(r.c.id) })),
+    corners: fallback.slice(0, limit).map((r) => ({ corner: cornerRef(r.c, r.owner, r.followers), reason: reasonFor(r.c, lanes), following: followed.has(r.c.id) })),
+  };
+}
+
+/**
+ * GET /corners: every shown corner the viewer may see, matching `q` (the start of the corner's name or of a word in
+ * it, or of the owner's handle, folded like people search) and `lane`, official first, then the viewer's lanes, then
+ * most followed; CORNER_SEARCH_PAGE at a time. The cursor is how many came before.
+ */
+export async function searchCorners(viewer: User | undefined, query: { q?: string; lane?: string; cursor?: string }): Promise<CornerSearch> {
+  const offset = Number(query.cursor ?? 0);
+  const text = query.q ? searchText(query.q) : "";
+  const v = sql`contestly_fold(${likeEscape(text)})`;
+  const matches = text
+    ? sql`(contestly_fold(${corners.name}) like ${v} || '%' or contestly_fold(${corners.name}) like '% ' || ${v} || '%' or contestly_fold(${users.handle}) like ${v} || '%')`
+    : undefined;
+  const lanes = new Set<string>(viewer?.interests ?? []);
+  const inLanes = lanes.size ? sql`(${corners.lane} = any(${sql.raw("array[")}${sql.join([...lanes].map((l) => sql`${l}`), sql`, `)}${sql.raw("]::text[]")}))` : undefined;
+  const rows = await db.select({ c: corners, owner: personColumns, followers: followersOfCorner }).from(corners).innerJoin(users, eq(users.id, corners.ownerUserId))
+    .where(and(shownTo(viewer), matches, query.lane ? sql`lower(${corners.lane}) = lower(${query.lane})` : undefined))
+    .orderBy(desc(corners.official), ...(inLanes ? [sql`${inLanes} desc nulls last`] : []), desc(followersOfCorner), asc(corners.unlockedAt), asc(corners.id))
+    .limit(CORNER_SEARCH_PAGE + 1).offset(offset);
+  const followed = await followedBy(viewer);
+  const page = rows.slice(0, CORNER_SEARCH_PAGE);
+  return {
+    corners: page.map((r) => ({ corner: cornerRef(r.c, r.owner, r.followers), reason: reasonFor(r.c, lanes), following: followed.has(r.c.id) })),
+    cursor: rows.length > CORNER_SEARCH_PAGE ? String(offset + CORNER_SEARCH_PAGE) : null,
   };
 }
 
@@ -449,7 +485,7 @@ export async function updateMyCorner(me: User, body: CornerUpdate) {
   return db.transaction(async (tx) => {
     const c = await cornerOf(tx, me.id);
     if (!c || c.status !== "unlocked") throw httpError(409, "corner_not_unlocked");
-    const lane = body.lane === undefined ? {} : body.lane === null ? { laneChosenAt: null } : { lane: body.lane, laneChosenAt: new Date() };
+    const lane = body.lane === undefined ? {} : body.lane === null ? { laneChosenAt: null } : { lane: await checkLane(body.lane, tx), laneChosenAt: new Date() };
     await tx.update(corners).set({
       ...(body.name ? { name: await cleanName("cornerName", body.name, tx) } : {}), ...(body.bio !== undefined ? { bio: await cleanOptionalName("cornerBio", body.bio) } : {}), ...(body.color ? { color: body.color } : {}), ...lane,
     }).where(eq(corners.id, c.id));

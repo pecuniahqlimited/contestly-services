@@ -5,8 +5,8 @@
  * A moved start records party_rescheduled for everyone seated, in the same transaction.
  */
 import { count, eq } from "drizzle-orm";
-import { db, getPartyConfig, isHostTeam, nudgeRescheduled, parties, partyPlayers, systemLine } from "@contestly/db";
-import { EXTEND_CAP_REACHED, MAX_START_LEAD_DAYS, MIN_START_LEAD_MINUTES, isFreeParty, partyEditedLine, startWindowHolds, type ChatMessage, type EditPartyInput, type PartyEdited } from "@contestly/shared";
+import { checkLanes, cleanName, db, getPartyConfig, isHostTeam, nudgeRescheduled, parties, partyPlayers, systemLine } from "@contestly/db";
+import { EXTEND_CAP_REACHED, LANES_REQUIRED, MAX_PARTY_LANES, partyLanesMissing, MAX_START_LEAD_DAYS, MIN_START_LEAD_MINUTES, isFreeParty, partyEditedLine, startWindowHolds, type ChatMessage, type EditPartyInput, type PartyEdited } from "@contestly/shared";
 import { PARTY_STARTING, changesLocked } from "@contestly/shared/partyLock";
 import { httpError } from "./httpError.js";
 
@@ -52,9 +52,16 @@ export async function editParty(userId: string, partyId: string, edit: EditParty
     if (startsAt && !startWindowHolds(startsAt, now.getTime())) throw httpError(422, "start_out_of_range", { minMinutes: MIN_START_LEAD_MINUTES, maxDays: MAX_START_LEAD_DAYS });
     const movedStart = startsAt !== null && startsAt.getTime() !== p.startsAt.getTime();
     const changedSeats = seats !== p.maxPlayers;
-    const [row] = await tx.update(parties).set({ maxPlayers: seats, ...(movedStart ? { startsAt } : {}), ...(extended ? { extendedMinutes: p.extendedMinutes + extended } : {}) }).where(eq(parties.id, partyId)).returning();
+    const visibility = edit.visibility ?? p.visibility;
+    const lanes = edit.lanes !== undefined ? await checkLanes(edit.lanes, { max: MAX_PARTY_LANES, conn: tx }) : p.lanes;
+    const laneOther = edit.laneOther === undefined ? p.laneOther : edit.laneOther ? await cleanName("laneOther", edit.laneOther, tx) : null;
+    if (partyLanesMissing({ visibility, lanes, laneOther })) throw httpError(422, LANES_REQUIRED);
+    const [row] = await tx.update(parties).set({
+      maxPlayers: seats, ...(movedStart ? { startsAt } : {}), ...(extended ? { extendedMinutes: p.extendedMinutes + extended } : {}),
+      lanes, laneOther, visibility,
+    }).where(eq(parties.id, partyId)).returning();
     const line = changedSeats || movedStart ? await systemLine(tx, partyId, partyEditedLine({ seats: changedSeats ? seats : null, start: movedStart, extendedMinutes: extended })) : null;
     if (movedStart) await nudgeRescheduled(tx, row, row.startsAt);
-    return { result: { maxPlayers: row.maxPlayers, startsAt: row.startsAt.toISOString(), extendLeftMinutes: extendLeftMinutes(row, cfg) }, line, seats: { taken: players, max: row.maxPlayers }, startsAt: movedStart ? row.startsAt : null };
+    return { result: { maxPlayers: row.maxPlayers, startsAt: row.startsAt.toISOString(), extendLeftMinutes: extendLeftMinutes(row, cfg), lanes: row.lanes, visibility: row.visibility }, line, seats: { taken: players, max: row.maxPlayers }, startsAt: movedStart ? row.startsAt : null };
   });
 }

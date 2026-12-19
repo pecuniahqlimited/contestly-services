@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  ARCHETYPES, DEFAULT_ABOUT, aboutConfigSchemaFor, answerProblems, deriveAbout, lanesFrom, onboardingPatchSchema, prefillAnswers, scoreArchetype,
+  ARCHETYPES, DEFAULT_ABOUT, LAUNCH_LANES, aboutConfigSchemaFor, answerProblems, canonicalAnswers, deriveAbout, lanesFrom, onboardingPatchSchema, prefillAnswers, preTickedLanes, scoreArchetype,
   type AboutConfig,
 } from "../src/index.js";
 
 const person = DEFAULT_ABOUT.person;
+const LANES: readonly string[] = LAUNCH_LANES;
+/** The person set with "Pick your lanes" after Saturday night, as migration 0079 writes it. */
+const withLanes: AboutConfig = aboutConfigSchemaFor("person").parse({ questions: [person.questions[0], { id: "lanes", prompt: "Pick your lanes", hint: "Pick what you're into", kind: "lanes", min: 1 }, person.questions[1]] });
 const opt = (id: string, extra: object = {}) => ({ id, emoji: "•", label: id, ...extra });
 const single = (id: string, options: object[]) => ({ id, prompt: id, kind: "single" as const, options });
 const issues = (audience: "person" | "brand", config: unknown) => {
@@ -39,10 +42,19 @@ describe("about you config validation", () => {
   it("the brand set carries no weights", () => {
     expect(issues("brand", { questions: [single("s", [opt("a", { weights: { host: 1 } }), opt("b")])] })).toContain("brand options carry no weights (brands always host)");
   });
-  it("lanes are category tags, normalised", () => {
-    const r = aboutConfigSchemaFor("person").parse({ questions: [single("s", [opt("a", { lanes: [" hip  HOP ", "football"] }), opt("b")])] });
+  it("option lanes are names, trimmed (the API checks they're offered when it saves)", () => {
+    const r = aboutConfigSchemaFor("person").parse({ questions: [single("s", [opt("a", { lanes: [" Hip  hop ", "Football"] }), opt("b")])] });
     expect(r.questions[0].options[0].lanes).toEqual(["Hip hop", "Football"]);
-    expect(issues("person", { questions: [single("s", [opt("a", { lanes: ["Knitting"] }), opt("b")])] }).length).toBeGreaterThan(0);
+    expect(issues("person", { questions: [single("s", [opt("a", { lanes: [""] }), opt("b")])] }).length).toBeGreaterThan(0);
+  });
+  it("a lanes question has no options and no most, one per set; others need 2 options", () => {
+    const lanesQ = (extra: object = {}) => ({ id: "l", prompt: "Pick your lanes", kind: "lanes", ...extra });
+    expect(issues("person", { questions: [lanesQ()] })).toEqual([]);
+    expect(issues("person", withLanes)).toEqual([]);
+    expect(issues("person", { questions: [lanesQ({ options: [opt("a"), opt("b")] })] })).toContain("a lanes question lists the offered lanes, with no options of its own");
+    expect(issues("person", { questions: [lanesQ({ max: 3 })] })).toContain("a lanes question has no most");
+    expect(issues("person", { questions: [lanesQ(), lanesQ({ id: "m" })] })).toContain("a set has one lanes question at most");
+    expect(issues("person", { questions: [single("s", [opt("a")])] })).toContain("a question needs at least 2 options");
   });
 });
 
@@ -80,18 +92,18 @@ describe("lanes and deriveAbout", () => {
 });
 
 describe("answerProblems", () => {
-  it("a complete set of answers has none", () => expect(answerProblems(person, { saturday: ["match", "quiz"], rather: ["beat"] })).toEqual([]));
+  it("a complete set of answers has none", () => expect(answerProblems(person, { saturday: ["match", "quiz"], rather: ["beat"] }, LANES)).toEqual([]));
   it("every question must be answered", () => {
-    expect(answerProblems(person, { saturday: ["match"] })).toEqual([{ questionId: "rather", problem: "too_few" }]);
+    expect(answerProblems(person, { saturday: ["match"] }, LANES)).toEqual([{ questionId: "rather", problem: "too_few" }]);
   });
   it("single means exactly one; unknown and repeated ids are refused", () => {
-    expect(answerProblems(person, { saturday: ["match"], rather: ["beat", "vibe"] })).toEqual([{ questionId: "rather", problem: "too_many" }]);
-    expect(answerProblems(person, { saturday: ["nope"], rather: ["beat"] })).toEqual([{ questionId: "saturday", problem: "unknown_option" }]);
-    expect(answerProblems(person, { saturday: ["match", "match"], rather: ["beat"] })).toEqual([{ questionId: "saturday", problem: "duplicate_option" }]);
-    expect(answerProblems(person, { saturday: ["match"], rather: ["beat"], extra: ["x"] })).toEqual([{ questionId: "extra", problem: "unknown_question" }]);
+    expect(answerProblems(person, { saturday: ["match"], rather: ["beat", "vibe"] }, LANES)).toEqual([{ questionId: "rather", problem: "too_many" }]);
+    expect(answerProblems(person, { saturday: ["nope"], rather: ["beat"] }, LANES)).toEqual([{ questionId: "saturday", problem: "unknown_option" }]);
+    expect(answerProblems(person, { saturday: ["match", "match"], rather: ["beat"] }, LANES)).toEqual([{ questionId: "saturday", problem: "duplicate_option" }]);
+    expect(answerProblems(person, { saturday: ["match"], rather: ["beat"], extra: ["x"] }, LANES)).toEqual([{ questionId: "extra", problem: "unknown_question" }]);
   });
   it("an option from another question doesn't count", () => {
-    expect(answerProblems(person, { saturday: ["beat"], rather: ["match"] }).map((p) => p.problem)).toEqual(["unknown_option", "unknown_option"]);
+    expect(answerProblems(person, { saturday: ["beat"], rather: ["match"] }, LANES).map((p) => p.problem)).toEqual(["unknown_option", "unknown_option"]);
   });
 });
 
@@ -101,12 +113,50 @@ describe("prefillAnswers (editing from Me against a newer version)", () => {
       { ...person.questions[0], options: person.questions[0].options.filter((o) => o.id !== "quiz") },
       single("new", [opt("a"), opt("b")]) as never,
     ] };
-    expect(prefillAnswers(next, { saturday: ["match", "quiz"], rather: ["beat"] })).toEqual({ saturday: ["match"] });
+    expect(prefillAnswers(next, { saturday: ["match", "quiz"], rather: ["beat"] }, LANES)).toEqual({ saturday: ["match"] });
   });
-  it("nothing earlier, nothing prefilled", () => expect(prefillAnswers(person, null)).toEqual({}));
+  it("nothing earlier, nothing prefilled", () => expect(prefillAnswers(person, null, { offered: LANES, lanes: ["Football"] })).toEqual({}));
   it("a multi turned single keeps one pick", () => {
     const next: AboutConfig = { questions: [{ ...person.questions[0], kind: "single", min: undefined }] };
-    expect(prefillAnswers(next, { saturday: ["match", "quiz"] })).toEqual({ saturday: ["match"] });
+    expect(prefillAnswers(next, { saturday: ["match", "quiz"] }, { offered: LANES, lanes: [] })).toEqual({ saturday: ["match"] });
+  });
+  it("a lanes question they never saw starts from their lanes as they stand, offered ones only", () => {
+    expect(prefillAnswers(withLanes, { saturday: ["match"], rather: ["beat"] }, { offered: ["Football", "Tech"], lanes: ["Football", "Knitting"] }))
+      .toEqual({ saturday: ["match"], lanes: ["Football"], rather: ["beat"] });
+  });
+  it("a lanes question they answered keeps those picks, less any lane retired since", () => {
+    expect(prefillAnswers(withLanes, { saturday: ["match"], lanes: ["Tech", "Maths"], rather: ["beat"] }, { offered: ["Tech"], lanes: ["Football"] }))
+      .toEqual({ saturday: ["match"], lanes: ["Tech"], rather: ["beat"] });
+  });
+});
+
+describe("the lanes question", () => {
+  const answers = { saturday: ["match", "afrobeats"], lanes: ["Maths", "Football"], rather: ["beat"] };
+  it("pre-ticks the lanes the answers before it add, offered ones only", () => {
+    expect(preTickedLanes(withLanes, { saturday: ["match", "afrobeats"] }, LANES)).toEqual(["Football", "Afrobeats", "Hip hop"]);
+    expect(preTickedLanes(withLanes, { saturday: ["match", "afrobeats"] }, ["Football", "Maths"])).toEqual(["Football"]);
+    expect(preTickedLanes(withLanes, {}, LANES)).toEqual([]);
+  });
+  it("only questions before it pre-tick", () => {
+    const after: AboutConfig = { questions: [withLanes.questions[1], withLanes.questions[0]] };
+    expect(preTickedLanes(after, { saturday: ["match"] }, LANES)).toEqual([]);
+  });
+  it("once answered, the lanes are exactly what was picked there", () => {
+    expect(answerProblems(withLanes, answers, LANES)).toEqual([]);
+    expect(deriveAbout("person", withLanes, answers).lanes).toEqual(["Maths", "Football"]);
+  });
+  it("a set without one gives the options' lanes, as before", () => {
+    expect(deriveAbout("person", person, { saturday: ["match"], rather: ["beat"] }).lanes).toEqual(["Football"]);
+  });
+  it("takes offered lanes only, at least min, none twice", () => {
+    expect(answerProblems(withLanes, { ...answers, lanes: [] }, LANES)).toEqual([{ questionId: "lanes", problem: "too_few" }]);
+    expect(answerProblems(withLanes, { ...answers, lanes: ["Knitting"] }, LANES)).toEqual([{ questionId: "lanes", problem: "unknown_option" }]);
+    expect(answerProblems(withLanes, { ...answers, lanes: ["Maths"] }, ["Football"])).toEqual([{ questionId: "lanes", problem: "unknown_option" }]);
+    expect(answerProblems(withLanes, { ...answers, lanes: ["Maths", "Maths"] }, LANES)).toEqual([{ questionId: "lanes", problem: "duplicate_option" }]);
+    expect(answerProblems(withLanes, { ...answers, lanes: [...LANES] }, LANES)).toEqual([]);
+  });
+  it("picks are spelled as the list spells them", () => {
+    expect(canonicalAnswers(withLanes, { ...answers, lanes: [" hip  HOP ", "football"] }, LANES).lanes).toEqual(["Hip hop", "Football"]);
   });
 });
 

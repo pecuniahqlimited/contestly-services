@@ -1,8 +1,8 @@
 import type { FastifyInstance } from "fastify";
-import { currentAboutConfig, currentEmailConfig, db, getAccountsConfig, getPartyConfig, getSignInConfig, setSignInConfig, getPhoneConfig, setPhoneConfig, recentEmailSends, recordAdminAction, saveAboutConfig, saveEmailConfig, setAccountsConfig, setPartyConfig } from "@contestly/db";
+import { currentAboutConfig, currentEmailConfig, db, getAccountsConfig, getPartyConfig, getSignInConfig, setSignInConfig, getPhoneConfig, setPhoneConfig, recentEmailSends, recordAdminAction, saveAboutConfig, offeredLaneNames, saveEmailConfig, setAccountsConfig, setPartyConfig } from "@contestly/db";
 import {
   EMAIL_PROVIDERS, PAYMENT_PERMISSIONS, aboutAudienceSchema, adminAccountsConfigBodySchema, aboutConfigSchemaFor, adminAboutBodySchema, adminAboutPreviewResponseSchema, adminAboutPreviewSchema, adminActionsQuerySchema,
-  adminActionsResponseSchema, adminEmailSchema, adminSignInMethodsUpdateSchema, signInMethodsProblem, type AdminSignInMethodsView, type SignInConfig, adminPhoneUpdateSchema, type AdminPhoneView, type PhoneConfig, adminPartyConfigBodySchema, adminPartyConfigSchema, adminPartyLimitsSchema, adminSessionSchema, answerProblems, backupOf, deriveAbout,
+  adminActionsResponseSchema, adminEmailSchema, adminSignInMethodsUpdateSchema, signInMethodsProblem, type AdminSignInMethodsView, type SignInConfig, adminPhoneUpdateSchema, type AdminPhoneView, type PhoneConfig, adminPartyConfigBodySchema, adminPartyConfigSchema, adminPartyLimitsSchema, adminSessionSchema, answerProblems, canonicalAnswers, backupOf, deriveAbout,
 } from "@contestly/shared";
 import { z } from "zod";
 import { requireAdmin } from "../auth.js";
@@ -68,7 +68,9 @@ export async function adminRoutes(app: FastifyInstance) {
     const audience = audienceParam(req.params);
     const { answers, config: draft } = adminAboutPreviewSchema.parse(req.body);
     const config = draft === undefined ? (await currentAboutConfig(audience)).config : aboutConfigSchemaFor(audience).parse(draft);
-    return adminAboutPreviewResponseSchema.parse({ ...deriveAbout(audience, config, answers), problems: answerProblems(config, answers) });
+    const offered = await offeredLaneNames();
+    const fixed = canonicalAnswers(config, answers, offered);
+    return adminAboutPreviewResponseSchema.parse({ ...deriveAbout(audience, config, fixed), problems: answerProblems(config, fixed, offered) });
   });
 
   /** Accounts: how long a deleted account's archive is kept (null = forever, the default until the privacy policy sets it). */

@@ -25,9 +25,9 @@ describe("party templates", () => {
     expect(partyTemplatesConfigSchema.safeParse({ ...DEFAULT_PARTY_TEMPLATES, templates: [bad] }).success).toBe(false);
   });
 
-  it("prefill only the pace and the cover", () => {
-    const t = SAMPLE_PARTY_TEMPLATES[0];
-    expect(templatePrefill(t)).toEqual({ secondsPerQuestion: t.secondsPerQuestion, coverColor: t.cover.color, coverEmoji: t.cover.emoji });
+  it("prefill only the pace, the cover and the lanes", () => {
+    const t = SAMPLE_PARTY_TEMPLATES[2];
+    expect(templatePrefill(t)).toEqual({ secondsPerQuestion: t.secondsPerQuestion, coverColor: t.cover.color, coverEmoji: t.cover.emoji, lanes: ["General knowledge"] });
   });
 
   it("warn the admin about too few questions, filtered words and repeated options", () => {

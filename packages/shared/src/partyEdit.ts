@@ -5,6 +5,7 @@
  * The start stays inside the usual window. The questions have their own endpoints (partyQuestions.ts).
  */
 import { z } from "zod";
+import { MAX_LANE_OTHER_CHARS, MAX_PARTY_LANES, laneNameSchema } from "./lanes.js";
 
 /** Quick extend's buttons on the host's party page and lobby (ADR 0021); the fill card's Extend is FILL_PROMPT_EXTEND_MINUTES. */
 export const QUICK_EXTEND_MINUTES = [2, 5] as const;
@@ -19,12 +20,21 @@ export const editPartySchema = z.object({
   startsAt: z.string().datetime({ offset: true }).optional(),
   /** Quick extend (ADR 0021): the start moved this much later from where it stands, inside the party config's extendCapMinutes. */
   extendMinutes: z.union([z.literal(EXTEND_STEPS[0]), z.literal(EXTEND_STEPS[1]), z.literal(EXTEND_STEPS[2])]).optional(),
-}).refine((e) => e.maxPlayers !== undefined || e.startsAt !== undefined || e.extendMinutes !== undefined, { message: "change the seats, the start, or both" })
+  /** The party's lanes, all of them (0 to 3 offered lanes), with the create rules: a public party needs one or `laneOther`. */
+  lanes: z.array(laneNameSchema).max(MAX_PARTY_LANES).optional(),
+  /** "Something else"; null clears it. */
+  laneOther: z.string().transform((s) => s.trim().replace(/\s+/g, " ")).pipe(z.string().min(1).max(MAX_LANE_OTHER_CHARS)).nullable().optional(),
+  /** Public or private. Going public needs a lane or a "Something else" (the party's own, or sent with it). */
+  visibility: z.enum(["public", "private"]).optional(),
+}).refine((e) => e.maxPlayers !== undefined || e.startsAt !== undefined || e.extendMinutes !== undefined || e.lanes !== undefined || e.laneOther !== undefined || e.visibility !== undefined, { message: "nothing to change" })
   .refine((e) => e.startsAt === undefined || e.extendMinutes === undefined, { message: "move the start or extend it, not both" });
 export type EditPartyInput = z.infer<typeof editPartySchema>;
 
 /** The party's seats and start as they now stand, and the minutes quick extend can still add. */
-export const partyEditedSchema = z.object({ maxPlayers: z.number().int(), startsAt: z.string().datetime(), extendLeftMinutes: z.number().int() });
+export const partyEditedSchema = z.object({
+  maxPlayers: z.number().int(), startsAt: z.string().datetime(), extendLeftMinutes: z.number().int(),
+  lanes: z.array(z.string()), visibility: z.enum(["public", "private"]),
+});
 export type PartyEdited = z.infer<typeof partyEditedSchema>;
 
 /**
@@ -32,7 +42,7 @@ export type PartyEdited = z.infer<typeof partyEditedSchema>;
  * 422 seats_out_of_range (details { min, max }), seats_below_players (details { players }), split_needs_seats
  * (details { seats }), start_out_of_range (details { minMinutes, maxDays }); 409 extend_cap_reached (details { leftMinutes }). 403 host_team_only.
  */
-export const PARTY_EDIT_ERRORS = ["party_not_open", "party_starting", "seats_out_of_range", "seats_below_players", "split_needs_seats", "start_out_of_range", "extend_cap_reached", "host_team_only"] as const;
+export const PARTY_EDIT_ERRORS = ["party_not_open", "party_starting", "seats_out_of_range", "seats_below_players", "split_needs_seats", "start_out_of_range", "extend_cap_reached", "host_team_only", "lanes_required", "lane_not_offered", "lane_twice", "name_not_allowed"] as const;
 export type PartyEditError = (typeof PARTY_EDIT_ERRORS)[number];
 
 /**

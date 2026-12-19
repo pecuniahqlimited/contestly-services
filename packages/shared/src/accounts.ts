@@ -346,6 +346,8 @@ export const publicConfigSchema = publicEnvConfigSchema.extend({
   signInMethods: signInMethodsSchema,
   /** Whether to offer the optional number (Your people, Me) and contact matching; off at launch. */
   phone: phoneSettingsSchema,
+  /** The lanes offered for new picks, in order (app_config "lanes"): the builder's lanes, About you's lanes question, Me. */
+  lanes: z.array(z.string()),
 });
 export type PublicConfig = z.infer<typeof publicConfigSchema>;
 
