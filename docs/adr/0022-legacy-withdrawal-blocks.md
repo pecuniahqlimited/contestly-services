@@ -1,6 +1,6 @@
 # ADR 0022: Withdrawal blocks carried over from the old app
 
-Status: accepted (19 Dec 2026). Amends ADR 0018 §1 (holds and restrictions, the restricted status, deactivated accounts' cash). Roadmap row 11b.
+Status: accepted (19 Dec 2026; 19 Dec: confirmed farming members are also banned, per ADR 0018). Amends ADR 0018 §1 (holds and restrictions, the restricted status, deactivated accounts' cash). Roadmap row 11b.
 
 ## Context
 
@@ -30,7 +30,16 @@ Three decisions were made on 19 Dec:
    - under 18 by birth year and holding cash (`legacy_minor`): held even after they turn 18, until cleared;
    - deactivated and holding cash (`legacy_deactivated`): the ban already freezes the wallet, and the block keeps an unban alone from releasing it.
 
-   Approved holds and cleared cases don't block.
+   Approved holds and cleared cases don't block. A released member of any case is neither blocked nor banned.
+5. **Confirmed farming members are also banned** (ADR 0018 §1, decided 18 Dec 2026). A member of a case confirmed as
+   farming, not released, gets the `legacy_linked_case` block and a ban, through `banUserIn()` (the one ban path),
+   logged as the system:
+   - category `legacy_farming` (not a report reason, so the banned screen names no category);
+   - the admin note is the old case id ("Old app linked-withdrawal case <id>: confirmed farming (migration)");
+   - their cash is carried, into a wallet the ban freezes (ADR 0014); an unban alone doesn't release it, since the block stays until two admins clear it;
+   - the import refuses to ban an admin here (it stops, as for a deactivated account whose email is an admin's).
+
+   A case still under review only blocks. The import's report lists every account banned this way (old id, new id, handle, case).
 3. **Clearing takes two admins**, the same as clearing a linked payment issue (ADR 0013):
    - an admin with `payments.finalize` asks with a reason (`POST /admin/payments/withdrawal-blocks/:id/clear`, 202). The block still blocks;
    - a different admin confirms (`…/confirm`). Neither may be the account holder;
@@ -43,6 +52,6 @@ Three decisions were made on 19 Dec:
 
 - An admin sees why each block exists, without the old database.
 - Blocks are cleared one at a time. A person with three blocks needs three clears, which is deliberate: each reason gets checked.
-- Farming accounts are blocked, not banned. Banning them is a separate admin action if wanted.
+- Confirmed farming accounts are banned as well as blocked (ADR 0018). Lifting either is its own decision: an unban, and the two-admin clear of the block.
 - Rejected holds block (91 in the export); if that proves too strict, clear them in the console rather than changing the import.
 - Nothing creates a block after the import. If admins later need to place one by hand, that's a new endpoint, a tightening that one admin can do.

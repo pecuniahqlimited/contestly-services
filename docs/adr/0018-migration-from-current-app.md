@@ -8,7 +8,7 @@ The new app replaces the current one in both stores without a store release: the
 
 ## Status (18 Dec 2026)
 
-Built and merged (oppygee, 11 and 16 Dec): `scripts/migrate-legacy.ts` imports accounts (email, handle, name, sign-up date), statuses (deactivated → banned, restricted → withdrawals frozen, running suspensions and chat bans), Google and Apple identities, and cash, in one transaction, reconciled to the kobo, a dry run unless `--commit`, safe to re-run; `scripts/migrate-legacy-corners.ts` imports corners, follows and posts. Gender, birth year and the under-18 flag were added on 18 Dec (demographics).
+Built and merged (oppygee, 11 and 16 Dec): `scripts/migrate-legacy.ts` imports accounts (email, handle, name, sign-up date), statuses (deactivated → banned, restricted → withdrawals frozen, running suspensions and chat bans), Google and Apple identities, and cash, in one transaction, reconciled to the kobo, a dry run unless `--commit`, safe to re-run; `scripts/migrate-legacy-corners.ts` imports corners, follows and posts. Gender, birth year and the under-18 flag were added on 18 Dec (demographics). On 19 Dec: the old app's withdrawal holds arrive as withdrawal blocks (ADR 0022), and the members of the 3 cases confirmed as farming arrive banned as well (`legacy_farming`, the case id as the note, logged as the system, listed in the report).
 
 Still to build:
 
@@ -16,7 +16,6 @@ Still to build:
 |---|---|
 | Firebase users created in bulk before cutover | 2 |
 | Cutover-day sign-in load: per-IP limits on codes and guest sessions checked and raised | 4 |
-| Open withdrawal blocks (151) and payout holds (147) as payment issues; the 11 linked-withdrawal cases, the 3 confirmed farming accounts arriving banned | 1 |
 | Referral codes and referrals (attribution only) | 1 |
 | Push tokens and notification preferences | 1 |
 | Interests as About you lanes; avatars | 1 |
