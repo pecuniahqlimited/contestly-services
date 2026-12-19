@@ -1125,7 +1125,7 @@ describe("contradictions: resolved by two admins", () => {
   const repayments = async (userId: string) => (await db.select().from(ledgerEntries).where(and(eq(ledgerEntries.type, "owed_repaid"), like(ledgerEntries.idempotencyKey, `owed_repay:${userId}:%`)))).filter((e) => !e.idempotencyKey.includes("#"));
   async function partyWithPot(potKobo: number) {
     const host = await makeUser(nextName("owhost"));
-    const [party] = await db.insert(parties).values({ createdByUserId: host.id, title: `owed ${tag}`, category: "General knowledge", maxPlayers: 6, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
+    const [party] = await db.insert(parties).values({ createdByUserId: host.id, title: `owed ${tag}`, lanes: ["General knowledge"], maxPlayers: 6, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
     const payer = await makeUser(nextName("owpayer"));
     await fund(payer, potKobo);
     await db.transaction((tx) => ledger.post(tx, { userId: payer.id, kind: "cash", amountKobo: -potKobo, type: "party_entry", refType: "party", refId: party.id, idempotencyKey: `t:owed:entry:${party.id}` }));
@@ -2212,7 +2212,7 @@ describe("guardrails", () => {
     const host = await makeUser(nextName("invhost"));
     const player = await makeUser(nextName("invplayer"));
     await fund(player, kobo(100));
-    const newParty = async (tx: Tx, status: "finished" | "cancelled") => (await tx.insert(parties).values({ createdByUserId: host.id, title: `inv ${tag}`, category: "General knowledge", maxPlayers: 6, funding: "pooled", split: [100], status, startsAt: new Date() }).returning())[0];
+    const newParty = async (tx: Tx, status: "finished" | "cancelled") => (await tx.insert(parties).values({ createdByUserId: host.id, title: `inv ${tag}`, lanes: ["General knowledge"], maxPlayers: 6, funding: "pooled", split: [100], status, startsAt: new Date() }).returning())[0];
     // A finished party whose entry is still in the pot (a settlement that paid out less than came in).
     expect(await plantAndCheck(async (tx) => {
       const party = await newParty(tx, "finished");
@@ -2243,7 +2243,7 @@ describe("guardrails", () => {
     const [a, b, c] = [await makeUser(nextName("bna")), await makeUser(nextName("bnb")), await makeUser(nextName("bnc"))];
     for (const u of [a, b, c]) await fund(u, kobo(1000));
     await db.transaction((tx) => ledger.post(tx, { userId: c.id, kind: "bonus", amountKobo: kobo(200), type: "welcome_bonus", idempotencyKey: `t:bn:bonus:${c.id}` }));
-    const [party] = await db.insert(parties).values({ createdByUserId: host.id, title: `bans ${tag}`, category: "General knowledge", maxPlayers: 6, funding: "pooled", entryKobo: kobo(500), split: [100], startsAt: new Date(), status: "live" }).returning();
+    const [party] = await db.insert(parties).values({ createdByUserId: host.id, title: `bans ${tag}`, lanes: ["General knowledge"], maxPlayers: 6, funding: "pooled", entryKobo: kobo(500), split: [100], startsAt: new Date(), status: "live" }).returning();
     await db.transaction(async (tx) => { for (const u of [a, b, c]) await takeSeat(tx, party, u.id, kobo(500)); });
     // a and b played and were ranked; c sat there unranked. Then a and b are banned mid-game.
     await db.update(partyPlayers).set({ rank: 1 }).where(and(eq(partyPlayers.partyId, party.id), eq(partyPlayers.userId, a.id)));
@@ -2271,7 +2271,7 @@ describe("guardrails", () => {
     const host = await makeUser(nextName("stlhost"));
     const [a, b] = [await makeUser(nextName("stla")), await makeUser(nextName("stlb"))];
     for (const u of [a, b]) await fund(u, kobo(1000));
-    const [party] = await db.insert(parties).values({ createdByUserId: host.id, title: `settle bans ${tag}`, category: "General knowledge", maxPlayers: 6, funding: "pooled", entryKobo: kobo(500), split: [100], startsAt: new Date(), status: "live" }).returning();
+    const [party] = await db.insert(parties).values({ createdByUserId: host.id, title: `settle bans ${tag}`, lanes: ["General knowledge"], maxPlayers: 6, funding: "pooled", entryKobo: kobo(500), split: [100], startsAt: new Date(), status: "live" }).returning();
     await db.transaction(async (tx) => { for (const u of [a, b]) await takeSeat(tx, party, u.id, kobo(500)); });
     await db.update(partyPlayers).set({ rank: 1 }).where(and(eq(partyPlayers.partyId, party.id), eq(partyPlayers.userId, a.id)));
     await db.update(partyPlayers).set({ rank: 2 }).where(and(eq(partyPlayers.partyId, party.id), eq(partyPlayers.userId, b.id)));
@@ -2292,7 +2292,7 @@ describe("guardrails", () => {
     // A normal finish is heard after its commit too.
     const c = await makeUser(nextName("stlc"));
     await fund(c, kobo(1000));
-    const [ok] = await db.insert(parties).values({ createdByUserId: host.id, title: `settle ok ${tag}`, category: "General knowledge", maxPlayers: 6, funding: "pooled", entryKobo: kobo(500), split: [100], startsAt: new Date(), status: "live" }).returning();
+    const [ok] = await db.insert(parties).values({ createdByUserId: host.id, title: `settle ok ${tag}`, lanes: ["General knowledge"], maxPlayers: 6, funding: "pooled", entryKobo: kobo(500), split: [100], startsAt: new Date(), status: "live" }).returning();
     await db.transaction((tx) => takeSeat(tx, ok, c.id, kobo(500)));
     await db.update(partyPlayers).set({ rank: 1 }).where(eq(partyPlayers.partyId, ok.id));
     expect(await settle(deps, ok.id)).toBe(true);

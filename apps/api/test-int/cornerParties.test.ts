@@ -14,7 +14,7 @@ let cornerId: string;
 
 const create = (u: User, visibility: "public" | "private") => app.inject({
   method: "POST", url: "/parties", headers: as(u),
-  payload: { title: `${visibility} night ${tag}`, category: "General knowledge", questions: hostQuestions(), maxPlayers: 4, entryKobo: 0, funding: "pooled", split: "winner", visibility },
+  payload: { title: `${visibility} night ${tag}`, lanes: ["General knowledge"], questions: hostQuestions(), maxPlayers: 4, entryKobo: 0, funding: "pooled", split: "winner", visibility },
 });
 const pinged = async (partyId: string) => db.select({ userId: nudges.userId }).from(nudges).where(and(eq(nudges.kind, "corner_party"), eq(nudges.dedupeKey, `corner_party:${partyId}`)));
 

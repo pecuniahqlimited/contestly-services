@@ -23,7 +23,7 @@ const inMinutes = (m: number) => new Date(Date.now() + m * 60_000);
 /** A party hosted (and, like a sealed host, sat in) by `host`. */
 async function party(host: User, opts: { entryKobo?: number; startsAt?: Date; status?: "open" | "live" | "finished" | "cancelled" } = {}) {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: "Leave test", category: "General knowledge", entryKobo: opts.entryKobo ?? 0,
+    createdByUserId: host.id, title: "Leave test", lanes: ["General knowledge"], entryKobo: opts.entryKobo ?? 0,
     maxPlayers: 10, funding: "pooled", split: [100], status: opts.status ?? "open", startsAt: opts.startsAt ?? inMinutes(60),
   }).returning();
   await db.transaction(async (tx) => {
@@ -193,7 +193,7 @@ describe("seats from before leaving existed", () => {
   it("leaving refunds an old seat's entry under its per-party key", async () => {
     const host = await makeUser("lvhost8");
     const old = await makeUser("lvold");
-    const [p] = await db.insert(parties).values({ createdByUserId: host.id, title: "Old seat", category: "General knowledge", entryKobo: ENTRY, maxPlayers: 4, funding: "pooled", split: [100], startsAt: inMinutes(60) }).returning();
+    const [p] = await db.insert(parties).values({ createdByUserId: host.id, title: "Old seat", lanes: ["General knowledge"], entryKobo: ENTRY, maxPlayers: 4, funding: "pooled", split: [100], startsAt: inMinutes(60) }).returning();
     await db.transaction(async (tx) => {
       await ledger.post(tx, { userId: old.id, kind: "cash", amountKobo: ENTRY, type: "topup", idempotencyKey: `t:leave:old:${p.id}` });
       await ledger.charge(tx, { userId: old.id, amountKobo: ENTRY, type: "party_entry", refType: "party", refId: p.id, idempotencyKey: `party_entry:${p.id}:${old.id}` });

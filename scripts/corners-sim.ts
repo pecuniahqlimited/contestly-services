@@ -10,8 +10,9 @@
  *    party alerts, the public follower list.
  * 4. A post, a reaction, a reply and a mute (the muted follower isn't told).
  * 5. The DM rule: following a corner opens nothing; playing together does.
- * 6. Your people: the friends board, the lobby's "who's in", and the feed with the corner's post. Then a
- *    revoke, and its undo with the follows and posts intact.
+ * 6. Your people: the friends board, the lobby's "who's in", and the feed with the corner's post. Then
+ *    corner search (by name, by the owner's handle, by lane) and the official tick (logged, pinned first; put
+ *    back after), a revoke that takes it out of search, and its undo with the follows and posts intact.
  *
  * Every request carries the player's install id (x-install-id), as the app does. TEST-ONLY: answers are read
  * from Postgres, and one player's email is marked unverified in the database (dev accounts come verified).
@@ -203,11 +204,27 @@ try {
   ok(page.corner.name === `Corner ${tag}` && page.posts.posts[0]?.id === post.id && page.viewer.following, "the corner page: name, posts, your follow");
   ok(page.winners.length === 0 && page.upNext.length === 0, "private parties stay off the corner page");
 
+  // ---- search and the official tick ------------------------------------------------------------
+
+  const byName = await api(FAN, "GET", `/corners?q=${encodeURIComponent(`Corner ${tag}`)}`);
+  ok(byName.corners.some((x: any) => x.corner.id === cornerId && x.corner.official === false), "corner search finds it by name");
+  ok((await api(null, "GET", `/corners?q=${HOST}`)).corners.some((x: any) => x.corner.id === cornerId), "and by the owner's handle, signed out too");
+  ok((await api(FAN, "GET", `/corners?q=${encodeURIComponent(`Corner ${tag}`)}&lane=${encodeURIComponent(CORNER_LANE)}`)).corners.length === 1, "filtered by its lane");
+  ok((await api(FAN, "GET", `/corners?q=${encodeURIComponent(`Corner ${tag}`)}&lane=Tech`)).corners.length === 0, "and not by another");
+  const tick = (official: boolean, reason: string) => api(ADMIN, "PUT", `/admin/corners/${cornerId}/official`, { official, reason });
+  putBackLater(`the official tick on corner ${cornerId}`, () => tick(false, `sim:corners ${tag}: put back`));
+  ok((await tick(true, `sim:corners ${tag}`)).official === true, "an admin gives it the official tick, with a reason");
+  const top = await api(LANE_FAN, "GET", "/corners/suggested?limit=30");
+  ok(top.corners.findIndex((x: any) => x.corner.id === cornerId) <= top.corners.filter((x: any) => x.corner.official).length - 1 && top.corners.find((x: any) => x.corner.id === cornerId)?.reason === "official", "official corners lead the suggestions");
+  ok((await api(FAN, "GET", `/corners/${cornerId}`)).corner.official === true, "the page carries the tick");
+  ok((await tick(false, `sim:corners ${tag}: off`)).official === false, "and takes it off again");
+
   // ---- revoke --------------------------------------------------------------------------------
 
   const revoked = await call(ADMIN, "POST", `/admin/corners/${cornerId}/revoke`, { reason: `sim:corners ${tag}` });
   ok(revoked.status === 200 && revoked.body.corner.status === "revoked", "an admin revokes it, with a reason");
   ok((await call(FAN, "GET", `/corners/${cornerId}`)).status === 404, "and it's gone");
+  ok(!(await api(FAN, "GET", `/corners?q=${HOST}`)).corners.some((x: any) => x.corner.id === cornerId), "from search too");
   const restored = await call(ADMIN, "POST", `/admin/corners/${cornerId}/restore`, { reason: `sim:corners ${tag}: undo` });
   ok(restored.status === 200 && restored.body.corner.status === "unlocked", "an admin undoes the revoke, with a reason");
   const back = await api(FAN, "GET", `/corners/${cornerId}`);

@@ -37,10 +37,10 @@ async function person(name: string, o: { install?: string | null; ip?: string; e
  * A party `host` hosted, finished now: these seats (in rank order), one question, an answer from everyone in
  * `answered` (default: all seated), then the worker's record_progress job (corners and played-with).
  */
-async function finish(host: User, seated: User[], o: { answered?: User[]; at?: Date; category?: string } = {}): Promise<Party> {
+async function finish(host: User, seated: User[], o: { answered?: User[]; at?: Date; lanes?: string[] } = {}): Promise<Party> {
   const at = o.at ?? new Date();
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: "Corner test", category: o.category ?? "General knowledge", maxPlayers: 30, funding: "pooled", split: [100], status: "finished", startsAt: at, endedAt: at,
+    createdByUserId: host.id, title: "Corner test", lanes: o.lanes ?? ["General knowledge"], maxPlayers: 30, funding: "pooled", split: [100], status: "finished", startsAt: at, endedAt: at,
   }).returning();
   for (const [i, u] of seated.entries()) await db.insert(partyPlayers).values({ partyId: p.id, userId: u.id, rank: i + 1, score: 100 - i });
   const [q] = await db.insert(partyQuestions).values({ partyId: p.id, idx: 0, format: "pick_one", payload: {}, seconds: 10 }).returning();
@@ -207,7 +207,7 @@ describe("new players (N)", () => {
 
   it("signing up from a host's invite makes them that host's; they count once they finish one of the host's parties", async () => {
     const host = await person("n6host");
-    const [invite] = await db.insert(parties).values({ createdByUserId: host.id, title: "Invite", category: "General knowledge", maxPlayers: 10, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
+    const [invite] = await db.insert(parties).values({ createdByUserId: host.id, title: "Invite", lanes: ["General knowledge"], maxPlayers: 10, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
     const g = await person("invited", { extra: { isGuest: true, email: null, emailVerifiedAt: null, invitePartyId: invite.id } });
     await db.transaction((tx) => becomeMember(tx, g.id, `invited-${tag}@test.contestly.invalid`));
     expect(await newPlayerRow(g)).toMatchObject({ hostUserId: host.id, via: "invite", status: "pending", partyId: invite.id });
@@ -281,9 +281,9 @@ describe("corner setup: lane and colour", () => {
   beforeAll(async () => {
     host = await person("lhost");
     const [a, b] = [await person("la"), await person("lb")];
-    await finish(host, [a, b, await person("lc")], { category: "Football" });
-    await finish(host, [a, b, await person("ld")], { category: "Football" });
-    await finish(host, [a, b, await person("le")], { category: "Afrobeats" });
+    await finish(host, [a, b, await person("lc")], { lanes: ["Football"] });
+    await finish(host, [a, b, await person("ld")], { lanes: ["Football"] });
+    await finish(host, [a, b, await person("le")], { lanes: ["Afrobeats"] });
   });
 
   it("defaults: the lane its parties are mostly about, the palette's first colour", async () => {
@@ -295,7 +295,7 @@ describe("corner setup: lane and colour", () => {
     expect(res.statusCode).toBe(200);
     expect(myCornerSchema.parse(res.json())).toMatchObject({ lane: "Nollywood", laneChosen: true, color: "#DB2777" });
     const [a, b] = [await person("lf"), await person("lg")];
-    await finish(host, [a, b, await person("lh")], { category: "Afrobeats" });
+    await finish(host, [a, b, await person("lh")], { lanes: ["Afrobeats"] });
     const page = (await app.inject({ url: `/corners/${(await cornerRow(host)).id}` })).json();
     expect(page.corner).toMatchObject({ lane: "Nollywood", color: "#DB2777" });
   });
@@ -306,13 +306,14 @@ describe("corner setup: lane and colour", () => {
   });
 
   it("only lanes and the palette", async () => {
-    expect((await patch({ lane: "Knitting" })).statusCode).toBe(400);
+    // A lane is one the lanes config offers (lanes.test.ts has the rest).
+    expect((await patch({ lane: "Knitting" })).json()).toMatchObject({ error: "lane_not_offered", details: { lane: "Knitting" } });
     expect((await patch({ color: "#123456" })).statusCode).toBe(400);
   });
 
   it("a host whose parties aren't in any lane has none", async () => {
     const h = await person("lnone");
-    await finish(h, [await person("lx")], { category: "Something else" });
+    await finish(h, [await person("lx")], { lanes: ["Something else"] });
     expect((await cornerRow(h)).lane).toBeNull();
   });
 });
@@ -378,7 +379,7 @@ describe("sim data", () => {
     const c = await unlockedCorner(simHost);
     await db.update(corners).set({ lane: "Maths", isSim: true }).where(eq(corners.id, c.id));
     const [p] = await db.insert(parties).values({
-      createdByUserId: simHost.id, title: "sim party", category: "Maths", maxPlayers: 6, funding: "pooled", split: [100],
+      createdByUserId: simHost.id, title: "sim party", lanes: ["Maths"], maxPlayers: 6, funding: "pooled", split: [100],
       startsAt: new Date(Date.now() + 30 * 60_000), isSim: true,
     }).returning();
     const real = await person("simr", { extra: { interests: ["Maths"] } });
@@ -599,13 +600,13 @@ describe("follows", () => {
     const profile = (await app.inject({ url: `/users/${owner.handle}`, headers: as(fan) })).json();
     expect(profile).not.toHaveProperty("followers");
     expect(profile).not.toHaveProperty("viewer");
-    expect(profile.corner).toEqual({ id: corner.id, name: `${owner.displayName}'s corner`, color: CORNER_COLORS[0], lane: null, following: true });
+    expect(profile.corner).toEqual({ id: corner.id, name: `${owner.displayName}'s corner`, color: CORNER_COLORS[0], lane: null, official: false, following: true });
     expect((await app.inject({ url: `/users/${fan.handle}`, headers: as(owner) })).json().corner).toBeNull();
   });
 
   it("the lobby shows the host's corner with the viewer's follow", async () => {
-    const [p] = await db.insert(parties).values({ createdByUserId: owner.id, title: "Lobby", category: "General knowledge", maxPlayers: 10, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
-    expect((await app.inject({ url: `/parties/${p.id}`, headers: as(fan) })).json().hostCorner).toEqual({ id: corner.id, name: `${owner.displayName}'s corner`, color: CORNER_COLORS[0], lane: null, following: true });
+    const [p] = await db.insert(parties).values({ createdByUserId: owner.id, title: "Lobby", lanes: ["General knowledge"], maxPlayers: 10, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
+    expect((await app.inject({ url: `/parties/${p.id}`, headers: as(fan) })).json().hostCorner).toEqual({ id: corner.id, name: `${owner.displayName}'s corner`, color: CORNER_COLORS[0], lane: null, official: false, following: true });
   });
 });
 
@@ -715,7 +716,7 @@ describe("your people replaced follows", () => {
   });
 
   it("are who the lobby names as in", async () => {
-    const [p] = await db.insert(parties).values({ createdByUserId: host.id, title: "Who's in", category: "General knowledge", maxPlayers: 10, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
+    const [p] = await db.insert(parties).values({ createdByUserId: host.id, title: "Who's in", lanes: ["General knowledge"], maxPlayers: 10, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
     for (const u of [myContact, longAgo]) await db.insert(partyPlayers).values({ partyId: p.id, userId: u.id });
     const card = (await app.inject({ url: `/parties/${p.id}`, headers: as(me) })).json();
     expect(card.friendsIn).toEqual({ people: [expect.objectContaining({ id: myContact.id })], count: 1 });
@@ -737,7 +738,7 @@ describe("your people replaced follows", () => {
   });
 
   it("are who you can invite to a party", async () => {
-    const [p] = await db.insert(parties).values({ createdByUserId: me.id, title: "Invites", category: "General knowledge", maxPlayers: 10, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
+    const [p] = await db.insert(parties).values({ createdByUserId: me.id, title: "Invites", lanes: ["General knowledge"], maxPlayers: 10, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
     expect((await app.inject({ method: "POST", url: `/parties/${p.id}/invites`, headers: as(me), payload: { userIds: [myContact.id, theirContact.id, recent.id] } })).statusCode).toBe(201);
     expect((await app.inject({ method: "POST", url: `/parties/${p.id}/invites`, headers: as(me), payload: { userIds: [host.id] } })).json().error).toBe("cannot_invite"); // following their corner isn't knowing them
   });
@@ -901,7 +902,7 @@ describe("the corner page", () => {
     await finish(host, [a, b, c]);
     await finish(host, [b, a, c]);
     const corner = await unlockedCorner(host);
-    const [open] = await db.insert(parties).values({ createdByUserId: host.id, title: "Next up", category: "General knowledge", maxPlayers: 10, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
+    const [open] = await db.insert(parties).values({ createdByUserId: host.id, title: "Next up", lanes: ["General knowledge"], maxPlayers: 10, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
     const res = (await app.inject({ url: `/corners/${corner.id}`, headers: as(c) })).json();
     expect(res.upNext.map((p: { id: string }) => p.id)).toEqual([open.id]);
     expect(res.winners.map((w: { person: { id: string } }) => w.person.id).sort()).toEqual([a.id, b.id].sort());
@@ -921,7 +922,7 @@ describe("the Parties tab (interim)", () => {
     const host = await person("tabhost");
     const at = (min: number) => new Date(Date.now() + min * 60_000);
     const make = async (title: string, min: number, seats: number) => {
-      const [p] = await db.insert(parties).values({ createdByUserId: host.id, title: `${title} ${tag}`, category: "General knowledge", maxPlayers: 10, funding: "pooled", split: [100], startsAt: at(min) }).returning();
+      const [p] = await db.insert(parties).values({ createdByUserId: host.id, title: `${title} ${tag}`, lanes: ["General knowledge"], maxPlayers: 10, funding: "pooled", split: [100], startsAt: at(min) }).returning();
       for (let i = 0; i < seats; i++) await db.insert(partyPlayers).values({ partyId: p.id, userId: (await person(`tab${title}${i}`)).id });
       return p.id;
     };

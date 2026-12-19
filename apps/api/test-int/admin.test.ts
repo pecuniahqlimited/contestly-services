@@ -68,7 +68,7 @@ describe("ban", () => {
   });
 
   it("shuts every door: the API, sign-in, joining and hosting", async () => {
-    const [open] = await db.insert(parties).values({ createdByUserId: member.id, title: `ban test ${tag}`, category: "General knowledge", maxPlayers: 6, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
+    const [open] = await db.insert(parties).values({ createdByUserId: member.id, title: `ban test ${tag}`, lanes: ["General knowledge"], maxPlayers: 6, funding: "pooled", split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
     const banned = await app.inject({ method: "POST", url: `/admin/users/${target.id}/ban`, headers: as(admin), payload: reason });
     expect(banned.statusCode).toBe(200);
     expect(banned.json().user.bannedAt).not.toBeNull();
@@ -106,7 +106,7 @@ describe("ban", () => {
 describe("cancel", () => {
   it("is idempotent and refunds exactly once, through the worker's cancel path", async () => {
     const entry = kobo(100);
-    const [p] = await db.insert(parties).values({ createdByUserId: member.id, title: `cancel test ${tag}`, category: "General knowledge", maxPlayers: 6, funding: "pooled", entryKobo: entry, split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
+    const [p] = await db.insert(parties).values({ createdByUserId: member.id, title: `cancel test ${tag}`, lanes: ["General knowledge"], maxPlayers: 6, funding: "pooled", entryKobo: entry, split: [100], startsAt: new Date(Date.now() + 3_600_000) }).returning();
     await db.transaction(async (tx) => {
       await ledger.post(tx, { userId: target.id, kind: "cash", amountKobo: entry, type: "topup", idempotencyKey: `test:topup:${p.id}` });
       await ledger.charge(tx, { userId: target.id, amountKobo: entry, type: "party_entry", refType: "party", refId: p.id, idempotencyKey: `party_entry:${p.id}:${target.id}` });

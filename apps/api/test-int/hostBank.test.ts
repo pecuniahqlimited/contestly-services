@@ -16,7 +16,7 @@ let app: Awaited<ReturnType<typeof testApp>>["app"];
 let n = 0;
 const person = (extra: Parameters<typeof makeUser>[1] = {}) => makeUser(`bank${++n}`, extra);
 const free = (questions = hostQuestions(), over: Record<string, unknown> = {}) =>
-  ({ title: `Bank ${tag} ${++n}`, category: "General knowledge", questions, funding: "pooled", entryKobo: 0, maxPlayers: 8, split: "winner", ...over });
+  ({ title: `Bank ${tag} ${++n}`, lanes: ["General knowledge"], questions, funding: "pooled", entryKobo: 0, maxPlayers: 8, split: "winner", ...over });
 const publish = async (headers: Record<string, string>, questions = hostQuestions(), over: Record<string, unknown> = {}) => {
   const res = await app.inject({ method: "POST", url: "/parties", headers, payload: free(questions, over) });
   expect(res.statusCode, res.body).toBe(201);

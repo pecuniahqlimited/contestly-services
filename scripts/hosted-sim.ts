@@ -22,7 +22,7 @@ import { db, ledgerAccounts, ledgerEntries, moderationItems, parties, partyQuest
 import { closeQueues, partyQueue } from "@contestly/queue";
 import { MSG, PARTY_ROOM, kobo, platformFeeKobo, type PartyLimitsResponse } from "@contestly/shared";
 import {
-  RT, SIM_ADMIN, SIM_CATEGORY, api, call, confirmAdults, failureCount, hostCashPrize, inMinutes, ok, partyNetKobo, promoteStart, putBack, putBackLater, setPartyLimits, sleep, waitFor,
+  RT, SIM_ADMIN, SIM_LANE, api, call, confirmAdults, failureCount, hostCashPrize, inMinutes, ok, partyNetKobo, promoteStart, putBack, putBackLater, setPartyLimits, sleep, waitFor,
 } from "./sim-lib.js";
 
 const RUN = Date.now().toString(36).slice(-5);
@@ -88,7 +88,7 @@ try {
     { question: "Who sang the 2016 hit 'Fall'?", options: ["Davido", "Wizkid", "Burna Boy", "Tiwa Savage"], correctIndex: 0 },
   ];
   const body = {
-    template: { id: TEMPLATE_ID, version: saved.version }, title: `Hosted sim ${RUN}`, category: SIM_CATEGORY, questions,
+    template: { id: TEMPLATE_ID, version: saved.version }, title: `Hosted sim ${RUN}`, lanes: [SIM_LANE], questions,
     maxPlayers: 6, split: "70_30", visibility: "private", startsAt: inMinutes(30), ...hostCashPrize(PRIZE),
   };
   const unsafe = await call(HOST, "POST", "/parties", { ...body, questions: questions.map((q, i) => (i === 2 ? { ...q, options: ["1957", "1960", "shit", "1966"] } : q)) });

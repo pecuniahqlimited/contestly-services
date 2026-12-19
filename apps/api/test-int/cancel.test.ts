@@ -27,7 +27,7 @@ const refundsTo = (userId: string, partyId: string) => db.select({ kind: ledgerA
 /** A sealed party: the host sits in it, pays their own entry and is in its chat, as POST /parties does. */
 async function party(host: User, opts: { entryKobo?: number; startsAt?: Date; status?: "open" | "live" | "finished" } = {}) {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: "Cancel test", category: "General knowledge", entryKobo: opts.entryKobo ?? 0,
+    createdByUserId: host.id, title: "Cancel test", lanes: ["General knowledge"], entryKobo: opts.entryKobo ?? 0,
     maxPlayers: 10, funding: "pooled", split: [100], status: opts.status ?? "open", startsAt: opts.startsAt ?? inMinutes(60),
   }).returning();
   if (p.entryKobo) await fund(host, "cash", p.entryKobo, `host:${p.id}`);
@@ -100,7 +100,7 @@ describe("the host cancels", () => {
     await expect.poll(() => room.heard).toContainEqual({ partyId: free.id, status: "cancelled", by: "host", message: "The host cancelled this party." });
     await room.stop();
 
-    const [prize] = await db.insert(parties).values({ createdByUserId: host.id, title: "Prize", category: "General knowledge", maxPlayers: 10, funding: "host", hostPoolKobo: kobo(1000), split: [100], startsAt: inMinutes(60) }).returning();
+    const [prize] = await db.insert(parties).values({ createdByUserId: host.id, title: "Prize", lanes: ["General knowledge"], maxPlayers: 10, funding: "host", hostPoolKobo: kobo(1000), split: [100], startsAt: inMinutes(60) }).returning();
     await fund(host, "cash", kobo(1000), `prize:${prize.id}`);
     await db.transaction((tx) => ledger.hold(tx, { userId: host.id, amountKobo: kobo(1000), type: "party_fund", refType: "party", refId: prize.id, idempotencyKey: `party_fund:${prize.id}` }));
     const before = await ledger.balances(host.id);

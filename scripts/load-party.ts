@@ -148,7 +148,7 @@ async function createParties(): Promise<Party[]> {
     const host = hostOf(index);
     const res = await timed(samples.createMs, () => call(host, "POST", "/parties", {
       title: `Load test ${RUN} #${index}`,
-      category: "General knowledge",
+      lanes: ["General knowledge"],
       questions: questions(QUESTIONS),
       entryKobo: 0,
       funding: "pooled",

@@ -27,7 +27,7 @@ const person = (name: string, extra: Partial<typeof users.$inferInsert> = {}) =>
 
 async function party(host: User, o: Partial<typeof parties.$inferInsert> = {}): Promise<Party> {
   const [p] = await db.insert(parties).values({
-    createdByUserId: host.id, title: `Quiz ${++seq}`, category: "Football", maxPlayers: 10, funding: "pooled", split: [100],
+    createdByUserId: host.id, title: `Quiz ${++seq}`, lanes: ["Football"], maxPlayers: 10, funding: "pooled", split: [100],
     startsAt: new Date(Date.now() + HOUR), ...o,
   }).returning();
   return p;
@@ -214,7 +214,7 @@ describe("party filling up", () => {
     ];
     for (const u of [fan, busy]) await device(u);
     const now = new Date();
-    const p = await party(host, { category: lane, visibility: "public", maxPlayers: 5, startsAt: new Date(now.getTime() + 8 * MIN) });
+    const p = await party(host, { lanes: [lane], visibility: "public", maxPlayers: 5, startsAt: new Date(now.getTime() + 8 * MIN) });
     await seat(p, await person("x1"), await person("x2"));
     expect(await emitFillingUp(now)).toBe(0); // 2 of 5: not yet
     await seat(p, await person("x3"));
@@ -226,11 +226,27 @@ describe("party filling up", () => {
     expect((await one(fan, "party_filling")).status).toBe("sent");
     expect((await one(busy, "party_filling")).skipReason).toBe("not_needed");
 
-    const p2 = await party(host, { category: lane, visibility: "public", maxPlayers: 5, startsAt: new Date(now.getTime() + 9 * MIN) });
+    const p2 = await party(host, { lanes: [lane], visibility: "public", maxPlayers: 5, startsAt: new Date(now.getTime() + 9 * MIN) });
     await seat(p2, await person("y1"), await person("y2"), await person("y3"));
     await emitFillingUp(now);
     await deliver(w, now);
     expect((await rowsOf(fan, "party_filling")).find((r) => r.refId === p2.id)?.skipReason).toBe("kind_cap");
+  });
+
+  it("reaches people whose lanes overlap any of the party's, naming one they share; public parties only", async () => {
+    const host = await person("oh");
+    const [a, b, c] = [`LaneA${seq}`, `LaneB${seq}`, `LaneC${seq}`];
+    const [inB, inCA, inC, inBPrivate] = [await person("ob", { interests: [b] }), await person("oca", { interests: [c, a] }), await person("oc", { interests: [c] }), await person("obp", { interests: [`LaneP${seq}`] })];
+    const now = new Date();
+    const p = await party(host, { lanes: [a, b], visibility: "public", maxPlayers: 5, startsAt: new Date(now.getTime() + 8 * MIN) });
+    await seat(p, await person("z1"), await person("z2"), await person("z3"));
+    const closed = await party(host, { lanes: [`LaneP${seq}`], visibility: "private", maxPlayers: 5, startsAt: new Date(now.getTime() + 8 * MIN) });
+    await seat(closed, await person("z4"), await person("z5"), await person("z6"));
+    await emitFillingUp(now);
+    expect((await one(inB, "party_filling")).data).toMatchObject({ partyId: p.id, lane: b });
+    expect((await one(inCA, "party_filling")).data).toMatchObject({ partyId: p.id, lane: a });
+    expect(await rowsOf(inC, "party_filling")).toHaveLength(0);
+    expect(await rowsOf(inBPrivate, "party_filling")).toHaveLength(0);
   });
 });
 
