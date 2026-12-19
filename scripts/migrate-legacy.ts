@@ -19,6 +19,10 @@
  *     restriction; restricted with no open restriction to say why; a payout-account hold still pending or
  *     rejected; membership of a linked-withdrawal case under review or confirmed as farming; under 18 and holding
  *     cash (held even past 18); deactivated and holding cash (so an unban alone doesn't release it)
+ *   - a ban for every member of a linked-withdrawal case confirmed as farming and not released (ADR 0018 §1,
+ *     decided 18 Dec 2026), on top of its block: category legacy_farming, the old case id as the admin note, through
+ *     the one ban path (banUserIn, logged as the system), so the cash carried sits in a frozen wallet (ADR 0014).
+ *     A case still under review only blocks. The report lists every account banned this way
  *   - identities: ("supabase", old id) always, which is also how a re-run knows the account is already here;
  *     ("google" | "apple", subject) where the old account had them
  *   - demographics (ADR 0018 §9): gender (undisclosed → prefer_not_to_say) and birth year, where the old profile has
@@ -35,9 +39,10 @@
  * Running it again after a commit changes nothing (every write is keyed).
  */
 import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import postgres from "postgres";
 import { and, eq, inArray, isNotNull, like, sql as dsql } from "drizzle-orm";
-import { adminAlert, db, sql as appSql, ledger, users, userIdentities, ledgerEntries, ledgerAccounts, withdrawalBlocks, makePlatformBrandIn, platformAccountValues, platformBrandId, PLATFORM_BRAND, type Tx } from "@contestly/db";
+import { adminAlert, banUserIn, systemActorId, db, sql as appSql, ledger, users, userIdentities, ledgerEntries, ledgerAccounts, withdrawalBlocks, makePlatformBrandIn, platformAccountValues, platformBrandId, PLATFORM_BRAND, type Tx } from "@contestly/db";
 import type { WithdrawalBlockSource } from "@contestly/shared";
 import { DEMOGRAPHICS_MAX_ASKS, MAX_AGE_YEARS, ageStatus, type Gender } from "@contestly/shared/demographics";
 
@@ -62,16 +67,20 @@ const CHUNK = 500;
 const BLOCKING_HOLD_STATUSES = ["pending", "rejected"];
 /** Linked-withdrawal cases whose members are blocked: still being looked at, or found to be farming. Cleared ones aren't. */
 const BLOCKING_CASE_STATUSES = ["pending_review", "confirmed_farming"];
+/** The case status whose members also arrive banned (ADR 0018 §1). */
+export const FARMING_CASE_STATUS = "confirmed_farming";
+/** The ban category for them: not one of the report reasons, so the banned screen names none. */
+export const LEGACY_FARMING_BAN_CATEGORY = "legacy_farming";
 const NOTE_REASON_MAX = 200;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-class Stop extends Error {}
+export class Stop extends Error {}
 class DryRunDone extends Error {}
 const problems: string[] = [];
 const stopIf = (cond: boolean, msg: string) => { if (cond) problems.push(msg); };
 const sample = (ids: string[]) => `${ids.slice(0, 10).join(", ")}${ids.length > 10 ? ` … (+${ids.length - 10})` : ""}`;
 
-interface Legacy {
+export interface Legacy {
   id: string; email: string | null; confirmedAt: Date | null; createdAt: Date; meta: Record<string, unknown> | null;
   bannedUntil: Date | null; username: string | null; status: string | null; chatBannedUntil: Date | null;
   displayName: string | null; cashKobo: number; gender: Gender | null; birthYear: number | null;
@@ -146,8 +155,23 @@ async function readLegacy(l: postgres.TransactionSql) {
   return { name, rows, idents, totalText: total.kobo as string, holders: total.holders as number, orphanCash: orphans.n as number, profileCols: pr, blocks: await readBlocks(l) };
 }
 
-/** One reason the old app had to hold someone's withdrawals, before it's matched to an account here. */
-interface LegacyBlock { legacyUserId: string; source: WithdrawalBlockSource; ref: string; requiredAction: string | null; note: string }
+/**
+ * One reason the old app had to hold someone's withdrawals, before it's matched to an account here. `farmingCaseId`:
+ * a member of a case confirmed as farming, who is banned as well as blocked.
+ */
+export interface LegacyBlock { legacyUserId: string; source: WithdrawalBlockSource; ref: string; requiredAction: string | null; note: string; farmingCaseId?: string }
+
+/** A member of a linked-withdrawal case, as the old database has it. */
+export interface LegacyCaseMember { caseId: string; userId: string; status: string; releasedAt: Date | null }
+
+/** Members still held by their case (under review or confirmed farming, not released): a block each; confirmed ones are farming. */
+export function caseBlocks(members: LegacyCaseMember[]): LegacyBlock[] {
+  return members.filter((m) => BLOCKING_CASE_STATUSES.includes(m.status) && !m.releasedAt).map((m) => ({
+    legacyUserId: m.userId, source: "legacy_linked_case", ref: `${m.caseId}:${m.userId}`, requiredAction: null,
+    note: `Old app: one of the accounts in a linked-withdrawal case (${m.status}), case ${m.caseId}`,
+    ...(m.status === FARMING_CASE_STATUS ? { farmingCaseId: m.caseId } : {}),
+  }));
+}
 
 const clip = (t: unknown) => (typeof t === "string" ? t.replace(/\s+/g, " ").trim().slice(0, NOTE_REASON_MAX) : "");
 const naira = (kobo: number) => `₦${(kobo / 100).toLocaleString()}`;
@@ -168,10 +192,8 @@ async function readBlocks(l: postgres.TransactionSql): Promise<LegacyBlock[]> {
     out.push({ legacyUserId: r.user_id, source: "legacy_payout_hold", ref: r.id, requiredAction: null,
       note: `Old app: a ${naira(Number(r.amount_kobo ?? 0))} withdrawal held over its payout account (${r.conflict_kind ?? "no reason given"}), ${r.status}` });
   }
-  for (const r of await l`select m.case_id::text as case_id, m.user_id::text as user_id, c.status from public.linked_withdrawal_case_members m join public.linked_withdrawal_cases c on c.id = m.case_id where c.status in ${l(BLOCKING_CASE_STATUSES)} and m.released_at is null`) {
-    out.push({ legacyUserId: r.user_id, source: "legacy_linked_case", ref: `${r.case_id}:${r.user_id}`, requiredAction: null,
-      note: `Old app: one of the accounts in a linked-withdrawal case (${r.status}), case ${r.case_id}` });
-  }
+  const members = await l`select m.case_id::text as case_id, m.user_id::text as user_id, c.status, m.released_at from public.linked_withdrawal_case_members m join public.linked_withdrawal_cases c on c.id = m.case_id where c.status in ${l(BLOCKING_CASE_STATUSES)}`;
+  out.push(...caseBlocks(members.map((m) => ({ caseId: m.case_id, userId: m.user_id, status: m.status, releasedAt: m.released_at }))));
   return out;
 }
 
@@ -277,7 +299,7 @@ async function run(legacy: Awaited<ReturnType<typeof readLegacy>>) {
   }
 }
 
-async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { provider: string; subject: string }[]>, legacyBlocks: LegacyBlock[]): Promise<string> {
+export async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { provider: string; subject: string }[]>, legacyBlocks: LegacyBlock[]): Promise<string> {
   // What's here already: handles, emails, live identities.
   const existing = await tx.select({ id: users.id, handle: users.handle, email: users.email, isBrand: users.isBrand, isSystem: users.isSystem, isGuest: users.isGuest, adminRole: users.adminRole }).from(users);
   const taken = new Set(existing.map((u) => u.handle));
@@ -302,9 +324,11 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
    * chat timeout. Restricted isn't here: what it held back comes over as withdrawal blocks (blocksFor), never as the
    * payments freeze (withdrawals_frozen_at belongs to a payout contradiction, and clearing one would lift it).
    */
+  const farming = farmingCases(legacyBlocks);
   const standingOf = (r: Legacy) => {
-    const deactivated = r.status === "deactivated";
-    const suspended = !deactivated && !!r.bannedUntil && r.bannedUntil > now;
+    // A confirmed farmer's ban is the farming one (below), whatever else the old row says.
+    const deactivated = r.status === "deactivated" && !farming.has(r.id);
+    const suspended = !deactivated && !farming.has(r.id) && !!r.bannedUntil && r.bannedUntil > now;
     const chatTimeout = r.chatBannedUntil && r.chatBannedUntil > now ? r.chatBannedUntil : null;
     if (deactivated) counts.banned++;
     if (suspended) counts.suspended++;
@@ -336,7 +360,7 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
       if (!ATTACH_EXISTING || same.isBrand || same.isSystem || same.isGuest) { clash.push(r.id); continue; }
       // Joined to an account here: the old standing comes along too, adding to what's there, never clearing it.
       const st = standingOf(r);
-      if (st.bannedAt && same.adminRole) adminBans.push(r.id);
+      if ((st.bannedAt || farming.has(r.id)) && same.adminRole) adminBans.push(r.id);
       const set = Object.fromEntries(Object.entries(st).filter(([, v]) => v !== null));
       if (Object.keys(set).length) attachedStanding.push({ id: same.id, set });
       target.set(r.id, same.id); attachedIds.add(r.id); counts.attached++; continue;
@@ -406,6 +430,7 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
   const withAnswers = toImport.filter((r) => r.gender || r.birthYear != null).length;
 
   const blocks = await writeBlocks(tx, blocksFor(toImport, legacyBlocks, now), target);
+  const farmBans = await banFarming(tx, farming, target);
 
   return [
     `demographics: ${withAnswers} with gender or birth year (not asked again); not carried (unrecognised): gender ${notCarried.gender}, birth year ${notCarried.birthYear}`,
@@ -415,9 +440,43 @@ async function write(tx: Tx, toImport: Legacy[], oauthByLegacy: Map<string, { pr
     `handles changed to fit the rules or avoid a clash: ${counts.renamed}`,
     `banned (deactivated): ${counts.banned}; suspended: ${counts.suspended}; chat timeouts: ${counts.chatTimeout}`,
     ...blocks,
+    ...farmBans,
     `identities added: ${identRows.length}`,
     `cash journals: ${journals} written, ${replays} already there`,
   ].join("\n");
+}
+
+/** Old account → the confirmed farming case(s) it's in, from the blocks. */
+function farmingCases(legacyBlocks: LegacyBlock[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const b of legacyBlocks) if (b.farmingCaseId) out.set(b.legacyUserId, [...(out.get(b.legacyUserId) ?? []), b.farmingCaseId]);
+  return out;
+}
+
+/**
+ * Members of a case confirmed as farming arrive banned (ADR 0018 §1), on top of their block: through banUserIn, the
+ * one ban path, as the system, category legacy_farming, the case id as the admin note. Their cash is already carried;
+ * a ban freezes the wallet (ADR 0014). A re-run finds them banned and changes nothing. Never an admin here.
+ */
+async function banFarming(tx: Tx, farming: Map<string, string[]>, target: Map<string, string>): Promise<string[]> {
+  const here = [...farming].filter(([legacyId]) => target.has(legacyId));
+  if (!here.length) return [`banned (confirmed farming): 0`];
+  const rows = await tx.select({ id: users.id, handle: users.handle, adminRole: users.adminRole, bannedAt: users.bannedAt, bannedUntil: users.bannedUntil })
+    .from(users).where(inArray(users.id, here.map(([legacyId]) => target.get(legacyId)!)));
+  const byId = new Map(rows.map((u) => [u.id, u]));
+  const admins = here.filter(([legacyId]) => byId.get(target.get(legacyId)!)?.adminRole).map(([legacyId]) => legacyId);
+  if (admins.length) throw new Stop(`${admins.length} old account(s) in a case confirmed as farming are admins here; the import won't ban an admin. Sort these out by hand first: ${sample(admins)}`);
+  const system = await systemActorId(tx);
+  const lines: string[] = [];
+  let added = 0;
+  for (const [legacyId, cases] of here) {
+    const userId = target.get(legacyId)!, before = byId.get(userId)!;
+    const note = `Old app linked-withdrawal case ${cases.join(", ")}: confirmed farming (migration)`;
+    await banUserIn(tx, system, userId, note, { category: LEGACY_FARMING_BAN_CATEGORY });
+    if (!(before.bannedAt && !before.bannedUntil)) added++;
+    lines.push(`  banned (confirmed farming): old ${legacyId} → ${userId} (@${before.handle}), case ${cases.join(", ")}`);
+  }
+  return [`banned (confirmed farming): ${here.length} (${added} banned now, ${here.length - added} already banned)`, ...lines];
 }
 
 /**
@@ -464,7 +523,7 @@ async function writeBlocks(tx: Tx, all: LegacyBlock[], target: Map<string, strin
 }
 
 /** Inside the same transaction: every holder has exactly its cash, and the totals match, or it all rolls back. */
-async function reconcile(tx: Tx, toImport: Legacy[], totalKobo: number) {
+export async function reconcile(tx: Tx, toImport: Legacy[], totalKobo: number) {
   const entries = await tx.select({ refId: ledgerEntries.refId, amount: ledgerEntries.amountKobo, kind: ledgerAccounts.kind })
     .from(ledgerEntries).innerJoin(ledgerAccounts, eq(ledgerAccounts.id, ledgerEntries.accountId))
     .where(and(like(ledgerEntries.idempotencyKey, "migration:%:cash"), eq(ledgerAccounts.kind, "cash"), isNotNull(ledgerEntries.refId)));
@@ -480,17 +539,20 @@ async function reconcile(tx: Tx, toImport: Legacy[], totalKobo: number) {
   if (Number(fund?.balance ?? 0) !== -totalKobo) throw new Stop(`reconciliation: the migration funding account is ${fund?.balance ?? 0}, expected ${-totalKobo}`);
 }
 
-try {
-  await main();
-  await appSql.end();
-} catch (e) {
-  await appSql.end({ timeout: 5 });
-  if (e instanceof Stop) {
-    console.error("\nSTOPPED, nothing written:");
-    for (const p of problems) console.error(` - ${p}`);
-    if (e.message) console.error(` - ${e.message}`);
-  } else {
-    console.error("\nFAILED, nothing written (the transaction rolled back):", e);
+// Run as a script; imported (the integration test), it only exports the steps above.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    await main();
+    await appSql.end();
+  } catch (e) {
+    await appSql.end({ timeout: 5 });
+    if (e instanceof Stop) {
+      console.error("\nSTOPPED, nothing written:");
+      for (const p of problems) console.error(` - ${p}`);
+      if (e.message) console.error(` - ${e.message}`);
+    } else {
+      console.error("\nFAILED, nothing written (the transaction rolled back):", e);
+    }
+    process.exit(1);
   }
-  process.exit(1);
 }
