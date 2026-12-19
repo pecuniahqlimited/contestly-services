@@ -28,7 +28,7 @@ Still to build:
 | # | Step | Who | Done when |
 |---|---|---|---|
 | 1 | Full database export access from Lovable Cloud (a connection string or the service role key) | Solomon | oppygee can restore a full copy |
-| 2 | Decide the V2 admins and the ID verifications (§10) | Solomon | written here |
+| 2 | Decide the ID verifications (§10); the V2 admins are decided (19 Dec 2026: roles given in the console by a super admin) | Solomon | written here |
 | 3 | Staging deployed (roadmap row 12), then production | Solomon + Claude Code | smoke passes on both |
 | 4 | Money-safety import pieces: withdrawal blocks, payout holds, linked cases, the 3 farming bans; the import report | oppygee | dry run reports them, reconciled |
 | 5 | Firebase users created in bulk | oppygee | all imported accounts have a Firebase user on staging |
@@ -59,6 +59,7 @@ The money-safety pieces (step 4) and the two dry runs are not skipped to make a 
 | `deactivated` (50, closed by admins) | **banned** accounts (category `legacy_admin_closure`, with the old reason in the admin note). Their cash is still imported, into a frozen wallet as every ban does (ADR 0014), with a withdrawal block so an unban alone doesn't release it (ADR 0022); nothing is confiscated |
 | `referral_code`, `referrals` (6,929) | the code on the account; referrals as attribution records only, no rewards (decided 5 Nov) |
 | 30 corners, 624 follows | corners unlocked as granted (reason "carried over from the current app"); `is_official` carried as the official tick (`corners.official`, logged as the system with the reason "official in the current app"); `arena` (The Arena, the retired Payout Challenge's corner) left out with its follows and posts, and listed in the report, so 29 arrive; follows with alerts off where `muted`; lane, bio, slug; accent mapped to the nearest `CORNER_COLORS` |
+| Contestly_HQ (contestly070@gmail.com, owner of the official corner `contestly`) | the **platform brand** "Contestly" (decided 19 Dec 2026; ADR 0017 amendment): handle `contestly`, a verified brand account nobody signs in as (no email, no Google or Apple sign-in; the old id is kept so the corners import gives it its corner, official), `brands.is_platform`; its cash (₦0 today) carried like anyone's; no team at import (super admins add one in the console). `npm run contestly:brand` makes the same on staging and fresh databases |
 | corner posts (556) | **carried as text posts**, with their original dates, without reactions or replies (decided 8 Nov), so corners don't open empty. Posts that fail the name and safety filter are left out and listed in the report |
 | `device_tokens` (7,605; 1,184 seen in the last 30 days) | `device_tokens` with platform, install id and permission state, so nudges reach people on day one |
 | notification preferences | mapped onto the six nudge toggles, defaulting on |
@@ -123,7 +124,7 @@ Not imported (decided 28 Nov 2026, ADR 0020): the new app has no question bank; 
 ### 10. Still to decide
 
 - **ID verifications (38: 20 approved, 4 pending, 14 rejected, with ID documents and selfies).** Proposed: not migrated (V2 has no identity check); the 4 pending decided in the old app before cutover; documents deleted when the old database is retired.
-- **Admins (7 admins, 2 superadmins, 8 headmasters).** V2 admins are set separately; which people become V2 admins, and what headmasters become, is open.
+- ~~**Admins (7 admins, 2 superadmins, 8 headmasters).**~~ Answered 19 Dec 2026: nobody's old admin standing is carried. V2 has two roles, admin and super admin (`users.admin_role`); super admins come from `SUPER_ADMIN_EMAILS` and give every other role in the console (Admins), logged with a reason. Headmasters have no V2 role.
 
 ## Consequences
 

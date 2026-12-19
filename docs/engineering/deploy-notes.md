@@ -24,6 +24,23 @@ New env with this release (ADR 0013): `PAYSTACK_SECRET_KEY` (a `sk_test_…` key
 `PAYMENTS_RETURN_URL`, optionally `PAYMENTS_WEBHOOK_IP_ALLOWLIST`. Staging and production leave
 `PAYMENTS_DEV_TOOLS` unset (and set `NODE_ENV=production` in production).
 
+## 0081 (admin roles and the platform brand) — stop, migrate, start
+
+0081 replaces `users.is_admin` with `users.admin_role` (null, admin or super_admin; with `admin_role_since` and
+`admin_role_granted_by`): everyone who was an admin is an admin, nobody is a super admin yet. It also adds
+`brands.is_platform` (at most one, by a unique index). An old API, realtime or worker reads `is_admin` by name on every
+user read and fails once it's gone. Stop them, run `npm run db:migrate`, and start the new code.
+
+Before starting it, set `SUPER_ADMIN_EMAILS` (it replaces `ADMIN_EMAILS`, which nothing reads any more; remove it
+from the secrets): at start-up each account with one of those verified emails becomes a super admin, logged as the
+system with the reason `SUPER_ADMIN_EMAILS`, and so does one signing up with it later. Grant only: taking a role away
+is done in the console (Admins). There is always at least one super admin.
+
+The platform brand, Contestly: in production it arrives with the old app's import (Contestly_HQ, `npm run
+migrate:legacy`, then the corners import gives it the official corner). On staging or a fresh database run `npm run
+contestly:brand` once (idempotent). Its team is added in the console by a super admin; its prize limits
+(`official_prizes`) start at 0, so it can't publish a cash prize until a super admin sets them.
+
 ## 0080 (lanes and the official tick) — stop, migrate, start
 
 0080 replaces `parties.category` with `parties.lanes` (each party's category moved into it) and adds `parties.lane_other`
@@ -81,7 +98,9 @@ From a checkout with the production env instead, the same `npm run payments:brea
 Inside a container the OS user it records is the image's (`node`), so put who is running it in the
 reason. It prints what it did, or `break-glass refused: <code>` and exits 1.
 
-It grants `payments.config` to that admin (who must already be an admin, not banned or deleted), logs
+It grants `payments.config` to that admin (who must already hold an admin role, either one, and not be banned or
+deleted: `not_admin` otherwise; a super admin gives the role in the console, or with no super admin left, put an
+email in `SUPER_ADMIN_EMAILS` and restart the API), logs
 `payments.break_glass` in `admin_actions` as the system with the reason and the OS user, and raises a
 critical alert to the alert channels. Run it once per admin needed, then use the console's normal
 maker-checker flow for anything else. There is no API route for this, by design.

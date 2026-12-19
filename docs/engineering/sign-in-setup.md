@@ -46,9 +46,9 @@ Imported Apple users who hid their email have a `@privaterelay.appleid.com` addr
 
 ## API environment
 - [ ] `EMAIL_CODE_SECRET`, `PHONE_HASH_SECRET`: 32+ random bytes each. **`PHONE_HASH_SECRET` never changes** (contact matching depends on it).
-- [ ] `ADMIN_EMAILS` (your address), `API_PUBLIC_URL`, `AUTH_RETURN_URLS=contestly://auth,https://play.contestlyapp.com/auth`, `TRUSTED_PROXY_IPS` (Caddy's address as the API sees it; then CF-Connecting-IP is trusted only through Caddy from Cloudflare), `AUTH_MODE=firebase`, `NODE_ENV=production`.
+- [ ] `SUPER_ADMIN_EMAILS` (your address: a super admin at start-up, who gives everyone else a role in the console), `API_PUBLIC_URL`, `AUTH_RETURN_URLS=contestly://auth,https://play.contestlyapp.com/auth`, `TRUSTED_PROXY_IPS` (Caddy's address as the API sees it; then CF-Connecting-IP is trusted only through Caddy from Cloudflare), `AUTH_MODE=firebase`, `NODE_ENV=production`.
 - [ ] `WEB_ORIGIN` lists the web app's origins, the admin console's included.
-- [ ] The admin console signs in like the app: add its `/auth` page to `AUTH_RETURN_URLS`, and its domain to the Firebase Authorized domains. Admins come from `ADMIN_EMAILS`.
+- [ ] The admin console signs in like the app: add its `/auth` page to `AUTH_RETURN_URLS`, and its domain to the Firebase Authorized domains. Super admins come from `SUPER_ADMIN_EMAILS`; every other admin is given a role in the console (Admins) by a super admin.
 
 ## Deep links
 - [ ] Android app links already include `/auth`. iOS: add `/auth` to the `apple-app-site-association` the web app serves (no store release needed).

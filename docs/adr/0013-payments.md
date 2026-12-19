@@ -132,7 +132,12 @@ wrongly, or not at all; a timeout tells you nothing about whether a transfer wen
      outcome (a "failed" payout now paid, a top-up's amount changed), the request is superseded, not applied.
    Nobody approves, finalizes or confirms their own transaction. All logged in `admin_actions` and
    `payment_finalizations`.
-6. **Permissions.** The admin role stays one flag (`users.is_admin`); payments add four permissions per
+6. **Permissions.** Payment permissions sit beside the admin role, never inside it. The role (amended 19 Dec
+   2026) is `users.admin_role`: admin or super_admin, either one runs the console and either can hold payment
+   permissions; only a super admin gives or takes roles, runs the Contestly team and sets Contestly's prize limits.
+   Losing the role (removed, a ban, account deletion) takes every payments permission with it, logged, as a ban
+   always has; removing the role of one of the last two `.config` holders is refused like a revoke
+   (`config_holder_floor`). Payments add four permissions per
    admin (`admin_permissions`): `payments.view`, `.approve`, `.finalize`, `.config`. Granting is loosening,
    so it's maker-checker (`payment_permission_grants`): a `.config` holder asks, a different `.config`
    holder confirms, and the grantee can never confirm their own grant; otherwise one admin could make a
@@ -159,8 +164,8 @@ wrongly, or not at all; a timeout tells you nothing about whether a transfer wen
    critical alert, all in one transaction. It refuses (`not_stuck`) unless there are fewer than two unbanned
    holders; `--force` overrides, and the log row and the alert record that it was forced. It is never an API route: the controls above protect the console
    from its admins; break-glass is for whoever already controls the servers. Dev sessions and seeded dev admins hold all four. **Who is an admin at
-   all** (`ADMIN_EMAILS`, and `DEV_ADMIN_HANDLES` in dev) **is controlled by whoever controls the
-   environment**: none of these controls protect against them, so production secrets and deploys need
+   all** (super admins from `SUPER_ADMIN_EMAILS`, who give everyone else a role in the console; `DEV_ADMIN_HANDLES`
+   in dev) **is controlled by whoever controls the environment**: none of these controls protect against them, so production secrets and deploys need
    their own two-person rule.
 7. **Double entry, and the invariants.** `ledger.journal()` is the only way money moves: legs that sum to
    zero, every account locked in id order, idempotent on its key (a replay with different legs is an

@@ -19,7 +19,8 @@ This is the complete list of what a person can set out to do in Contestly, as de
 | Corner host | A player who has unlocked a corner, or a verified brand | Everything a host can, plus posts to followers, a Regulars board and party alerts to followers. One corner per account |
 | Brand | A verified business profile run by one or more players | Host parties with cash, product or experience prizes; message players who joined its parties; never joins as a player |
 | Brand team member | A player attached to a brand with a role | Host on the brand's behalf; the brand is shown as host, the person is recorded |
-| Admin | Internal | Verification review, question bank, flags, configuration; out of scope here |
+| Admin | Internal, with a role: admin or super admin (19 Dec 2026) | Verification review, flags, configuration; a super admin also gives and takes roles, runs the Contestly team and sets Contestly's prize limits; out of scope here |
+| Contestly team member | An admin added to the platform brand's team by a super admin | Hosts as Contestly, exactly as any brand team does; Contestly's cash prizes are platform money within its monthly budget and per-party limit |
 
 **Scope.** Two game modes (Party, The Climb), the social layer, accounts and money. Admin tooling, analytics and marketing surfaces are not covered. Every intent below has a corresponding screen or state in the prototype (`Prototype.jsx`, UI flow tab).
 
@@ -279,5 +280,7 @@ Every nudge is a worker-emitted event delivered as push when the app is closed a
 | T9 | add, edit, reorder, hide or remove templates without a release | Templates are versioned data in the console, with a preview that names what a host would have to fix; every save takes a reason. Removing one never changes parties already made from it. |
 | T10 | catch a host feeding a prize to a friend | The held-prize queue: who's linked to the host and how. One admin clears or rejects, with a reason. |
 | T11 | see bad questions | Flagged questions: what players flagged, by reason, and which were voided; the host is reachable from the moderation queue. |
+| T12 | decide who runs the console (super admin) | Admins: everyone with a role, since when and who gave it; make admin, make super admin, remove, each with a reason. There is always one super admin left; removing a role takes the payment permissions and the Contestly team place with it. |
+| T13 | run Contestly's own parties and their prizes (super admin) | Contestly: its team (admins only), the per-party limit and the monthly budget, this month's spend and what's left, each funded party with who published it. A team member's builder says which limit refused a prize and what's left. |
 
 **How it plays:** pick an occasion (or start from scratch) → write or finish every question and mark the right answers → set the pace → keep it free or put up a prize (the fee shown) → you host, you don't play → friends join and play like any party → prizes pay out, unless a linked winner's cash prize is held for an admin → your questions stay with that party.
