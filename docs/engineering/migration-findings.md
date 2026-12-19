@@ -29,7 +29,8 @@ Read-only look at the current app's Supabase database (Lovable project "Contestl
 - `account_restrictions`: **137 open "pnd"** (post-no-debit: withdrawals blocked, play allowed), 29 resolved, 17 expired suspensions.
 - `payout_account_holds`: 120 (bank-account conflicts across users, unverified emails).
 - `linked_withdrawal_cases` and `risk_*` tables (risk signals, identity links).
-- Open PNDs map to a withdrawal block with the old reason and a note for admins; open payout holds map to linked payment issues.
+- Open PNDs map to a withdrawal block with the old reason and a note for admins; pending and rejected payout holds and members of open linked cases do too (ADR 0022).
+- **19 Dec export** (`contestly_261219.backup`, the one the import uses): 23,412 accounts; ₦298,368 cash across 1,404 holders (active ₦230,388; restricted 92 accounts, ₦52,513; deactivated 50 accounts, ₦15,467); 151 open pnd (identity_verification 93, email_change 57, staff_review 1; by source manual, payout_farming, system, linked_withdrawal_case); payout holds pending 26 (₦22,532), approved 30, rejected 91; linked cases confirmed_farming 3 (6 accounts), pending_review 7 (11), cleared 1; liens 0; 164 under 18 by birth year, 21 holding cash. Restoring it needs `create schema auth` first and pg_restore 18.
 
 ## Referrals (codes keep working; no rewards)
 - Every profile has a `referral_code`; links are `/r/` and `/ref/` (already Android app links, served by the web app on iOS).

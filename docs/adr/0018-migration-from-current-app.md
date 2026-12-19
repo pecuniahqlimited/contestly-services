@@ -17,11 +17,11 @@ The new app replaces the current one in both stores without a store release: the
 | `withdrawable_points` | **cash**, 1 point = ₦1 = 100 kobo |
 | `enrollment_points − withdrawable_points` | **not carried** (bonus coins, decided 28 Nov 2026). Never withdrawable, and nothing to spend them on in the new app |
 | `points`, levels, streaks, loto | not carried (lifetime score and retired features) |
-| open `pnd` restrictions | a withdrawal block, reason `legacy_pnd`, with the old note, visible to admins |
-| open `payout_account_holds`, linked withdrawal cases | linked payment issues, cleared under ADR 0013's two-admin rule |
+| open `pnd` restrictions | a withdrawal block (`withdrawal_blocks`, ADR 0022) with the old required action and reason, cleared by two admins |
+| pending or rejected `payout_account_holds`; members of linked withdrawal cases under review or confirmed as farming | withdrawal blocks (ADR 0022) |
 | `chat_banned_until` in the future | a chat timeout until that time |
-| `restricted` status | as above, from its restrictions |
-| `deactivated` (46, closed by admins) | **banned** accounts (category `legacy_admin_closure`, with the old reason in the admin note). Their cash is still imported, into a frozen wallet as every ban does (ADR 0014); nothing is confiscated |
+| `restricted` status | as above, from its restrictions; one with no open restriction gets a block of its own (ADR 0022). Never the payments freeze |
+| `deactivated` (46, closed by admins) | **banned** accounts (category `legacy_admin_closure`, with the old reason in the admin note). Their cash is still imported, into a frozen wallet as every ban does (ADR 0014), with a withdrawal block so an unban alone doesn't release it (ADR 0022); nothing is confiscated |
 | `referral_code`, `referrals` | the code on the account; referrals as attribution records only, no rewards (decided 5 Nov) |
 | 29 corners, follows | corners unlocked as granted (reason "carried over from the current app"); the two official ones flagged as such; follows with alerts off where `muted`; lane, bio, slug; accent mapped to the nearest `CORNER_COLORS` |
 | corner posts (343) | **carried as text posts**, with their original dates, without reactions or replies (decided 8 Nov), so corners don't open empty. Posts that fail the name and safety filter are left out and listed in the report |

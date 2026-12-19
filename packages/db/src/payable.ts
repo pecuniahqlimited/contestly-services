@@ -62,6 +62,8 @@ export interface WithdrawContext {
   /** app_config "phone" is on: a person needs a verified number to withdraw. Off at launch (18 Dec 2026). */
   phoneRequired: boolean;
   linkedIssue?: boolean;
+  /** A withdrawal block from the old app no two admins have cleared yet (withdrawal_blocks, ADR 0022). */
+  withdrawalBlocked?: boolean;
   /** A brand's account (ADR 0017 §8): whether it's verified, and why its owner couldn't withdraw as a person (null: they could). */
   brand?: { verified: boolean; ownerBlock: WithdrawBlockReason | null };
 }
@@ -86,6 +88,7 @@ export function withdrawBlockReason(u: WithdrawFields, ctx: WithdrawContext): Wi
   if (isUnderPaymentReview(u)) return "payment_review";
   if (ctx.owedKobo > 0) return "amount_owed";
   if (ctx.linkedIssue) return "linked_payment_issue";
+  if (ctx.withdrawalBlocked) return "withdrawal_blocked";
   return null;
 }
 

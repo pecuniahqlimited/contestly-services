@@ -1,7 +1,7 @@
 import { pgTable, uuid, text, integer, bigint, real, boolean, timestamp, date, jsonb, primaryKey, uniqueIndex, index, pgEnum, serial, check, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { Gender, StateId } from "@contestly/shared/demographics";
-import { ALERT_SEVERITIES, CREW_ROLES, FEED_KINDS, CHAT_MEMBER_STATES, CHAT_MESSAGE_KINDS, CHAT_THREAD_KINDS, CLIMB_AWARD_STATUSES, CLIMB_RUN_STATUSES, PRIZE_KINDS, type CancelledBy, type CancelReason, type CancelCounts, type ChallengeQuestion, type ClimbLadder, type ClimbWordGame, type AboutAnswers, type AboutConfig, type PartyLimits, FEE_BEARERS, PAYMENT_PERMISSIONS, PAYOUT_STATUSES, TOPUP_STATUSES, CORNER_STATUSES, CORNER_COLORS, type CornerColor, type Category, type CornerUnlockConfig, type NewPlayerExclusion, type NewPlayerStatus, type NewPlayerVia, DEFAULT_TIME_ZONE, type NudgeActor, type NudgeCategory, type NudgeChannel, type NudgeKind, type NudgeSkipReason, type NudgeStatus, HELD_PRIZE_STATUSES, type HeldPrizeEvidence, type HeldPrizeOutcome, type HostWrittenRules, type PartyTemplateCopy, type PartyTemplatesConfig, BRAND_ROLES, BRAND_VERIFICATION_STATUSES, BRAND_INVITE_STATUSES, BRAND_EVENT_KINDS, type BrandEventKind } from "@contestly/shared";
+import { ALERT_SEVERITIES, CREW_ROLES, FEED_KINDS, CHAT_MEMBER_STATES, CHAT_MESSAGE_KINDS, CHAT_THREAD_KINDS, CLIMB_AWARD_STATUSES, CLIMB_RUN_STATUSES, PRIZE_KINDS, type CancelledBy, type CancelReason, type CancelCounts, type ChallengeQuestion, type ClimbLadder, type ClimbWordGame, type AboutAnswers, type AboutConfig, type PartyLimits, FEE_BEARERS, PAYMENT_PERMISSIONS, WITHDRAWAL_BLOCK_SOURCES, WITHDRAWAL_BLOCK_STATUSES, PAYOUT_STATUSES, TOPUP_STATUSES, CORNER_STATUSES, CORNER_COLORS, type CornerColor, type Category, type CornerUnlockConfig, type NewPlayerExclusion, type NewPlayerStatus, type NewPlayerVia, DEFAULT_TIME_ZONE, type NudgeActor, type NudgeCategory, type NudgeChannel, type NudgeKind, type NudgeSkipReason, type NudgeStatus, HELD_PRIZE_STATUSES, type HeldPrizeEvidence, type HeldPrizeOutcome, type HostWrittenRules, type PartyTemplateCopy, type PartyTemplatesConfig, BRAND_ROLES, BRAND_VERIFICATION_STATUSES, BRAND_INVITE_STATUSES, BRAND_EVENT_KINDS, type BrandEventKind } from "@contestly/shared";
 
 export const partyStatus = pgEnum("party_status", ["open", "live", "finished", "cancelled"]);
 export const fundingKind = pgEnum("funding_kind", ["pooled", "host"]);
@@ -949,6 +949,34 @@ export const linkedIssueClearances = pgTable("linked_issue_clearances", {
 }, (t) => [uniqueIndex("linked_issue_clearances_one_open").on(t.userId).where(sql`status = 'awaiting_second_admin'`)]);
 
 /**
+ * Withdrawal blocks (ADR 0022): a reason carried over from the old app (migrate:legacy) that holds this person's
+ * withdrawals until it's cleared. Clearing is loosening, so maker-checker: one admin with payments.finalize asks with
+ * a reason (awaiting_second_admin; still blocking), a different one confirms (cleared); neither is the account holder.
+ * One row per old reason, keyed by (source, ref) so a re-run of the import adds nothing. Never deleted.
+ */
+export const withdrawalBlocks = pgTable("withdrawal_blocks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  source: text("source", { enum: WITHDRAWAL_BLOCK_SOURCES }).notNull(),
+  /** What the old app asked of them to lift it (identity_verification, email_change, staff_review), where it said. */
+  requiredAction: text("required_action"),
+  /** What an admin reads: where it came from and why, in a line. */
+  note: text("note").notNull(),
+  /** The old row it came from (a restriction, hold or case id; the old account id for a status). */
+  ref: text("ref").notNull(),
+  status: text("status", { enum: WITHDRAWAL_BLOCK_STATUSES }).notNull().default("open"),
+  clearReason: text("clear_reason"),
+  clearRequestedByUserId: uuid("clear_requested_by_user_id").references(() => users.id),
+  clearRequestedAt: timestamp("clear_requested_at", { withTimezone: true }),
+  clearedByUserId: uuid("cleared_by_user_id").references(() => users.id),
+  clearedAt: timestamp("cleared_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex("withdrawal_blocks_source_ref").on(t.source, t.ref),
+  index("withdrawal_blocks_user_not_cleared").on(t.userId).where(sql`status <> 'cleared'`),
+]);
+
+/**
  * Granting payments permissions is loosening (ADR 0013): a payments.config holder asks, a different one
  * confirms; never the grantee, never for themselves. Revoking applies at once. Never edited after.
  */
@@ -1646,6 +1674,7 @@ export type PaymentConfigChange = typeof paymentConfigChanges.$inferSelect;
 export type OwedWaiver = typeof owedWaivers.$inferSelect;
 export type PaymentPermissionGrant = typeof paymentPermissionGrants.$inferSelect;
 export type LinkedIssueClearance = typeof linkedIssueClearances.$inferSelect;
+export type WithdrawalBlock = typeof withdrawalBlocks.$inferSelect;
 export type AdminBanRequest = typeof adminBanRequests.$inferSelect;
 export type InvariantAcknowledgment = typeof invariantAcknowledgments.$inferSelect;
 export type Party = typeof parties.$inferSelect;
