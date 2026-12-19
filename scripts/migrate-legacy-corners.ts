@@ -13,7 +13,10 @@
  * What it writes:
  *   - one corner per owner, unlocked and marked granted ("Carried over from the old app"), with the old id,
  *     name, bio, creation time, the nearest colour from CORNER_COLORS and a lane where the old free-text lane
- *     names one of ours (else none). The unlock celebration counts as seen: they've had a corner for a while.
+ *     names one of the offered lanes (the lanes config; else none). An official corner there arrives with the official
+ *     tick here, logged as the system with the reason "official in the current app" (19 Dec 2026).
+ *     The Arena (slug "arena", the retired Payout Challenge's corner) isn't carried, nor its follows and posts;
+ *     the report lists it. The unlock celebration counts as seen: they've had a corner for a while.
  *     An owner with more than one old corner keeps the one with the most follows (official first, then the
  *     oldest); the others' follows and posts join it.
  *   - follows (a muted follow → party alerts off), never the owner following their own corner
@@ -22,28 +25,34 @@
  *     land in feeds as new.
  *   - reactions on those posts, only the emojis this app has (CORNER_REACTIONS)
  *
+ * Old parties aren't carried (ADR 0018: no history), so no old party's category has anywhere to land.
+ *
  * It skips (and counts) anything whose person isn't here (not imported). It stops, writing nothing, if an
  * owner already has a different corner here, or the totals written don't match what it planned.
  */
+import { pathToFileURL } from "node:url";
 import postgres from "postgres";
 import { and, eq, inArray, sql as dsql } from "drizzle-orm";
-import { db, sql as appSql, corners, follows, cornerPosts, cornerPostReactions, userIdentities, type Tx } from "@contestly/db";
-import { CATEGORIES, CORNER_COLORS, CORNER_REACTIONS, type Category, type CornerColor } from "@contestly/shared";
+import { db, sql as appSql, corners, follows, cornerPosts, cornerPostReactions, userIdentities, offeredLaneNames, recordAdminAction, systemActorId, type Tx } from "@contestly/db";
+import { CORNER_COLORS, CORNER_REACTIONS, type CornerColor } from "@contestly/shared";
 
 const COMMIT = process.argv.includes("--commit");
 const LEGACY_PROVIDER = "supabase";
 const GRANT_REASON = "Carried over from the old app (migration)";
+export const OFFICIAL_REASON = "official in the current app";
+/** Old corners left behind, by slug: The Arena was the retired Payout Challenge's corner. */
+export const NOT_CARRIED = new Map([["arena", "The Arena: the retired Payout Challenge's corner"]]);
 const NAME_MAX = 40, BIO_MAX = 280, POST_MAX = 5000;
 
-class Stop extends Error {}
+export class Stop extends Error {}
 class DryRunDone extends Error {}
 
-interface OldCorner { id: string; slug: string; owner_id: string; display_name: string | null; lane: string | null; bio: string | null; accent: string | null; is_official: boolean; created_at: Date }
-interface OldFollow { corner_id: string; user_id: string; created_at: Date; muted: boolean | null }
-interface OldPost { id: string; corner_id: string; author_id: string; body: string | null; created_at: Date; hidden_at: Date | null }
-interface OldReaction { post_id: string; user_id: string; emoji: string; created_at: Date }
+export interface OldCorner { id: string; slug: string; owner_id: string; display_name: string | null; lane: string | null; bio: string | null; accent: string | null; is_official: boolean; created_at: Date }
+export interface OldFollow { corner_id: string; user_id: string; created_at: Date; muted: boolean | null }
+export interface OldPost { id: string; corner_id: string; author_id: string; body: string | null; created_at: Date; hidden_at: Date | null }
+export interface OldReaction { post_id: string; user_id: string; emoji: string; created_at: Date }
 
-async function readLegacy(l: postgres.TransactionSql) {
+async function readLegacy(l: postgres.TransactionSql): Promise<Legacy> {
   const [{ name }] = await l`select current_database() as name`;
   const cornersRows = await l<OldCorner[]>`select id, slug, owner_id, display_name, lane, bio, accent, coalesce(is_official, false) as is_official, created_at from public.corners`;
   const followRows = await l<OldFollow[]>`select corner_id, user_id, created_at, muted from public.corner_follows`;
@@ -56,12 +65,12 @@ async function readLegacy(l: postgres.TransactionSql) {
 
 // ---------- shaping ----------
 
-/** The first of our lanes the old free-text lane names (earliest in the text), or null. */
-export function laneOf(text: string | null): Category | null {
+/** The first of the offered lanes the old free-text lane names (earliest in the text), or null. */
+export function laneOf(text: string | null, lanes: readonly string[]): string | null {
   if (!text) return null;
   const t = text.toLowerCase();
-  let best: { lane: Category; at: number } | null = null;
-  for (const lane of CATEGORIES) {
+  let best: { lane: string; at: number } | null = null;
+  for (const lane of lanes) {
     const at = t.indexOf(lane.toLowerCase());
     if (at >= 0 && (!best || at < best.at)) best = { lane, at };
   }
@@ -104,7 +113,7 @@ async function main() {
   }
 }
 
-async function run(legacy: Awaited<ReturnType<typeof readLegacy>>) {
+async function run(legacy: Legacy) {
   console.log(`old database: ${legacy.name}: ${legacy.cornersRows.length} corners, ${legacy.followRows.length} follows, ${legacy.postRows.length} text posts, ${legacy.reactionRows.length} reactions on them`);
   let summary = "";
   try {
@@ -121,7 +130,22 @@ async function run(legacy: Awaited<ReturnType<typeof readLegacy>>) {
   }
 }
 
-async function write(tx: Tx, legacy: Awaited<ReturnType<typeof readLegacy>>): Promise<string> {
+/** What the old database holds, as read in one snapshot. */
+export interface Legacy { name: string; cornersRows: OldCorner[]; followRows: OldFollow[]; postRows: OldPost[]; reactionRows: OldReaction[] }
+
+export async function write(tx: Tx, legacyAll: Legacy): Promise<string> {
+  // Corners not carried go first, with their follows, posts and reactions.
+  const left = legacyAll.cornersRows.filter((c) => NOT_CARRIED.has(c.slug));
+  const leftIds = new Set(left.map((c) => c.id));
+  const leftPosts = new Set(legacyAll.postRows.filter((p) => leftIds.has(p.corner_id)).map((p) => p.id));
+  const legacy: Legacy = {
+    ...legacyAll,
+    cornersRows: legacyAll.cornersRows.filter((c) => !leftIds.has(c.id)),
+    followRows: legacyAll.followRows.filter((f) => !leftIds.has(f.corner_id)),
+    postRows: legacyAll.postRows.filter((p) => !leftIds.has(p.corner_id)),
+    reactionRows: legacyAll.reactionRows.filter((r) => !leftPosts.has(r.post_id)),
+  };
+  const lanes = await offeredLaneNames(tx);
   // Old account id → account here.
   const idents = await tx.select({ externalId: userIdentities.externalId, userId: userIdentities.userId }).from(userIdentities)
     .where(and(eq(userIdentities.provider, LEGACY_PROVIDER), dsql`${userIdentities.disabledAt} is null`));
@@ -160,17 +184,23 @@ async function write(tx: Tx, legacy: Awaited<ReturnType<typeof readLegacy>>): Pr
     if (existingById.has(c.id)) { alreadyHere++; continue; }
     const other = existingByOwner.get(owner);
     if (other) { conflicts.push(`"${c.slug}" (owner already has corner ${other})`); continue; }
-    const lane = laneOf(c.lane);
+    const lane = laneOf(c.lane, lanes);
     if (!lane && c.lane) laneMisses.push(c.lane);
     cornerRows.push({
       id: c.id, ownerUserId: owner, name: clip(c.display_name, NAME_MAX) ?? clip(c.slug, NAME_MAX)!, bio: clip(c.bio, BIO_MAX),
       lane, laneChosenAt: lane ? now : null, color: colorOf(c.accent),
       status: "unlocked", level: 1, unlockedAt: now, celebrationSeenAt: now,
-      grantedAt: now, grantedReason: GRANT_REASON, createdAt: c.created_at,
+      grantedAt: now, grantedReason: GRANT_REASON, createdAt: c.created_at, official: c.is_official,
     });
   }
   if (conflicts.length) throw new Stop(`${conflicts.length} owner(s) already have a different corner here; sort these out first: ${conflicts.join("; ")}`);
   if (cornerRows.length) await tx.insert(corners).values(cornerRows);
+  // The official tick, logged like an admin's, as the system.
+  const officials = cornerRows.filter((c) => c.official);
+  if (officials.length) {
+    const system = await systemActorId(tx);
+    for (const c of officials) await recordAdminAction(tx, { adminUserId: system, action: "corner.official", targetType: "corner", targetId: c.id!, reason: OFFICIAL_REASON, before: { official: false }, after: { official: true } });
+  }
 
   // Follows, into the kept corner; one per person per corner; never the owner's own.
   const followRows = new Map<string, typeof follows.$inferInsert>();
@@ -232,7 +262,8 @@ async function write(tx: Tx, legacy: Awaited<ReturnType<typeof readLegacy>>): Pr
   if (havePosts !== postRows.length) throw new Stop(`expected ${postRows.length} posts, found ${havePosts}`);
 
   return [
-    `corners: ${cornerRows.length} carried (unlocked, granted), ${alreadyHere} already here${skipped.ownerMissing.length ? `, ${skipped.ownerMissing.length} skipped (owner not imported: ${skipped.ownerMissing.join(", ")})` : ""}`,
+    `corners: ${cornerRows.length} carried (unlocked, granted; ${officials.length} official), ${alreadyHere} already here${skipped.ownerMissing.length ? `, ${skipped.ownerMissing.length} skipped (owner not imported: ${skipped.ownerMissing.join(", ")})` : ""}`,
+    ...left.map((c) => `not carried: "${c.slug}" (${NOT_CARRIED.get(c.slug)}), with its ${legacyAll.followRows.filter((f) => f.corner_id === c.id).length} follows and ${legacyAll.postRows.filter((p) => p.corner_id === c.id).length} posts`),
     ...notes,
     `lanes: ${cornerRows.filter((c) => c.lane).length} matched one of ours; ${laneMisses.length} left empty for the owner to pick (${[...new Set(laneMisses)].map((l) => `"${l}"`).join(", ")})`,
     `follows: ${fr.length} (skipped: ${skipped.followerMissing} follower not imported, ${skipped.ownFollow} an owner following their own corner)`,
@@ -241,10 +272,13 @@ async function write(tx: Tx, legacy: Awaited<ReturnType<typeof readLegacy>>): Pr
   ].join("\n");
 }
 
-main()
-  .then(() => process.exit(0))
-  .catch((e) => {
-    if (e instanceof Stop) console.error(`\nSTOPPED, nothing written: ${e.message}`);
-    else console.error(e);
-    process.exit(1);
-  });
+// Run as a script; imported (the integration test), it only exports write().
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main()
+    .then(() => process.exit(0))
+    .catch((e) => {
+      if (e instanceof Stop) console.error(`\nSTOPPED, nothing written: ${e.message}`);
+      else console.error(e);
+      process.exit(1);
+    });
+}
