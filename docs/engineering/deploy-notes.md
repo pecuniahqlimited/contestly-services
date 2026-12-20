@@ -121,7 +121,11 @@ then. `--force` grants anyway; the `admin_actions` row and the alert both record
   and emailed invite is built from it. On the web host, Caddy sends `/p/*` to the API (`GET /p/:id`,
   `routes/sharePage.ts`): a small page with the Open Graph tags (the party's name, "Play on Contestly", the web
   build's `/og-image.jpg`; never an amount) that moves a person on to `/party/<id>` in the web app. Everything
-  else on that host stays the static web build. Check a link in WhatsApp and iMessage before launch: the preview
+  else on that host stays the static web build. The web builds run on their own droplet (contestly-app's
+  `deploy/frontend/` and `docs/engineering/deploy-prod.md`), so its Caddy reaches the API over the internet and
+  every share click arrives from that droplet's address: `/p/:id` has its own limit (`share-page`,
+  `RATE_LIMIT_SHARE_PAGE_PER_MINUTE`, 3,000 a minute) instead of the 300 signed-out one, which would count every
+  click as one visitor. Check a link in WhatsApp and iMessage before launch: the preview
   is cached by them for a while, so test with a party you haven't shared before.
 - **Party templates (ADR 0015, superseded by ADR 0020; 0070–0072 reshape them).** Migrations 0050–0056 roll. 0050 writes template config version 1; 0052
   adds the `prize_hold` account kind (an enum value, outside a transaction); 0053 adds
