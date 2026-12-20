@@ -33,6 +33,8 @@ export interface Limits {
   reportsPerHour: number;
   /** People searches per user per minute (GET /users/search, and the corner follow-ask search). */
   peopleSearchPerMinute: number;
+  /** Share pages (GET /p/:id) per client IP per minute, instead of the signed-out limit (see below). */
+  sharePagePerMinute: number;
 }
 
 /**
@@ -57,6 +59,10 @@ export interface Limits {
  * - 60 people searches per user a minute. The app searches as you type (debounced), so a person looking for a
  *   few friends makes a dozen or two; past 60 a minute it's someone walking the user list. Use past
  *   three-quarters of it is logged (heavy use) before anything is refused.
+ * - 3,000 share pages a minute per client IP, in place of the 300 signed-out one. The web build is served from its
+ *   own droplet, whose Caddy forwards /p/* to the API, so every share click arrives from that droplet's address and
+ *   this works as one limit for everyone. A share page is one lookup by primary key, cached by the apps that preview
+ *   it for an hour; 3,000 a minute (50 a second) is far past a party link going round WhatsApp and still caps a script.
  * - The code-send alert at 2,000 an hour across everyone: sends cost money and a sudden spike is either
  *   a launch moment or someone spraying addresses from many IPs; either way an admin should know.
  */
@@ -72,4 +78,5 @@ export const limitsFromEnv = (env = process.env): Limits => ({
   codeSendsAlertPerHour: int("ALERT_CODE_SENDS_PER_HOUR", 2000, env),
   reportsPerHour: int("RATE_LIMIT_REPORTS_PER_HOUR", 20, env),
   peopleSearchPerMinute: int("RATE_LIMIT_PEOPLE_SEARCH_PER_MINUTE", 60, env),
+  sharePagePerMinute: int("RATE_LIMIT_SHARE_PAGE_PER_MINUTE", 3000, env),
 });

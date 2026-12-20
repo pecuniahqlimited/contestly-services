@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { db, parties } from "@contestly/db";
 import { publicWebUrl } from "../publicWebUrl.js";
+import { limit } from "../redis.js";
 
 /**
  * A party's share link, `${PUBLIC_WEB_URL}/p/<id>` (partyLinks in invites.ts), as a page with link-preview (Open
@@ -59,7 +60,9 @@ export function sharePageHtml(p: { title: string | null; id: string | null }, ba
 }
 
 export async function sharePageRoutes(app: FastifyInstance) {
-  app.get("/p/:id", async (req, reply) => {
+  // Its own limit, not the signed-out one: every click arrives from the web droplet's Caddy (limits.ts).
+  app.get("/p/:id", { config: { rateLimit: false } }, async (req, reply) => {
+    await limit("share-page", req.clientIp, app.limits.sharePagePerMinute, 60);
     const { id } = req.params as { id: string };
     // An unknown party still gets a page (the app says what's wrong), just not a name.
     const partyId = UUID.test(id) ? id : null;
