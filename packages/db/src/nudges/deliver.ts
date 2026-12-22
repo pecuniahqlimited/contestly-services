@@ -42,7 +42,9 @@ export interface DeliveryDeps extends CheckDeps {
   now?: () => Date;
 }
 
-export type Delivered = { id: string; kind: NudgeKind; userId: string; status: "sent" | "skipped" | "withdrawn"; channel?: "push" | "banner"; skipReason?: NudgeSkipReason; pushes?: number };
+export type Delivered = { id: string; kind: NudgeKind; userId: string; status: "sent" | "skipped" | "withdrawn"; channel?: "push" | "banner"; skipReason?: NudgeSkipReason; pushes?: number;
+  /** Why each device the push provider refused was refused ("ios: messaging/…"), for the worker's log; never a token. */
+  pushErrors?: string[] };
 
 /** Live-party events don't count towards the daily push cap. */
 const LIVE_PARTY_KINDS = (Object.keys(NUDGE_KINDS) as NudgeKind[]).filter((k) => NUDGE_KINDS[k].livePartyEvent);
@@ -129,17 +131,22 @@ async function push(deps: DeliveryDeps, row: NudgeRow): Promise<Outcome> {
   if (!devices.length) return skip("no_device");
   let sent = 0;
   const invalid: string[] = [];
+  const errors: string[] = [];
   for (const d of devices) {
     const res = await deps.push.send({
       token: d.token!, platform: d.platform, title: row.title, body: row.body,
       data: { nudgeId: row.id, kind: row.kind, deepLink: row.deepLink, reason: row.reason },
     });
     if (res.ok) sent++;
-    else if (res.invalidToken) invalid.push(d.id);
+    else {
+      errors.push(`${d.platform}: ${res.error}`);
+      if (res.invalidToken) invalid.push(d.id);
+    }
   }
   if (invalid.length) await db.update(deviceTokens).set({ token: null }).where(inArray(deviceTokens.id, invalid));
-  if (sent) return { status: "sent", channel: "push", pushes: sent };
-  return skip(invalid.length === devices.length ? "no_device" : "push_failed");
+  const pushErrors = errors.length ? { pushErrors: errors } : {};
+  if (sent) return { status: "sent", channel: "push", pushes: sent, ...pushErrors };
+  return { ...skip(invalid.length === devices.length ? "no_device" : "push_failed"), ...pushErrors };
 }
 
 /** The app reports a nudge opened (tapped) or dismissed. The first report of each sticks. Null when it isn't theirs. */
