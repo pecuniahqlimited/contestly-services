@@ -10,7 +10,7 @@ import type { Client } from "colyseus";
 import { eq } from "drizzle-orm";
 import { assertBrandCan, canReadThread, db, getChatConfig, parties, threadById, type ChatSender, type ChatThread } from "@contestly/db";
 import { assertNotBanned, refuseNewGuests, resolveUser } from "@contestly/auth";
-import { BRAND_ROLE_FORBIDDEN, MSG, SIGN_UP_REQUIRED, brandRoleCan, chatThreadChannel, chatUserChannel, inboxSendSchema, partyChatFromOutside, watchThreadSchema } from "@contestly/shared";
+import { BRAND_ROLE_FORBIDDEN, MSG, THREAD_WATCH_REFRESH_MS, THREAD_WATCH_TTL_SECONDS, SIGN_UP_REQUIRED, brandRoleCan, chatThreadChannel, chatUserChannel, inboxSendSchema, partyChatFromOutside, threadWatchKey, watchThreadSchema } from "@contestly/shared";
 import { nudgeChannel } from "@contestly/queue";
 import { SafeRoom } from "./SafeRoom.js";
 import { firstSighting, parsePublished, sendLine } from "./chat.js";
@@ -24,8 +24,8 @@ type Sender = ChatSender & { canWrite: boolean };
 
 export class InboxRoom extends SafeRoom {
   private userId!: string;
-  /** threadId → sessions watching it, and the one subscription that feeds them. */
-  private watching = new Map<string, { sessions: Set<string>; listener: (raw: unknown) => void }>();
+  /** threadId → sessions watching it (each with the person on it: a brand's inbox has several), and the one subscription that feeds them. */
+  private watching = new Map<string, { sessions: Map<string, string>; listener: (raw: unknown) => void }>();
 
   protected get label() {
     return `inbox ${this.userId ?? "?"}`;
@@ -46,6 +46,9 @@ export class InboxRoom extends SafeRoom {
 
     this.presence.subscribe(chatUserChannel(this.userId), this.onInbox);
     this.presence.subscribe(nudgeChannel(this.userId), this.onNudge);
+    this.every(THREAD_WATCH_REFRESH_MS, "presence: watching", async () => {
+      for (const [threadId, w] of this.watching) for (const id of new Set(w.sessions.values())) await this.markWatching(threadId, id);
+    });
     this.listenForAdminEvents();
     this.listenForSafetyEvents((threadId, messageId) => {
       const w = this.watching.get(threadId);
@@ -70,7 +73,7 @@ export class InboxRoom extends SafeRoom {
       if (!parsed.success) return client.send(MSG.error, { error: "validation", issues: parsed.error.issues });
       const thread = await threadById(parsed.data.threadId);
       if (!thread || !(await canReadThread(thread, this.userId))) return client.send(MSG.error, { error: "not_found" });
-      this.watch(thread.id, client.sessionId);
+      this.watch(thread.id, client);
     });
 
     this.handle(MSG.unwatch, (client, raw) => {
@@ -120,10 +123,18 @@ export class InboxRoom extends SafeRoom {
     return verdict === "open" ? null : verdict;
   }
 
-  private watch(threadId: string, sessionId: string) {
+  /** Who has the thread open, for the worker's "in the thread right now" (message nudges). */
+  private markWatching(threadId: string, personId: string) {
+    return this.presence.setex(threadWatchKey(threadId, personId), "1", THREAD_WATCH_TTL_SECONDS);
+  }
+
+  private watch(threadId: string, client: Client) {
+    const auth = client.auth as Sender;
+    const personId = auth.sentBy ?? auth.id;
+    this.run("presence: watching", () => this.markWatching(threadId, personId));
     const existing = this.watching.get(threadId);
-    if (existing) return void existing.sessions.add(sessionId);
-    const sessions = new Set([sessionId]);
+    if (existing) return void existing.sessions.set(client.sessionId, personId);
+    const sessions = new Map([[client.sessionId, personId]]);
     const first = firstSighting();
     const listener = (raw: unknown) => this.run("thread line", async () => {
       const line = parsePublished<ChatMessage>(raw);
@@ -136,8 +147,10 @@ export class InboxRoom extends SafeRoom {
 
   private unwatch(threadId: string, sessionId: string) {
     const w = this.watching.get(threadId);
-    if (!w) return;
+    const personId = w?.sessions.get(sessionId);
+    if (!w || !personId) return;
     w.sessions.delete(sessionId);
+    if (![...w.sessions.values()].includes(personId)) this.run("presence: watching", () => this.presence.del(threadWatchKey(threadId, personId)));
     if (w.sessions.size) return;
     this.watching.delete(threadId);
     this.presence.unsubscribe(chatThreadChannel(threadId), w.listener);

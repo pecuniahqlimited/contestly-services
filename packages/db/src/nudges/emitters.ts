@@ -4,9 +4,9 @@
  * jobs or inside the transaction that caused them; times come from the worker's sweeps. All idempotent: a
  * replayed job or a second sweep finds the dedupe key taken.
  */
-import { and, arrayOverlaps, count, desc, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, arrayOverlaps, count, desc, eq, gt, inArray, isNull, lte, ne, notInArray, sql } from "drizzle-orm";
 import {
-  CLIMB_TIME_ZONE, PARTY_LEAVE_LOCK_SECONDS, addDays, lagosDay, localClock, mentionedHandles, postsToCorner, type NudgeActor, type NudgeConfig, type NudgeThread,
+  CLIMB_TIME_ZONE, PARTY_LEAVE_LOCK_SECONDS, addDays, chatSnippet, lagosDay, localClock, mentionedHandles, postsToCorner, type ChatLineData, type NudgeActor, type NudgeConfig, type NudgeThread,
 } from "@contestly/shared";
 import { db, type Tx } from "../client.js";
 import { getNudgeConfig, getPartyConfig } from "../config.js";
@@ -15,9 +15,11 @@ import { liveUser } from "../accounts.js";
 import { ownRuns } from "../climb.js";
 import { yourPeople } from "../social.js";
 import {
-  chatThreads, climbRuns, cornerPosts, corners, crews, follows, parties, partyPlayers, users, type Party,
+  chatMembers, chatMessages, chatThreads, climbRuns, cornerPosts, corners, crewMembers, crews, follows, parties, partyPlayers, users, type Party, type User,
 } from "../schema.js";
 import { cornerShown } from "../corners.js";
+import { dmPermissionBetween } from "../chat.js";
+import { teamWith } from "../brands/team.js";
 import { nudge } from "./record.js";
 
 type Conn = Tx | typeof db;
@@ -233,6 +235,67 @@ export async function emitMentions(threadId: string, fromUserId: string, toUserI
     await nudge(db, { userId, kind: "mention", data: target, ref: { type: "thread", id: threadId }, batchKey: `mention:${threadId}`, actor });
   }
   return to.length;
+}
+
+/** How a line reads in a push: its text, or what it was. Null for a card or a system line, which have nudges of their own (or none). */
+const lineWords = (m: { kind: string; text: string | null }): string | null =>
+  m.kind === "voice" ? "Sent a voice note" : m.kind === "sticker" ? "Sent a sticker" : m.kind === "text" && m.text ? chatSnippet(m.text) : null;
+
+/**
+ * Someone's new line in a DM or a crew (the message nudges): batched per thread, outside the daily cap. Whoever the
+ * line mentions gets the mention instead. Delivery leaves out anyone in the thread by then (checks.ts).
+ */
+export async function emitChatLine(messageId: string, mentionedUserIds: string[]): Promise<number> {
+  const [row] = await db.select({ m: chatMessages, author: users, thread: chatThreads }).from(chatMessages)
+    .innerJoin(users, eq(users.id, chatMessages.userId)).innerJoin(chatThreads, eq(chatThreads.id, chatMessages.threadId))
+    .where(and(eq(chatMessages.id, messageId), isNull(chatMessages.hiddenAt)));
+  const text = row && lineWords(row.m);
+  if (!row || !text) return 0;
+  const line: ChatLineData = { threadId: row.thread.id, senderName: row.author.displayName, text, more: 0, messageId, lastMessageId: messageId };
+  if (row.thread.kind === "dm") return emitDmLine(line, row.author, row.m.sentByUserId, mentionedUserIds);
+  if (row.thread.kind === "crew" && row.thread.crewId) return emitCrewLine(line, row.author, row.thread.crewId, mentionedUserIds);
+  return 0;
+}
+
+/** A DM: the other person, or when it's a brand everyone on its team who can read its inbox (but whoever wrote the line). */
+async function emitDmLine(line: ChatLineData, author: User, writtenBy: string | null, mentioned: string[]): Promise<number> {
+  const [other] = await db.select({ u: users }).from(chatMembers).innerJoin(users, eq(users.id, chatMembers.userId))
+    .where(and(eq(chatMembers.threadId, line.threadId), ne(chatMembers.userId, author.id)));
+  if (!other || (await dmPermissionBetween(db, author, other.u)) === "refused") return 0;
+  // A mention of a brand goes to the brand's account, which nobody signs in as: its team hears the line itself.
+  const to = other.u.isBrand ? await teamWith(db, other.u.id, "inbox.read") : mentioned.includes(other.u.id) ? [] : [other.u.id];
+  const brand = other.u.isBrand ? { id: other.u.id, name: other.u.displayName } : undefined;
+  const reached = to.filter((id) => id !== author.id && id !== writtenBy);
+  for (const userId of reached) {
+    await nudge(db, {
+      userId, kind: "dm_message", data: { ...line, handle: author.handle, ...(brand ? { brand } : {}) }, ref: { type: "thread", id: line.threadId },
+      batchKey: `dm:${line.threadId}`, dedupeKey: `chat_line:${line.messageId}`, actor: { id: author.id, name: author.displayName },
+    });
+  }
+  return reached.length;
+}
+
+/** A crew's line: the members who turned its alerts on. */
+async function emitCrewLine(line: ChatLineData, author: User, crewId: string, mentioned: string[]): Promise<number> {
+  const members = await db.select({ id: crewMembers.userId, crewName: crews.name }).from(crewMembers)
+    .innerJoin(crews, and(eq(crews.id, crewMembers.crewId), isNull(crews.archivedAt))).innerJoin(users, and(eq(users.id, crewMembers.userId), liveUser))
+    .where(and(eq(crewMembers.crewId, crewId), eq(crewMembers.alerts, true), notInArray(crewMembers.userId, [author.id, ...mentioned])));
+  for (const m of members) {
+    await nudge(db, {
+      userId: m.id, kind: "crew_message", data: { ...line, crewId, crewName: m.crewName }, ref: { type: "thread", id: line.threadId },
+      batchKey: `crew:${crewId}`, dedupeKey: `chat_line:${line.messageId}`, actor: { id: author.id, name: author.displayName },
+    });
+  }
+  return members.length;
+}
+
+/** Asked to join a crew: once per invite (asking again later is a new one), in the invite's transaction. */
+export async function nudgeCrewInvite(tx: Tx, invite: { crewId: string; crewName: string; inviteeId: string; connected: boolean; at: Date }, inviter: Pick<User, "id" | "displayName">) {
+  await nudge(tx, {
+    userId: invite.inviteeId, kind: "crew_invite", ref: { type: "crew", id: invite.crewId }, about: [inviter.id],
+    data: { crewId: invite.crewId, crewName: invite.crewName, inviterName: inviter.displayName, connected: invite.connected },
+    dedupeKey: `crew_invite:${invite.crewId}:${invite.at.getTime()}`,
+  });
 }
 
 /**

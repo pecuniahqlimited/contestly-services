@@ -15,7 +15,7 @@ import { PEOPLE_SEARCH_DEFAULT, PEOPLE_SEARCH_MAX, PEOPLE_SEARCH_MAX_CHARS, PEOP
 // ---- categories and toggles ------------------------------------------------------------
 
 /** What a person can turn off in Me, one toggle each, all on by default. */
-export const NUDGE_CATEGORIES = ["parties", "corners", "people", "mentions", "climb", "account"] as const;
+export const NUDGE_CATEGORIES = ["parties", "corners", "people", "messages", "mentions", "climb", "account"] as const;
 export type NudgeCategory = (typeof NUDGE_CATEGORIES)[number];
 export const nudgeTogglesSchema = z.object(Object.fromEntries(NUDGE_CATEGORIES.map((c) => [c, z.boolean()])) as Record<NudgeCategory, z.ZodBoolean>);
 export type NudgeToggles = z.infer<typeof nudgeTogglesSchema>;
@@ -103,11 +103,12 @@ export function actorsLine(actors: readonly NudgeActor[]): string {
 
 /**
  * A thread a nudge opens, by what the app looks it up by: a DM by the other person's handle, a crew by its id, a
- * party's chat by the party's id, a corner post's replies by the post's id (GET /corner-posts/:id/replies).
+ * party's chat by the party's id, a corner post's replies by the post's id (GET /corner-posts/:id/replies). A DM to
+ * a brand carries the brand's id: a team member reads it acting as that brand (`?as=` in the link).
  */
 export const NUDGE_THREAD_KINDS = ["dm", "crew", "party", "corner_post"] as const;
 export const nudgeThreadSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("dm"), handle: z.string().min(1) }),
+  z.object({ kind: z.literal("dm"), handle: z.string().min(1), brandId: z.string().uuid().optional() }),
   z.object({ kind: z.literal("crew"), crewId: z.string().uuid() }),
   z.object({ kind: z.literal("party"), partyId: z.string().uuid() }),
   z.object({ kind: z.literal("corner_post"), postId: z.string().uuid() }),
@@ -115,14 +116,14 @@ export const nudgeThreadSchema = z.discriminatedUnion("kind", [
 export type NudgeThread = z.infer<typeof nudgeThreadSchema>;
 const threadRef = (t: NudgeThread) =>
   t.kind === "dm" ? t.handle : t.kind === "crew" ? t.crewId : t.kind === "party" ? t.partyId : t.postId;
-const THREAD_LINK = /^contestly:\/\/chats\/(dm|crew|party|corner_post)\/([^/?#]+)$/;
+const THREAD_LINK = /^contestly:\/\/chats\/(dm|crew|party|corner_post)\/([^/?#]+)(?:\?as=([0-9a-f-]{36}))?$/;
 
 /** A thread deep link back into its kind and reference (null if it isn't one): the one parser, for the app. */
 export function parseThreadLink(link: string): NudgeThread | null {
   const m = THREAD_LINK.exec(link);
   if (!m) return null;
   const ref = decodeURIComponent(m[2]);
-  const t = m[1] === "dm" ? { kind: "dm", handle: ref } : m[1] === "crew" ? { kind: "crew", crewId: ref } : m[1] === "party" ? { kind: "party", partyId: ref } : { kind: "corner_post", postId: ref };
+  const t = m[1] === "dm" ? { kind: "dm", handle: ref, brandId: m[3] } : m[1] === "crew" ? { kind: "crew", crewId: ref } : m[1] === "party" ? { kind: "party", partyId: ref } : { kind: "corner_post", postId: ref };
   const parsed = nudgeThreadSchema.safeParse(t);
   return parsed.success ? parsed.data : null;
 }
@@ -132,7 +133,9 @@ export const DEEP_LINKS = {
   party: (id: string) => `contestly://party/${id}`,
   partyRoom: (id: string) => `contestly://party/${id}/room`,
   /** contestly://chats/<kind>/<reference>, e.g. contestly://chats/dm/kemz; parseThreadLink() reads it back. */
-  thread: (t: NudgeThread) => `contestly://chats/${t.kind}/${encodeURIComponent(threadRef(t))}`,
+  thread: (t: NudgeThread) => `contestly://chats/${t.kind}/${encodeURIComponent(threadRef(t))}${t.kind === "dm" && t.brandId ? `?as=${t.brandId}` : ""}`,
+  /** An invite to a crew you're not in yet, with Accept and Decline. Under chats/, so an app that doesn't know it opens Chats. */
+  crewInvite: (crewId: string) => `contestly://chats/crew-invite/${crewId}`,
   corner: (id: string) => `contestly://corner/${id}`,
   profile: (handle: string) => `contestly://u/${handle}`,
   climb: () => "contestly://climb",
@@ -146,6 +149,12 @@ export const DEEP_LINKS = {
 
 // ---- the kinds ------------------------------------------------------------------------
 
+/**
+ * A chat line in a push: the first line of the batch is the one quoted (`messageId`, by the batch's first actor);
+ * the ones that came while it waited are counted in `more`, `lastMessageId` the latest of them.
+ */
+export type ChatLineData = { threadId: string; senderName: string; text: string; more: number; messageId: string; lastMessageId: string };
+
 /** Each kind's data, as the emitter records it; the copy is rendered from it (and from the batch's actors). */
 export type NudgeData = {
   party_starting: { partyId: string; title: string; minutes: 5 | 1 };
@@ -154,6 +163,12 @@ export type NudgeData = {
   party_filling: { partyId: string; title: string; lane: string };
   corner_party: { partyId: string; title: string; cornerId: string; cornerName: string };
   mention: { thread: NudgeThread; where: string };
+  /** A new DM. A brand's DM goes to its team, with the brand it was sent to. */
+  dm_message: ChatLineData & { handle: string; brand?: { id: string; name: string } };
+  /** A new line in a crew whose alerts this member turned on. */
+  crew_message: ChatLineData & { crewId: string; crewName: string };
+  /** `connected`: the inviter knows them (contacts, played together, a shared crew) when they asked. */
+  crew_invite: { crewId: string; crewName: string; inviterName: string; connected: boolean };
   corner_reply: { cornerId: string; postId: string };
   corner_follow_ask: { cornerId: string; cornerName: string; hostName: string };
   corner_open: { cornerId: string };
@@ -193,6 +208,8 @@ export interface NudgeKindDef<K extends NudgeKind> {
   livePartyEvent?: boolean;
   /** A live-party event only sometimes (party_rescheduled: within the hour before its new start). */
   livePartyEventWhen?(data: NudgeData[K], now: Date): boolean;
+  /** Outside the daily push cap (a chat line, held to its own gap instead). Quiet hours still apply. */
+  outsideDailyCap?: boolean;
   /** Only worth a push: when the app is open something else already shows it (the unlock celebration), so no banner. */
   pushOnly?: boolean;
   /**
@@ -205,6 +222,8 @@ export interface NudgeKindDef<K extends NudgeKind> {
   perDay?: { max: number | keyof NudgeConfig; per?: "ref" };
   /** Batched: nudges with the same batch key wait so that at most one goes out every this many seconds, merged. */
   batchGap?: keyof NudgeConfig;
+  /** Batched kinds whose data moves on as others fold in (a count of lines); without it only the actors add up. */
+  merge?(waiting: NudgeData[K], next: NudgeData[K]): NudgeData[K];
   /** Past this many seconds after it was due, it's no longer true ("starts in 5"): skipped as stale. */
   staleAfterSeconds?: number;
   render(data: NudgeData[K], actors: readonly NudgeActor[]): NudgeContent;
@@ -215,6 +234,20 @@ const NOTE_IN_BODY_CHARS = 140;
 /** The note as the body, when it fits the no-money rule (else the push would be skipped); otherwise `fallback`. */
 const noteOr = (note: string | undefined, fallback: string) =>
   note && !mentionsMoney(note) ? (note.length > NOTE_IN_BODY_CHARS ? `${note.slice(0, NOTE_IN_BODY_CHARS - 1)}…` : note) : fallback;
+/** What people named or typed, when it fits the no-money rule; otherwise `fallback`, so the nudge still goes out. */
+const safeOr = (text: string, fallback: string) => (mentionsMoney(text) ? fallback : text);
+/** How much of a chat line a push shows. */
+export const CHAT_LINE_IN_PUSH_CHARS = 80;
+/** A chat line on one row, cut to what a push shows (whole characters, so an emoji is never split). */
+export function chatSnippet(text: string): string {
+  const chars = [...text.replace(/\s+/g, " ").trim()];
+  return chars.length > CHAT_LINE_IN_PUSH_CHARS ? `${chars.slice(0, CHAT_LINE_IN_PUSH_CHARS - 1).join("")}…` : chars.join("");
+}
+/** "On my way", "On my way … and 3 more". */
+const chatLineBody = (d: ChatLineData) => `${safeOr(d.text, "Sent a message")}${d.more ? ` … and ${d.more} more` : ""}`;
+/** A later line folds into the waiting one: counted, never quoted. The same line again (a retried job) changes nothing. */
+const foldLine = <D extends ChatLineData>(waiting: D, next: D): D =>
+  next.lastMessageId === waiting.lastMessageId ? waiting : { ...waiting, more: waiting.more + 1, lastMessageId: next.lastMessageId };
 const VERIFICATION_COPY: Record<NudgeData["verification_update"]["outcome"], (d: NudgeData["verification_update"]) => { title: string; body: string }> = {
   approved: (d) => ({ title: `${d.brandName} is verified`, body: "Your corner is open and every kind of party is unlocked." }),
   changes_needed: (d) => ({ title: `${d.brandName} needs a few changes`, body: "See the reviewer's note and send it again." }),
@@ -277,6 +310,28 @@ const kinds: { [K in NudgeKind]: NudgeKindDef<K> } = {
   mention: {
     category: "mentions", batchGap: "mentionBatchSeconds",
     render: (d, actors) => ({ title: `${actorsLine(actors)} mentioned you`, body: `In ${d.where}`, deepLink: DEEP_LINKS.thread(d.thread), reason: "You were mentioned" }),
+  },
+  dm_message: {
+    category: "messages", outsideDailyCap: true, batchGap: "dmMessageGapSeconds", merge: foldLine,
+    render: (d) => ({
+      title: safeOr(d.senderName, "A new message"), body: chatLineBody(d),
+      deepLink: DEEP_LINKS.thread({ kind: "dm", handle: d.handle, brandId: d.brand?.id }), reason: d.brand ? safeOr(`A message to ${d.brand.name}`, "A message to your brand") : "A message for you",
+    }),
+  },
+  crew_message: {
+    category: "messages", outsideDailyCap: true, batchGap: "crewMessageGapSeconds", merge: foldLine,
+    render: (d) => ({
+      title: safeOr(d.crewName, "Your crew"), body: `${safeOr(d.senderName, "Someone")}: ${chatLineBody(d)}`,
+      deepLink: DEEP_LINKS.thread({ kind: "crew", crewId: d.crewId }), reason: "You turned on this crew's alerts",
+    }),
+  },
+  crew_invite: {
+    category: "people",
+    render: (d) => ({
+      title: `${safeOr(d.inviterName, "Someone")} invited you to ${safeOr(d.crewName, "their crew")}`,
+      body: d.connected ? "Join for the crew's chat and board." : "You haven't played together yet. Have a look before you answer.",
+      deepLink: DEEP_LINKS.crewInvite(d.crewId), reason: "A crew invite",
+    }),
   },
   corner_reply: {
     category: "corners", batchGap: "replyBatchSeconds",
@@ -397,6 +452,10 @@ export const nudgeConfigSchema = z.object({
   /** People joining your party: at most one nudge per party this often, the rest merged ("Ada and 2 others"). */
   peopleJoinedGapSeconds: z.number().int().min(0),
   mentionBatchSeconds: z.number().int().min(0),
+  /** New DMs: at most one push per thread this often, later lines folded in ("… and 3 more"). */
+  dmMessageGapSeconds: z.number().int().min(0),
+  /** A crew's lines, for members with its alerts on: at most one push per crew this often. */
+  crewMessageGapSeconds: z.number().int().min(0),
   replyBatchSeconds: z.number().int().min(0),
   /** Invitees finishing your Climb challenge: at most one nudge per challenge this often, the rest merged. */
   challengeFinishedGapSeconds: z.number().int().min(0),
@@ -425,6 +484,8 @@ export const DEFAULT_NUDGE_CONFIG: NudgeConfig = {
   quietHours: { startHour: 23, endHour: 7 },
   peopleJoinedGapSeconds: 3600,
   mentionBatchSeconds: 60,
+  dmMessageGapSeconds: 120,
+  crewMessageGapSeconds: 300,
   replyBatchSeconds: 300,
   challengeFinishedGapSeconds: 600,
   cornerPartyAlertsPerDay: 2,
@@ -494,6 +555,13 @@ export const nudgeReportSchema = z.object({ id: z.string().uuid(), openedAt: z.s
 export const nudgeUserChannel = (userId: string) => `nudge:user:${userId}`;
 /** Realtime keeps a hash per party of who's connected to its room (user id → connections), for "not in the room". */
 export const partyHereKey = (partyId: string) => `party:here:${partyId}`;
+/**
+ * Realtime keeps this key while a person has a thread open on screen (their inbox room streams it), for "in the
+ * thread right now": set for THREAD_WATCH_TTL_SECONDS and refreshed, so a crashed room's keys go by themselves.
+ */
+export const threadWatchKey = (threadId: string, personId: string) => `chat:watching:${threadId}:${personId}`;
+export const THREAD_WATCH_TTL_SECONDS = 45;
+export const THREAD_WATCH_REFRESH_MS = 15_000;
 
 /**
  * Asking people to follow your corner (corner setup and the corner page). GET /me/corner/invite-followers?q=:

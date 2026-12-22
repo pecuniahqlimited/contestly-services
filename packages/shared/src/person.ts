@@ -24,11 +24,33 @@ export const PEOPLE_SEARCH_DEFAULT = 20;
 export const PEOPLE_SEARCH_MAX = 50;
 const searchQ = z.string().transform(searchText).pipe(z.string().min(PEOPLE_SEARCH_MIN_CHARS).max(PEOPLE_SEARCH_MAX_CHARS));
 
-/** GET /users/search?q=&limit=: a prefix of the handle, the name, or a word of the name; case and accents don't matter. */
+/** `for=crew:<id>` (its creator or an admin) or `for=crew:new` (a crew you're making): each result says whether they can be invited. */
+const crewFor = z.string().regex(/^crew:(new|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i).transform((s) => ({ crewId: s === "crew:new" ? null : s.slice("crew:".length) }));
+
+/** GET /users/search?q=&limit=&for=: a prefix of the handle, the name, or a word of the name; case and accents don't matter. */
 export const peopleSearchQuerySchema = z.object({
   q: searchQ,
   limit: z.coerce.number().int().min(1).max(PEOPLE_SEARCH_MAX).default(PEOPLE_SEARCH_DEFAULT),
+  for: crewFor.optional(),
 });
+
+/**
+ * Why POST /crews/:id/invites (and POST /crews with inviteUserIds) refuses, for the whole request, naming who it was about
+ * (details.userIds; not for invite_limit). In the order they're checked:
+ * - cannot_invite (403): not someone who can be in a crew, or blocked either way (never said which).
+ * - invites_people_only (403): they only take crew invites from people they're connected to, and you aren't.
+ * - recently_declined (409): they said no to this crew in the last CREW_INVITE_DECLINE_DAYS.
+ * - invite_limit (429, details.retryAfterSeconds): too many invites to people you aren't connected to in 24 hours.
+ */
+export const CREW_INVITE_REFUSALS = ["cannot_invite", "invites_people_only", "recently_declined", "invite_limit"] as const;
+export type CrewInviteRefusal = (typeof CREW_INVITE_REFUSALS)[number];
+
+/** Where a search result stands with the crew: in it, asked already, free to invite, or not (with which refusal it would be). */
+export const crewInviteMarkSchema = z.discriminatedUnion("state", [
+  z.object({ state: z.enum(["member", "invited", "can_invite"]) }),
+  z.object({ state: z.literal("refused"), reason: z.enum(CREW_INVITE_REFUSALS) }),
+]);
+export type CrewInviteMark = z.infer<typeof crewInviteMarkSchema>;
 
 /** One result: the person, how you know them, and whether you can message them (dmPermission()). */
 export const foundPersonSchema = personSchema.extend({
@@ -41,6 +63,8 @@ export const foundPersonSchema = personSchema.extend({
   canMessage: z.boolean(),
   /** A first message would be a request they accept (a few text lines, no voice). */
   messageIsRequest: z.boolean(),
+  /** Only with for=crew:…. */
+  crewInvite: crewInviteMarkSchema.optional(),
 });
 export type FoundPerson = z.infer<typeof foundPersonSchema>;
 /**

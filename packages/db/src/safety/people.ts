@@ -84,7 +84,8 @@ export async function blockUser(me: { id: string }, userId: string) {
     const between = (a: PgColumn, b: PgColumn) => or(and(eq(a, me.id), eq(b, userId)), and(eq(a, userId), eq(b, me.id)));
     const now = new Date();
     await tx.update(partyInvites).set({ status: "dismissed", respondedAt: now }).where(and(eq(partyInvites.status, "pending"), between(partyInvites.inviterId, partyInvites.inviteeId)));
-    await tx.update(crewInvites).set({ status: "dismissed", respondedAt: now }).where(and(eq(crewInvites.status, "pending"), between(crewInvites.inviterId, crewInvites.inviteeId)));
+    // respondedAt stays empty: a block isn't the invitee declining the crew.
+    await tx.update(crewInvites).set({ status: "dismissed" }).where(and(eq(crewInvites.status, "pending"), between(crewInvites.inviterId, crewInvites.inviteeId)));
     return { blocked: true };
   });
 }

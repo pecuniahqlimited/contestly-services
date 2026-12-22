@@ -111,7 +111,8 @@ export async function openDmIn(tx: Tx, sender: ChatSender, recipient: Pick<User,
   const [thread] = await tx.select().from(chatThreads).where(eq(chatThreads.dmKey, key));
   await tx.insert(chatMembers).values([
     { threadId: thread.id, userId: sender.id },
-    { threadId: thread.id, userId: recipient.id, state: permission === "direct" ? "active" : "request" },
+    // They haven't read a thread someone else just opened (a new row's default is "read now", which would hold back the first push).
+    { threadId: thread.id, userId: recipient.id, state: permission === "direct" ? "active" : "request", lastReadAt: new Date(0) },
   ]).onConflictDoNothing();
   if (permission === "direct") await tx.update(chatMembers).set({ state: "active" }).where(and(eq(chatMembers.threadId, thread.id), eq(chatMembers.userId, recipient.id)));
   const [mine, theirs] = await Promise.all([memberOf(tx, thread.id, sender.id), memberOf(tx, thread.id, recipient.id)]);
