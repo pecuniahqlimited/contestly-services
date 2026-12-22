@@ -1,6 +1,6 @@
 /**
  * Crews (row 6b; decided in CLAUDE.md): private, invite-only, up to crewMaxMembers. The creator and admins
- * invite people they're connected to; the invitee accepts. The creator promotes, demotes and removes; when
+ * invite anyone signed up (crewInviteRules.ts says who not); the invitee accepts. The creator promotes, demotes and removes; when
  * they leave, the crew goes to the longest-standing admin, else the longest-standing member (nextCreator).
  * Only members see a crew: to anyone else it doesn't exist (404). Every change that people should see
  * leaves a line in the crew's chat; callers publish the returned lines after the reply.
@@ -8,11 +8,13 @@
 import { and, asc, count, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { cleanName,
   chatMembers, climbRuns, climbWeekResults, crewInvites, crewLine, crewMembers, crewThreadId, crews, db, getSocialConfig, joinThread, ladderAt, ownRuns,
-  parties, partyPlayers, socialScores, users, type Crew, type Tx, type User,
+  nudgeCrewInvite, parties, partyPlayers, socialScores, users, type Crew, type Tx, type User,
 } from "@contestly/db";
 import { socialBoardRanks } from "@contestly/game";
-import { addDays, lagosDay, nextCreator, weekOf, type ChatMessage, type CreateCrewInput, type CrewDetail, type CrewMember, type CrewRecords, type CrewRole, type Person } from "@contestly/shared";
+import { addDays, lagosDay, nextCreator, weekOf, type ChatMessage, type CreateCrewInput, type CrewDetail, type CrewInviteMark, type CrewMember, type CrewRecords, type CrewRole, type Person } from "@contestly/shared";
 import { httpError } from "./httpError.js";
+import { rateLimited } from "./redis.js";
+import { crewInviteStandings, lockInviter, strangerInvitesLeft, type CrewInviteStanding } from "./crewInviteRules.js";
 import { connectedTo } from "./invites.js";
 import { personColumns } from "./people.js";
 import { threadsFor } from "./chats.js";
@@ -20,8 +22,8 @@ import { threadsFor } from "./chats.js";
 const notFound = () => httpError(404, "not_found");
 
 /** The crew and the viewer's role in it; 404 to anyone who isn't a member (crews are private). */
-export async function membership(q: Tx | typeof db, crewId: string, userId: string): Promise<{ crew: Crew; role: CrewRole }> {
-  const [row] = await q.select({ crew: crews, role: crewMembers.role }).from(crews)
+export async function membership(q: Tx | typeof db, crewId: string, userId: string): Promise<{ crew: Crew; role: CrewRole; alerts: boolean }> {
+  const [row] = await q.select({ crew: crews, role: crewMembers.role, alerts: crewMembers.alerts }).from(crews)
     .innerJoin(crewMembers, and(eq(crewMembers.crewId, crews.id), eq(crewMembers.userId, userId)))
     .where(and(eq(crews.id, crewId), isNull(crews.archivedAt)));
   if (!row) throw notFound();
@@ -31,23 +33,36 @@ export async function membership(q: Tx | typeof db, crewId: string, userId: stri
 const membersCount = async (q: Tx, crewId: string) => Number((await q.select({ n: count() }).from(crewMembers).where(eq(crewMembers.crewId, crewId)))[0].n);
 const pendingCount = async (q: Tx, crewId: string) => Number((await q.select({ n: count() }).from(crewInvites).where(and(eq(crewInvites.crewId, crewId), eq(crewInvites.status, "pending"))))[0].n);
 
-/** Ask people to join: only people the inviter is connected to; already in or already asked are skipped; members plus pending stay within the cap. */
-async function invite(tx: Tx, crewId: string, inviter: User, ids: string[]): Promise<string[]> {
+const REFUSAL_STATUS = { cannot_invite: 403, invites_people_only: 403, recently_declined: 409 } as const;
+
+/** The first refusal in CREW_INVITE_REFUSALS' order refuses the whole request, naming who it was about. */
+function refuseInvites(standings: Map<string, CrewInviteStanding>) {
+  for (const reason of ["cannot_invite", "invites_people_only", "recently_declined"] as const) {
+    const userIds = [...standings].filter(([, s]) => s.state === "refused" && s.reason === reason).map(([id]) => id);
+    if (userIds.length) throw httpError(REFUSAL_STATUS[reason], reason, { userIds });
+  }
+}
+
+/** Ask people to join: already in or already asked are skipped; members plus pending stay within the cap. Each one asked hears it once. */
+async function invite(tx: Tx, crew: Pick<Crew, "id" | "name">, inviter: User, ids: string[]): Promise<string[]> {
+  const crewId = crew.id;
   const wanted = [...new Set(ids)].filter((id) => id !== inviter.id);
   if (!wanted.length) return [];
-  const connected = await connectedTo(tx, inviter.id, wanted);
-  if (wanted.some((id) => !connected.has(id))) throw httpError(403, "cannot_invite");
-  const [members, pending] = await Promise.all([
-    tx.select({ id: crewMembers.userId }).from(crewMembers).where(and(eq(crewMembers.crewId, crewId), inArray(crewMembers.userId, wanted))),
-    tx.select({ id: crewInvites.inviteeId }).from(crewInvites).where(and(eq(crewInvites.crewId, crewId), inArray(crewInvites.inviteeId, wanted), eq(crewInvites.status, "pending"))),
-  ]);
-  const skip = new Set([...members, ...pending].map((r) => r.id));
-  const fresh = wanted.filter((id) => !skip.has(id));
+  await lockInviter(tx, inviter.id);
+  const strangers = await strangerInvitesLeft(tx, inviter.id);
+  const standings = await crewInviteStandings(tx, crewId, inviter, wanted, strangers.left);
+  refuseInvites(standings);
+  const fresh = wanted.filter((id) => !["member", "invited"].includes(standings.get(id)!.state));
+  if (fresh.filter((id) => !standings.get(id)!.connected).length > strangers.left) throw rateLimited("invite_limit", strangers.nextInSeconds, "crew_invites_to_strangers");
   const { crewMaxMembers } = await getSocialConfig();
   if ((await membersCount(tx, crewId)) + (await pendingCount(tx, crewId)) + fresh.length > crewMaxMembers) throw httpError(409, "crew_full");
+  const at = new Date();
   for (const inviteeId of fresh) {
-    await tx.insert(crewInvites).values({ crewId, inviteeId, inviterId: inviter.id })
-      .onConflictDoUpdate({ target: [crewInvites.crewId, crewInvites.inviteeId], set: { status: "pending", inviterId: inviter.id, createdAt: new Date(), respondedAt: null } });
+    const { connected } = standings.get(inviteeId)!;
+    const asked = { inviterId: inviter.id, connected, createdAt: at };
+    await tx.insert(crewInvites).values({ crewId, inviteeId, ...asked })
+      .onConflictDoUpdate({ target: [crewInvites.crewId, crewInvites.inviteeId], set: { ...asked, status: "pending", respondedAt: null } });
+    await nudgeCrewInvite(tx, { crewId, crewName: crew.name, inviteeId, connected, at }, inviter);
   }
   return fresh;
 }
@@ -61,7 +76,7 @@ export async function createCrew(me: User, input: CreateCrewInput) {
     const [crew] = await tx.insert(crews).values({ name, emoji: input.emoji, color: input.color, createdByUserId: me.id }).returning();
     await tx.insert(crewMembers).values({ crewId: crew.id, userId: me.id, role: "creator" });
     await joinThread(tx, await crewThreadId(tx, crew.id), me.id);
-    const invited = await invite(tx, crew.id, me, input.inviteUserIds);
+    const invited = await invite(tx, crew, me, input.inviteUserIds);
     const line = await crewLine(tx, crew.id, `${me.displayName} started ${crew.name}.`);
     return { crewId: crew.id, invited: invited.length, lines: [line] };
   });
@@ -76,10 +91,30 @@ export async function updateCrew(me: User, crewId: string, patch: Partial<Pick<C
 export async function inviteToCrew(me: User, crewId: string, ids: string[]) {
   return db.transaction(async (tx) => {
     await lockCrew(tx, crewId);
-    const { role } = await membership(tx, crewId, me.id);
-    if (role === "member") throw httpError(403, "crew_admins_only");
-    return { invited: (await invite(tx, crewId, me, ids)).length };
+    const { crew } = await inviterIn(tx, crewId, me.id);
+    return { invited: (await invite(tx, crew, me, ids)).length };
   });
+}
+
+/** Only the creator and admins invite. */
+async function inviterIn(q: Tx | typeof db, crewId: string, userId: string) {
+  const mine = await membership(q, crewId, userId);
+  if (mine.role === "member") throw httpError(403, "crew_admins_only");
+  return mine;
+}
+
+/** People search for a crew's Invite (null: a crew being made): where each of these people stands with it. */
+export async function crewInviteMarks(me: User, crewId: string | null, ids: string[]): Promise<Map<string, CrewInviteMark>> {
+  const standings = await crewInviteStandings(db, crewId, me, ids, (await strangerInvitesLeft(db, me.id)).left);
+  return new Map([...standings].map(([id, s]) => [id, s.state === "refused" ? { state: s.state, reason: s.reason } : { state: s.state }]));
+}
+/** Searching for a crew's Invite is its creator's and admins'. */
+export const assertCanInviteTo = async (me: User, crewId: string) => void (await inviterIn(db, crewId, me.id));
+
+/** Your own message alerts for a crew you're in. */
+export async function setCrewAlerts(me: User, crewId: string, on: boolean) {
+  await membership(db, crewId, me.id);
+  await db.update(crewMembers).set({ alerts: on }).where(and(eq(crewMembers.crewId, crewId), eq(crewMembers.userId, me.id)));
 }
 
 /** The invitee answers. Accepting joins the crew and its chat. Guests can't be in crews. */
@@ -148,7 +183,7 @@ export async function leaveCrewIn(tx: Tx, me: User, crewId: string) {
     .from(crewMembers).innerJoin(users, eq(users.id, crewMembers.userId)).where(eq(crewMembers.crewId, crewId));
   if (!remaining.length) {
     await tx.update(crews).set({ archivedAt: new Date() }).where(eq(crews.id, crewId));
-    await tx.update(crewInvites).set({ status: "dismissed", respondedAt: new Date() }).where(and(eq(crewInvites.crewId, crewId), eq(crewInvites.status, "pending")));
+    await tx.update(crewInvites).set({ status: "dismissed" }).where(and(eq(crewInvites.crewId, crewId), eq(crewInvites.status, "pending")));
     return { archived: true, newCreator: null, lines: [] as ChatMessage[] };
   }
   let text = `${me.displayName} left the crew.`;
@@ -199,7 +234,7 @@ export async function crewRecords(crewId: string): Promise<CrewRecords> {
 }
 
 export async function crewDetail(me: User, crewId: string): Promise<CrewDetail> {
-  const { crew, role } = await membership(db, crewId, me.id);
+  const { crew, role, alerts } = await membership(db, crewId, me.id);
   const [members, pending, champion, records, threadId, { crewMaxMembers }] = await Promise.all([
     db.select({ person: personColumns, role: crewMembers.role, joinedAt: crewMembers.joinedAt }).from(crewMembers).innerJoin(users, eq(users.id, crewMembers.userId))
       .where(eq(crewMembers.crewId, crewId)).orderBy(asc(crewMembers.joinedAt)),
@@ -214,7 +249,7 @@ export async function crewDetail(me: User, crewId: string): Promise<CrewDetail> 
   return {
     id: crew.id, name: crew.name, emoji: crew.emoji, color: crew.color, memberCount: members.length, myRole: role, threadId, maxMembers: crewMaxMembers,
     members: members.map((m) => ({ person: m.person, role: m.role, joinedAt: m.joinedAt.toISOString(), crowned: m.person.id === champion })),
-    champion: championPerson, records, pendingInvites: pending,
+    champion: championPerson, records, pendingInvites: pending, alerts,
   };
 }
 
@@ -244,8 +279,9 @@ export async function myCrewInvites(me: User) {
   const rows = await db.select({ crew: crews, invitedBy: personColumns, createdAt: crewInvites.createdAt }).from(crewInvites)
     .innerJoin(crews, and(eq(crews.id, crewInvites.crewId), isNull(crews.archivedAt))).innerJoin(inviter, eq(inviter.id, crewInvites.inviterId))
     .where(and(eq(crewInvites.inviteeId, me.id), eq(crewInvites.status, "pending"))).orderBy(desc(crewInvites.createdAt));
+  const connected = rows.length ? await connectedTo(db, me.id, rows.map((r) => r.invitedBy.id)) : new Set<string>();
   return Promise.all(rows.map(async (r) => ({
     crew: { id: r.crew.id, name: r.crew.name, emoji: r.crew.emoji, color: r.crew.color, memberCount: (await crewMemberIds(r.crew.id)).length },
-    invitedBy: r.invitedBy, createdAt: r.createdAt.toISOString(),
+    invitedBy: r.invitedBy, connected: connected.has(r.invitedBy.id), createdAt: r.createdAt.toISOString(),
   })));
 }

@@ -51,8 +51,8 @@ afterAll(async () => {
 describe("crews", () => {
   let crewId: string;
 
-  it("can't invite someone you aren't connected to", async () => {
-    const res = await app.inject({ method: "POST", url: "/crews", headers: as(ada), payload: { name: "Office quiz squad", inviteUserIds: [stranger.id] } });
+  it("can't invite a guest (who can be asked is in crewInvites.test.ts)", async () => {
+    const res = await app.inject({ method: "POST", url: "/crews", headers: as(ada), payload: { name: "Office quiz squad", inviteUserIds: [guest.id] } });
     expect(res.json().error).toBe("cannot_invite");
   });
 
@@ -100,7 +100,6 @@ describe("crews", () => {
 
   it("holds to its cap, pending invites included", async () => {
     await setSocialConfig({ ...DEFAULT_SOCIAL_CONFIG, crewMaxMembers: 4 }); // 3 members + zee's pending invite
-    await contact(ada, stranger);
     expect((await app.inject({ method: "POST", url: `/crews/${crewId}/invites`, headers: as(ada), payload: { userIds: [stranger.id] } })).json().error).toBe("crew_full");
     await setSocialConfig(DEFAULT_SOCIAL_CONFIG);
   });

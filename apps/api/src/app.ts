@@ -39,6 +39,7 @@ import { cornersRoutes } from "./routes/corners.js";
 import { adminCornersRoutes } from "./routes/adminCorners.js";
 import { adminLanesRoutes } from "./routes/adminLanes.js";
 import { adminRolesRoutes } from "./routes/adminRoles.js";
+import { adminPushRoutes } from "./routes/adminPush.js";
 import { brandsRoutes } from "./routes/brands.js";
 import { imagesRoutes } from "./routes/images.js";
 import { adminBrandsRoutes } from "./routes/adminBrands.js";
@@ -169,6 +170,7 @@ export async function buildApp(opts: AppOptions = {}) {
   await app.register(adminCornersRoutes);
   await app.register(adminLanesRoutes);
   await app.register(adminRolesRoutes);
+  await app.register(adminPushRoutes);
   await app.register(brandsRoutes);
   await app.register(imagesRoutes);
   await app.register(adminBrandsRoutes);

@@ -69,6 +69,7 @@ function world(): World & { deps(now?: Date): DeliveryDeps } {
         return true;
       },
       inPartyRoom: async (partyId, userId) => w.inRoom.has(`${partyId}:${userId}`),
+      watchingThread: async () => false,
       now: () => now,
     }),
   };
@@ -495,7 +496,7 @@ describe("the central rules", () => {
     await device(u);
     const patched = await app.inject({ method: "PATCH", url: "/me/notifications", headers: as(u), payload: { toggles: { mentions: false }, timeZone: "Europe/London" } });
     // NO_QUIET is in effect here: no quiet hours.
-    expect(notificationSettingsSchema.parse(patched.json())).toEqual({ toggles: { parties: true, corners: true, people: true, mentions: false, climb: true, account: true }, timeZone: "Europe/London", quietHours: null });
+    expect(notificationSettingsSchema.parse(patched.json())).toEqual({ toggles: { parties: true, corners: true, people: true, messages: true, mentions: false, climb: true, account: true }, timeZone: "Europe/London", quietHours: null });
     expect((await app.inject({ url: "/me/notifications", headers: as(u) })).json().toggles.mentions).toBe(false);
     await emitMentions(await dmThread(), (await person("tog2")).id, [u.id]);
     await nudge(db, { userId: u.id, kind: "streak_risk", data: { days: 3 }, dedupeKey: "s" });

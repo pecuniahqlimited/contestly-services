@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import { canWithdraw, userAgeStatus, checkLanes, cleanName, cleanOptionalName, db, liveUser, playedWith, users, ledger } from "@contestly/db";
-import { addEmailResponseSchema, addPhoneSchema, contactsMatchSchema, emailStartResponseSchema, emailStartSchema, emailVerifySchema, deleteAccountResponseSchema, deleteAccountSchema, deletionStatusSchema, guestNameSchema, upsertMeSchema } from "@contestly/shared";
+import { addEmailResponseSchema, addPhoneSchema, contactsMatchSchema, emailStartResponseSchema, emailStartSchema, emailVerifySchema, deleteAccountResponseSchema, deleteAccountSchema, deletionStatusSchema, guestNameSchema, privacySettingsSchema, upsertMeSchema } from "@contestly/shared";
 import { requireSession, requireUser } from "../auth.js";
 import { httpError } from "../httpError.js";
 import { addPhone, matchContacts, myContacts } from "../phone.js";
@@ -67,6 +67,13 @@ export async function meRoutes(app: FastifyInstance) {
       if (isUniqueViolation(e)) throw httpError(409, "handle_taken");
       throw e;
     }
+  });
+
+  /** Me › Privacy: who can invite you to crews. */
+  app.get("/me/privacy", async (req) => privacySettingsSchema.parse({ crewInvitesFrom: requireUser(req).crewInvitesFrom }));
+  app.patch("/me/privacy", async (req) => {
+    const [u] = await db.update(users).set(privacySettingsSchema.parse(req.body)).where(eq(users.id, requireUser(req).id)).returning();
+    return privacySettingsSchema.parse({ crewInvitesFrom: u.crewInvitesFrom });
   });
 
   /** A guest's name for the free party they were invited to. */
