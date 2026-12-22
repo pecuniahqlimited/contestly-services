@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
-import { activityFor, db, deviceView, getNudgeConfig, registerDevice, removeDevicesOf, reportNudge, unregisterDevice, users } from "@contestly/db";
-import { activityPageSchema, activityQuerySchema, NUDGE_CATEGORIES, deviceRegisterSchema, deviceSchema, notificationSettingsPatchSchema, notificationSettingsSchema, nudgeReportSchema, quietHoursIn, togglesFromOff } from "@contestly/shared";
+import { activityFor, db, deviceView, getNudgeConfig, markActivitySeen, registerDevice, removeDevicesOf, reportNudge, unregisterDevice, users } from "@contestly/db";
+import { activityPageSchema, activityQuerySchema, activitySeenSchema, NUDGE_CATEGORIES, deviceRegisterSchema, deviceSchema, notificationSettingsPatchSchema, notificationSettingsSchema, nudgeReportSchema, quietHoursIn, togglesFromOff } from "@contestly/shared";
 import { requireSession, uuidParam } from "../auth.js";
 import { httpError } from "../httpError.js";
 import { installIdOf } from "../signals.js";
@@ -49,6 +49,12 @@ export async function notificationsRoutes(app: FastifyInstance) {
   app.get("/me/activity", async (req) => {
     const me = requireSession(req);
     return activityPageSchema.parse(await activityFor(me.id, activityQuerySchema.parse(req.query)));
+  });
+
+  /** Activity opened: its badge counts from now. The items themselves stay unread until each is opened or dismissed. */
+  app.post("/me/activity/seen", async (req) => {
+    const me = requireSession(req);
+    return activitySeenSchema.parse({ seenAt: (await markActivitySeen(me.id)).toISOString() });
   });
 
   app.get("/me/notifications", async (req) => {

@@ -4,7 +4,7 @@
  * publishing the API's own system lines to the room.
  */
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
-import { chatMembers, chatMessages, chatThreads, db, lineDeliveries, notBlockedWith, requestStateFor, users, voiceNotes } from "@contestly/db";
+import { activityUnread, chatMembers, chatMessages, chatThreads, db, lineDeliveries, notBlockedWith, requestStateFor, users, voiceNotes } from "@contestly/db";
 import { MY_RECENT_DAYS, UNREAD_CAP, type ChatMessage, type ChatPreview, type ChatUnread, type DmThread } from "@contestly/shared";
 import { personColumns } from "./people.js";
 import { valkey } from "./redis.js";
@@ -55,7 +55,7 @@ export async function dmThreads(userId: string, which: "messages" | "requests"):
   }));
 }
 
-/** The Chats tab badge. Parties count only those still in the viewer's Chats › Parties window. */
+/** The Chats tab badge. Parties count only those still in the viewer's Chats › Parties window; Activity is the person's nudges. */
 export async function unreadTotals(userId: string): Promise<ChatUnread> {
   const since = new Date(Date.now() - MY_RECENT_DAYS * 24 * 3_600_000).toISOString();
   const rows = await db.select({
@@ -72,7 +72,10 @@ export async function unreadTotals(userId: string): Promise<ChatUnread> {
     if (r.kind === "crew") total.crews += Number(r.unread);
     if (r.kind === "party") total.parties += Number(r.unread);
   }
-  return { messages: capped(total.messages), requests: capped(total.requests), crews: capped(total.crews), parties: capped(total.parties) };
+  return {
+    messages: capped(total.messages), requests: capped(total.requests), crews: capped(total.crews), parties: capped(total.parties),
+    activity: await activityUnread(userId),
+  };
 }
 
 /** For Chats › Parties and Chats › Crews: each party's or crew's thread, its last line and the viewer's unread count (0 where they aren't a member). */

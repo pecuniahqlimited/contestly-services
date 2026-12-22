@@ -143,9 +143,13 @@ export const dmThreadSchema = z.object({
 export const dmThreadsResponseSchema = z.array(dmThreadSchema);
 export type DmThread = z.infer<typeof dmThreadSchema>;
 
-/** GET /chats/unread: the Chats tab badge, per inner tab. Requests are counted apart from messages. Counts stop at UNREAD_CAP. */
+/**
+ * GET /chats/unread: the Chats tab badge, per inner tab; the tab's own badge is their sum. Requests are counted apart
+ * from messages. `activity`: Activity items not opened or dismissed that appeared since the person last opened
+ * Activity (POST /me/activity/seen); 0 when acting as a brand. Counts stop at UNREAD_CAP.
+ */
 export const UNREAD_CAP = 99;
-export const chatUnreadSchema = z.object({ messages: z.number().int(), requests: z.number().int(), crews: z.number().int(), parties: z.number().int() });
+export const chatUnreadSchema = z.object({ messages: z.number().int(), requests: z.number().int(), crews: z.number().int(), parties: z.number().int(), activity: z.number().int() });
 export type ChatUnread = z.infer<typeof chatUnreadSchema>;
 
 /** GET /chats/:id/messages?before=<message id>&limit=: one page, oldest first; `before` for the next (older) page, null at the start. */
