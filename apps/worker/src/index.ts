@@ -69,6 +69,7 @@ const nudgeClockWorker_ = nudgeClockWorker({
     deliver_nudges: async () => {
       const out = await deliverDueNudges(nudgeDeps);
       if (out.length) console.log(`[nudges] ${out.map((o) => `${o.kind}→${o.status}${o.channel ? `:${o.channel}` : ""}${o.skipReason ? `(${o.skipReason})` : ""}`).join(", ")}`);
+      for (const o of out) for (const e of o.pushErrors ?? []) console.warn(`[push] ${o.kind} ${o.id} refused on ${e}`);
     },
     nudge_minute: async () => {
       const [starting, live, filling, fill] = [await emitPartyStarting(), await emitRecentlyLive(), await emitFillingUp(), await emitFillPrompt()];
