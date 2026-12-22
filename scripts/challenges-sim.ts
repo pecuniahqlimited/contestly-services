@@ -7,6 +7,9 @@
  *    batched per challenge, never the score); the head-to-head counts it. Kemi's Climb day, best and streak don't move. Tolu declines: "Not this time", and Ada's challenge is finished.
  * 2. An invite left past its expiry can't be played, reads expired, and the worker's job records it.
  * 3. An expiry outside the admin's range is refused; the range is readable for the app's picker.
+ * 4. From a DM or a profile (22 Dec 2026): Ada's runs from today she could challenge with (Kemi, who only played a
+ *    challenge run, has none), a for=challenge search marking Bola (a stranger: a request), the card in Bola's
+ *    requests; Bola accepts, and now they're each other's people ("you message each other").
  *
  * TEST-ONLY: right answers and the first round's payload are read from Postgres, and an expiry is reached by moving
  * its time there. Run with the stack up: npm run sim:challenges
@@ -19,9 +22,9 @@ import type { NudgeKind } from "@contestly/shared";
 import { putBack, api, call, failureCount, ok, playClimbRun, sendChallenge, waitFor } from "./sim-lib.js";
 
 const tag = randomBytes(2).toString("hex");
-const [ADA, KEMI, TOLU] = ["ada", "kemi", "tolu"].map((n) => `cs${tag}_${n}`);
+const [ADA, KEMI, TOLU, BOLA] = ["ada", "kemi", "tolu", "bola"].map((n) => `cs${tag}_${n}`);
 const ids = new Map<string, string>();
-for (const h of [ADA, KEMI, TOLU]) {
+for (const h of [ADA, KEMI, TOLU, BOLA]) {
   await api(h, "POST", "/me", { displayName: h.split("_")[1], handle: h });
   ids.set(h, (await api(h, "GET", "/me")).id);
 }
@@ -88,6 +91,25 @@ console.log("\n3. The expiry range");
 const range = await api(ADA, "GET", "/challenges/config");
 const tooLong = await sendChallenge(ADA, [id(KEMI)], { extra: { inviteExpiresInMinutes: range.inviteExpiryMinutes.max + 1 } });
 ok(tooLong.status === 422 && tooLong.body.error === "challenge_out_of_range", "an expiry past the admin's range is refused");
+
+// ---- 4. from a DM or a profile, and the DM tie -------------------------------------------------
+
+console.log("\n4. Ada challenges Bola from a DM, and they become each other's people");
+const adaRuns = await api(ADA, "GET", "/me/climb/runs/challengeable");
+ok(adaRuns.runs.length >= 3 && adaRuns.runs.every((r: any, i: number) => i === 0 || r.endedAt <= adaRuns.runs[i - 1].endedAt), `Ada's runs from today to pick from, newest first (${adaRuns.runs.length})`);
+ok((await api(KEMI, "GET", "/me/climb/runs/challengeable")).runs.length === 0, "Kemi only played a challenge run: nothing to pick");
+const found = await api(ADA, "GET", `/users/search?q=${encodeURIComponent(BOLA)}&for=challenge`);
+const bola = found.people.find((p: any) => p.id === id(BOLA));
+ok(bola?.challenge?.state === "can_challenge" && bola.messageIsRequest === true && bola.yourPeople === false, "search for=challenge: Bola can be challenged (a stranger: a request)");
+const fromDm = await call(ADA, "POST", "/challenges", { runId: adaRuns.runs[0].id, invitees: [id(BOLA)] });
+ok(fromDm.status === 201, "Ada challenges Bola with her newest run");
+const requests = await api(BOLA, "GET", "/chats/requests");
+const thread = requests.find((t: any) => t.lastMessage?.kind === "challenge_card");
+ok(!!thread, "the card waits in Bola's requests");
+await api(BOLA, "POST", `/chats/${thread.id}/request/accept`);
+const bolasPeople = await api(BOLA, "GET", "/me/people");
+ok(bolasPeople.people.some((p: any) => p.id === id(ADA) && p.relationship === "you_message_each_other"), "Bola accepted: Ada is one of Bola's people (you message each other)");
+ok((await api(ADA, "GET", "/me/people")).people.some((p: any) => p.id === id(BOLA)), "and Bola is one of Ada's");
 
 console.log(failureCount() ? `\n${failureCount()} check(s) failed` : "\nall challenges checks passed");
 await putBack();
