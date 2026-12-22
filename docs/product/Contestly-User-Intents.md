@@ -163,6 +163,9 @@ Chats is a top-level tab (Home · Parties · + · Chats · Me) holding Messages,
 | 7.12 | As a player, I want to see the corners I follow and my people | Following list and Your people on Me; a corner's follower list is open question below | Corner follows, played-with |
 | 7.13 | As a player, I want to block, mute or report a person or a party | Reports go to a moderation queue; blocked users can't message or join my private parties | Trust and safety |
 | 7.14 | As a player, I want people I play with to become my people without asking | Finishing a party together, a matched contact, or a shared crew makes someone one of my people; played-with expires after a recent window (config). Drives the friends board, DMs (direct, else a request), lobby faces and nudges | Played-with read model, DMs |
+| 7.15 | As a crew's creator or admin, I want to invite anyone I can find by handle | My people first, then search. Each result says Invite, Member, Invited, or why not: they take invites only from people they've played with, they said no to this crew in the last 30 days. At most 20 people I'm not connected to a day. Someone I haven't played with is told so on the invite. Never guests or brands, nor across a block | Crews, people search, nudges |
+| 7.16 | As a player, I want to choose who can invite me to crews | Me › Privacy: Anyone (default) or Only my people | Privacy setting |
+| 7.17 | As a crew member, I want alerts for a crew's messages when I choose | Per crew, off by default, in the crew's settings; @mentions always come through | Crews, nudges |
 
 ## 7b. Corners
 
@@ -221,8 +224,11 @@ Every nudge is a worker-emitted event delivered as push when the app is closed a
 | 9.16 | As a player or host, I want to know a party I was in was cancelled, and why | Any cancel (`party_cancelled`) | Once per party; to seated players and the host unless they did it; never a money word |
 | 9.17 | As a player, I want to know the start time moved | The host moves the start or starts now (`party_rescheduled`) | Once per new start; quiet hours apply except within the hour before it |
 | 9.18 | As a host, I want a nudge when my party isn't full near the start | T−`fillPromptMinutes`, seats empty, outside the leave lock (`party_fill_prompt`) | Once per start time; a live-party event |
+| 9.19 | As a player, I want to know when someone messages me | A new DM line (`dm_message`); a brand's goes to its team | At most one per thread per 2 minutes, later lines folded in ("… and 3 more"); not while I have the thread open or have just read it, nor from someone I blocked or muted; a mention replaces it; outside the daily cap, quiet hours apply |
+| 9.20 | As a crew member with alerts on, I want to know what's said there | A new crew line (`crew_message`) | As 9.19, at most one per crew per 5 minutes |
+| 9.21 | As a player, I want to know a crew invited me | Crew invite (`crew_invite`) | Once per invite; opens it, to accept or decline; within the daily cap |
 
-**Rules.** Opt-in is asked at the first concrete moment, never on launch. Per-category toggles. Global cap of 3 pushes a day outside live-party events. Quiet hours 23:00–07:00 local except T-5 and live for parties I joined. Every push carries a reason and a deep link. No push leads with money. Send, open and dismiss are logged per nudge.
+**Rules.** Opt-in is asked at the first concrete moment, never on launch. Per-category toggles. Global cap of 3 pushes a day outside live-party events and messages. Quiet hours 23:00–07:00 local except T-5 and live for parties I joined. Every push carries a reason and a deep link. No push leads with money. Send, open and dismiss are logged per nudge.
 
 ## 10. Rules every intent must respect
 

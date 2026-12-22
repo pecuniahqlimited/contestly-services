@@ -77,4 +77,8 @@ echo "payments: $(curl "${H[@]}" $API/admin/payments | j "d['settings']['collect
 # Admin roles (19 Dec 2026): who holds one, and Contestly's prize month (platform money).
 echo "admins:   $(curl "${H[@]}" $API/admin/admins | j "d['superAdminCount'], [(a['handle'], a['role']) for a in d['admins']][:3]")"
 echo "official: $(curl "${H[@]}" $API/admin/official-prizes | j "d['month'], d['config'], d['spentKobo']")"
+# Who can invite you to crews, and the admin's test push (22 Dec 2026): each device's result, nothing on a phone with the log provider.
+echo "privacy:  $(curl -s -H 'x-dev-user: zee' $API/me/privacy | j "d['crewInvitesFrom']")"
+ZEE=$(curl -s -H 'x-dev-user: zee' $API/me | j "d['id']")
+echo "push:     $(curl "${H[@]}" -X POST $API/admin/push/test -d '{"userId":"'"$ZEE"'"}' | j "d['provider'], [x['outcome'] for x in d['devices']]")"
 echo "In ~3 min the worker will flip this party to 'live'. Watch the worker log, then: curl -H 'x-dev-user: tunde' $API/parties/$PID"

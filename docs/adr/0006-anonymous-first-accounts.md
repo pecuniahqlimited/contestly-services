@@ -12,7 +12,8 @@ screen. Sign-in is Google, Apple (iOS) or a 6-digit email code: no passwords, no
 the app. The new app is a web build served at play.contestlyapp.com inside the existing Capacitor
 shell (WKWebView / Android WebView), which has no native Google or Apple plugin, so Firebase's popup
 and redirect sign-in flows aren't usable there. Production uses the existing Contestly Firebase
-project, which today serves only push (FCM); the current app signs in with Supabase, and row 11b
+project (contestly-85a7e; corrected 22 Dec 2026: the store shell's push runs through a project of its own,
+contest-app-6aeb3, which sign-in never touches); the current app signs in with Supabase, and row 11b
 will migrate those users.
 
 ## Decision

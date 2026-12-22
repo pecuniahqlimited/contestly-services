@@ -7,7 +7,7 @@ Read only for roadmap row 11b (migration) and for delivery. Nothing here is a de
 - Source of truth for the shell is the Lovable project (latest), not an older local copy.
 - The Android release signing config has its keystore passwords in `android/app/build.gradle`; move them to env or a local properties file before the next release.
 - Remote URL shell: `server.url = https://play.contestlyapp.com`. The installed app is a WebView on that origin; whatever is served there is the app. Changing `server.url` needs a store release; changing what the domain serves does not.
-- Native plugins in the shell: app, browser, clipboard, device, haptics, network, share, status-bar, and `@capacitor-firebase/messaging` (FCM push; this is what the Firebase project is used for today).
+- Native plugins in the shell: app, browser, clipboard, device, haptics, network, share, status-bar, and `@capacitor-firebase/messaging` (FCM push, through the shell's own Firebase project, contest-app-6aeb3; the new app signs in through another one, contestly-85a7e).
 - Not in the shell: contacts, microphone permission (no NSMicrophoneUsageDescription), native Google or Apple sign-in. Anything needing these requires one shell update through the stores.
 - Deep links: custom scheme `contestly://`. iOS universal links come from `/.well-known/apple-app-site-association`, served by the web app, so new paths can be added without a release. Android app links are listed in the manifest (`/`, `/auth`, `/play/`, `/c/`, `/contest/`, `/s/`, `/r/`, `/ref/`, `/results/`, `/leaderboard`, `/profile`, `/wallet`, … but not `/p/` or `/party/`); new Android paths need a shell update.
 

@@ -4,7 +4,8 @@
  * and the host hears it; an @mention in the lobby reaches one player as an in-app banner (their inbox room is
  * open) and is held back from another by quiet hours where they are; "starts in 5" reaches that same player in
  * their small hours (a party they're in is exempt) but not the host, who is in the room; and the party going
- * live reaches the seated players who aren't in the room. Reads the nudge records from Postgres, as the other
+ * live reaches the seated players who aren't in the room. In between: a DM, a crew's line (alerts on) and a crew
+ * invite as pushes, and the admin's test push. Reads the nudge records from Postgres, as the other
  * sims read answers.
  */
 import { randomUUID } from "node:crypto";
@@ -12,7 +13,7 @@ import { Client, type Room } from "colyseus.js";
 import { and, eq } from "drizzle-orm";
 import { db, nudges, users } from "@contestly/db";
 import { INBOX_ROOM, INSTALL_ID_HEADER, MSG, PARTY_ROOM, localClock, parseThreadLink, type NudgeMessage } from "@contestly/shared";
-import { putBack, API, RT, api, failureCount, inMinutes, makeContacts, ok, partyBody, simHeaders, waitFor } from "./sim-lib.js";
+import { putBack, API, RT, api, failureCount, inMinutes, makeContacts, ok, partyBody, simHeaders, sleep, waitFor } from "./sim-lib.js";
 
 const tag = Date.now().toString(36).slice(-5);
 const [HOST, NIGHT, DAYTIME, FRIEND, FAN] = ["host", "night", "day", "friend", "fan"].map((r) => `nudge.${r}.${tag}`);
@@ -88,6 +89,34 @@ try {
   ok(asBanner?.channel === "banner" && asBanner.pushes === 0, "and it replaced the push");
   const quiet = await decided(NIGHT, "mention");
   ok(quiet?.status === "skipped" && quiet.skipReason === "quiet_hours", "the player in their small hours doesn't get it (quiet hours, logged)");
+
+  console.log("\n3b. A DM, a crew's line, a crew invite, the admin's test");
+  const friendInbox = await new Client(RT).joinOrCreate(INBOX_ROOM, { userId: await idOf(FRIEND), devUser: FRIEND });
+  rooms.push(friendInbox);
+  friendInbox.onMessage("*", () => {});
+  const line = (threadId: string, text: string) => friendInbox.send(MSG.chat, { threadId, clientMsgId: randomUUID(), text });
+  const dm = await api(FRIEND, "POST", `/dm/${await idOf(HOST)}`);
+  line(dm.threadId, "You around tonight?");
+  const dmPush = await decided(HOST, "dm_message");
+  ok(dmPush?.status === "sent" && dmPush.channel === "push" && dmPush.title === FRIEND && dmPush.body.startsWith("You around tonight?") && parseThreadLink(dmPush.deepLink)?.kind === "dm", "a DM reaches someone without the app open, and opens it");
+  const open = await api(FRIEND, "POST", `/dm/${await idOf(DAYTIME)}`);
+  inbox.onMessage("*", () => {});
+  inbox.send(MSG.watch, { threadId: open.threadId });
+  await sleep(500);
+  line(open.threadId, "Hi there");
+  const inThread = await decided(DAYTIME, "dm_message");
+  ok(inThread?.status === "skipped" && inThread.skipReason === "not_needed", "someone with the thread open on screen gets nothing for it");
+  const crew = await api(HOST, "POST", "/crews", { name: `Night crew ${tag}`, inviteUserIds: [await idOf(FRIEND), await idOf(FAN)] });
+  const invited = await decided(FAN, "crew_invite");
+  ok(invited?.status === "sent" && invited.title === `${HOST} invited you to ${crew.name}` && /haven't played together/.test(invited.body), "someone the host never played with gets the crew invite, and is told so");
+  await api(FRIEND, "POST", `/crews/${crew.id}/invite/accept`);
+  await api(HOST, "PATCH", `/crews/${crew.id}/alerts`, { on: true });
+  await sleep(31_000); // making the crew counts as having just read its chat (30 seconds)
+  line((await api(HOST, "GET", `/crews/${crew.id}`)).threadId, "Who's in?");
+  const crewPush = await decided(HOST, "crew_message");
+  ok(crewPush?.status === "sent" && crewPush.title === crew.name && crewPush.body.startsWith(`${FRIEND}: Who's in?`), "with alerts on, the crew's line reaches the host");
+  const test = await api(ADMIN, "POST", "/admin/push/test", { userId: await idOf(HOST) });
+  ok(test.devices.length === 1 && test.devices[0].outcome === "sent", `the admin's test push says what became of it (${test.provider})`);
 
   console.log("\n4. Starts in 5 (the worker's minute sweep)");
   const t5 = await decided(NIGHT, "party_starting", 150);
