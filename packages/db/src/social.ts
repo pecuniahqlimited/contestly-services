@@ -3,7 +3,7 @@
  * happen, party points written at settlement, played-with by the worker's record_progress after it, your people, and the scores every friends and
  * crew board is ranked from. API, worker and the Climb share these so a rule lives once.
  */
-import { and, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, ne, or, sql, type SQL } from "drizzle-orm";
 import { isBraggingRights, lagosDay, partyPointsFor, weekOf, type BoardPeriod, type ChatMessage, type ClimbDay, type FeedData, type FeedKind } from "@contestly/shared";
 import type { SocialScore } from "@contestly/game";
 import { db, type Tx } from "./client.js";
@@ -86,9 +86,29 @@ export async function recordContactMatches(userId: string, contactIds: string[])
 }
 
 /**
- * Your people (ADR 0012): crew mates, matched contacts (either way), and people you've finished a party with
- * in the last `yourPeopleDays`. Never you, never a deleted account, never someone blocked either way (ADR 0014). The one source for the friends boards,
- * mutuals, the lobby's "who's in", the feed and (row 9) nudges.
+ * The DM tie (22 Dec 2026): two people message each other when their DM stands with both sides open and either
+ * one accepted a request from the other, or both have written in it. No time limit. A pending or declined
+ * request isn't one; a brand's DMs never are (brands aren't anyone's people). `a` and `b` are user id
+ * expressions; the viewer's side goes first so the partial index chat_members_dm_tie_idx serves it.
+ */
+export const dmTieSql = (a: SQL, b: SQL) => sql`exists (
+  select 1 from chat_members tie_a join chat_threads tie_t on tie_t.id = tie_a.thread_id and tie_t.kind = 'dm'
+    join chat_members tie_b on tie_b.thread_id = tie_a.thread_id and tie_b.user_id = ${b}
+  where tie_a.user_id = ${a} and tie_a.state = 'active' and (tie_a.accepted_at is not null or tie_a.wrote_at is not null) and tie_b.state = 'active'
+    and (tie_a.accepted_at is not null or tie_b.accepted_at is not null or (tie_a.wrote_at is not null and tie_b.wrote_at is not null))
+    and not exists (select 1 from users tie_u where tie_u.id in (${a}, ${b}) and tie_u.is_brand))`;
+
+/** Whether two people message each other (dmTieSql). */
+export async function messageEachOther(q: Conn, a: string, b: string): Promise<boolean> {
+  const rows = await q.execute(sql`select ${dmTieSql(sql`${a}::uuid`, sql`${b}::uuid`)} as yes`);
+  return !!(rows as unknown as { yes: boolean }[])[0]?.yes;
+}
+
+/**
+ * Your people (ADR 0012): crew mates, matched contacts (either way), people you've finished a party with
+ * in the last `yourPeopleDays`, and people you message each other with (dmTieSql, no time limit). Never you, never a deleted account,
+ * never someone blocked either way (ADR 0014). The one source for the friends boards, mutuals, the lobby's "who's in", the feed,
+ * people search and nudges.
  */
 export async function yourPeople(userId: string, conn: Conn = db): Promise<Set<string>> {
   const { yourPeopleDays } = await getSocialConfig(conn);
@@ -101,6 +121,9 @@ export async function yourPeople(userId: string, conn: Conn = db): Promise<Set<s
       union select user_id from ${contactMatches} where contact_user_id = ${userId}
       union select case when user_a = ${userId} then user_b else user_a end from ${playedWith}
         where (user_a = ${userId} or user_b = ${userId}) and last_played_at >= ${since.toISOString()}::timestamptz
+      union select dm_other.user_id from chat_members dm_me join chat_members dm_other on dm_other.thread_id = dm_me.thread_id and dm_other.user_id <> dm_me.user_id
+        where dm_me.user_id = ${userId} and dm_me.state = 'active' and (dm_me.accepted_at is not null or dm_me.wrote_at is not null)
+          and ${dmTieSql(sql`${userId}::uuid`, sql`dm_other.user_id`)}
     ) p join ${users} u on u.id = p.other where p.other <> ${userId} and u.deleted_at is null
       and not exists (select 1 from blocks bl where (bl.blocker_id = ${userId} and bl.blocked_id = p.other) or (bl.blocker_id = p.other and bl.blocked_id = ${userId}))`);
   return new Set((rows as unknown as { other: string }[]).map((r) => r.other));

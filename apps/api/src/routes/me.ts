@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { and, desc, eq, or, sql } from "drizzle-orm";
-import { canWithdraw, userAgeStatus, checkLanes, cleanName, cleanOptionalName, db, liveUser, playedWith, users, ledger } from "@contestly/db";
-import { addEmailResponseSchema, addPhoneSchema, contactsMatchSchema, emailStartResponseSchema, emailStartSchema, emailVerifySchema, deleteAccountResponseSchema, deleteAccountSchema, deletionStatusSchema, guestNameSchema, privacySettingsSchema, upsertMeSchema } from "@contestly/shared";
+import { canWithdraw, userAgeStatus, checkLanes, cleanName, cleanOptionalName, db, liveUser, playedWith, users, ledger, yourPeopleList } from "@contestly/db";
+import { addEmailResponseSchema, addPhoneSchema, contactsMatchSchema, emailStartResponseSchema, emailStartSchema, emailVerifySchema, deleteAccountResponseSchema, deleteAccountSchema, deletionStatusSchema, guestNameSchema, privacySettingsSchema, upsertMeSchema, yourPeopleResponseSchema } from "@contestly/shared";
 import { requireSession, requireUser } from "../auth.js";
 import { httpError } from "../httpError.js";
 import { addPhone, matchContacts, myContacts } from "../phone.js";
@@ -106,6 +106,9 @@ export async function meRoutes(app: FastifyInstance) {
   app.post("/me/contacts/match", async (req) => matchContacts(requireUser(req), contactsMatchSchema.parse(req.body).hashes));
   /** The contacts matched so far (either way), played or not: who a crew invite can reach. */
   app.get("/me/contacts", async (req) => myContacts(requireUser(req)));
+
+  /** My people (ADR 0012, with accepted DMs since 22 Dec 2026), each with why they're mine. */
+  app.get("/me/people", async (req) => yourPeopleResponseSchema.parse({ people: await yourPeopleList(requireUser(req)) }));
 
   /** Parties I host, play or am invited to, grouped invited / live / upcoming / recent, each with its last chat line. */
   app.get("/me/parties", async (req) => myParties(requireUser(req)));

@@ -119,9 +119,9 @@ export async function openDmIn(tx: Tx, sender: ChatSender, recipient: Pick<User,
   return { threadId: thread.id, permission, request: requestStateFor(mine, theirs, thread.lastMessageAt !== null) };
 }
 
-/** The recipient answers a message request. Replying accepts it too (postMessage). */
+/** The recipient answers a message request. Replying accepts it too (postMessage). Accepting makes the two each other's people (dmTie). */
 export async function answerRequest(threadId: string, userId: string, accept: boolean) {
-  const [row] = await db.update(chatMembers).set({ state: accept ? "active" : "declined" })
+  const [row] = await db.update(chatMembers).set(accept ? { state: "active", acceptedAt: new Date() } : { state: "declined", acceptedAt: null })
     .where(and(eq(chatMembers.threadId, threadId), eq(chatMembers.userId, userId), inArray(chatMembers.state, ["request", "declined"]))).returning();
   if (!row) throw chatError("no_request", 404);
   return { state: row.state };
@@ -237,7 +237,15 @@ export async function partyCardLine(q: Conn, threadId: string, partyId: string, 
 
 /** A Climb challenge's card (ADR 0020 decision 13) in a DM: the dare, or the invitee's "Not this time". */
 export async function challengeCardLine(q: Conn, threadId: string, challengeId: string, userId: string, text: string): Promise<ChatMessage> {
-  return insertLine(q, { threadId, kind: "challenge_card", userId, text, cardChallengeId: challengeId });
+  const line = await insertLine(q, { threadId, kind: "challenge_card", userId, text, cardChallengeId: challengeId });
+  // The card is the challenger's line in the DM: it counts as their writing there (dmTie), like a first message.
+  await markWrote(q, threadId, userId, new Date(line.createdAt));
+  return line;
+}
+
+/** A DM line from `userId`: their first is kept (dmTie). */
+async function markWrote(q: Conn, threadId: string, userId: string, at: Date) {
+  await q.update(chatMembers).set({ wroteAt: at }).where(and(eq(chatMembers.threadId, threadId), eq(chatMembers.userId, userId), isNull(chatMembers.wroteAt)));
 }
 
 async function insertLine(q: Conn, values: typeof chatMessages.$inferInsert): Promise<ChatMessage> {
@@ -302,6 +310,8 @@ export async function postMessage(input: PostInput, deps: PostDeps): Promise<Pos
     if (!row) return { message: (await keptLine(sender.id, clientMsgId, tx))!, duplicate: true, mentionedUserIds: [] };
     await tx.update(chatThreads).set({ lastMessageAt: row.createdAt }).where(eq(chatThreads.id, thread.id));
     await tx.update(chatMembers).set({ lastReadAt: row.createdAt }).where(and(eq(chatMembers.threadId, thread.id), eq(chatMembers.userId, sender.id)));
+    // A DM where both have written ties the two (dmTie).
+    if (thread.kind === "dm") await markWrote(tx, thread.id, sender.id, row.createdAt);
     if (note) await tx.update(voiceNotes).set({ status: "attached", attachedAt: row.createdAt }).where(eq(voiceNotes.id, note.id));
     const mentioned = mentions.length
       ? await tx.select({ id: users.id }).from(users).innerJoin(chatMembers, and(eq(chatMembers.userId, users.id), eq(chatMembers.threadId, thread.id)))
@@ -323,7 +333,11 @@ async function keptLine(userId: string, clientMsgId: string, q: Conn = db): Prom
  * decides who asked, whoever opened it.
  */
 async function checkDm(thread: ChatThread, sender: ChatSender, mine: { state: string }, input: PostInput, deps: PostDeps) {
-  if (mine.state !== "active") await db.update(chatMembers).set({ state: "active" }).where(and(eq(chatMembers.threadId, thread.id), eq(chatMembers.userId, sender.id)));
+  // Replying to a request accepts it; into an empty thread there was no request to accept (the first line decides who asked).
+  if (mine.state !== "active") {
+    await db.update(chatMembers).set({ state: "active", ...(thread.lastMessageAt ? { acceptedAt: new Date() } : {}) })
+      .where(and(eq(chatMembers.threadId, thread.id), eq(chatMembers.userId, sender.id)));
+  }
   const [other] = await db.select({ member: chatMembers, user: users }).from(chatMembers).innerJoin(users, eq(users.id, chatMembers.userId))
     .where(and(eq(chatMembers.threadId, thread.id), ne(chatMembers.userId, sender.id)));
   if (!other) throw chatError("cannot_message");
