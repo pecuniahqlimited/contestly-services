@@ -12,7 +12,7 @@ import { contactMatches, crewMembers, crews, playedWith, users, type User } from
 import { liveUser } from "./accounts.js";
 import { notBlockedWith } from "./safety/people.js";
 import { simVisibleTo } from "./sim.js";
-import { yourPeople } from "./social.js";
+import { dmTieSql, yourPeople } from "./social.js";
 
 type Conn = Tx | typeof db;
 
@@ -35,9 +35,9 @@ export interface FoundPerson {
   isGuest: boolean;
   isSystem: boolean;
   deletedAt: Date | null;
-  /** One of the viewer's people (crew, contacts, played with lately). */
+  /** One of the viewer's people (crew, contacts, played with lately, message each other). */
   yourPeople: boolean;
-  /** The closest tie, for the row's line: in your crew, in your contacts, played with you (ever). */
+  /** The closest tie, for the row's line: in your crew, in your contacts, you message each other, played with you (ever). */
   relationship: PersonRelationship | null;
 }
 
@@ -53,10 +53,12 @@ export const relationshipColumns = (viewerId: string) => ({
     where a.user_id = ${viewerId} and b.user_id = ${userId} and c.archived_at is null)`,
   contact: sql<boolean>`exists (select 1 from ${contactMatches} m where (m.user_id = ${viewerId} and m.contact_user_id = ${userId}) or (m.user_id = ${userId} and m.contact_user_id = ${viewerId}))`,
   played: sql<boolean>`exists (select 1 from ${playedWith} p where (p.user_a = ${viewerId} and p.user_b = ${userId}) or (p.user_a = ${userId} and p.user_b = ${viewerId}))`,
+  messages: sql<boolean>`${dmTieSql(sql`${viewerId}::uuid`, userId)}`,
 });
-/** The closest tie: a crew, then contacts, then having played together (ever). */
-export const relationshipOf = (r: { crew: boolean; contact: boolean; played: boolean }): PersonRelationship | null =>
-  r.crew ? "in_your_crew" : r.contact ? "in_your_contacts" : r.played ? "played_with_you" : null;
+export interface RelationshipFacts { crew: boolean; contact: boolean; played: boolean; messages: boolean }
+/** The closest tie: a crew, then contacts, then messaging each other, then having played together (ever). */
+export const relationshipOf = (r: RelationshipFacts): PersonRelationship | null =>
+  r.crew ? "in_your_crew" : r.contact ? "in_your_contacts" : r.messages ? "you_message_each_other" : r.played ? "played_with_you" : null;
 
 const fold = (col: SQL | typeof users.handle | typeof users.displayName) => sql`contestly_fold(${col})`;
 
@@ -80,5 +82,21 @@ export async function searchPeople(viewer: User, opts: PeopleSearchOptions, conn
     // A bare constant isn't allowed in ORDER BY: with no people, that term is left out.
     ...(people.length ? [sql`${inPeople} desc`] : []), sql`(${fold(users.handle)} = ${v}) desc`, sql`(${fold(users.handle)} like ${prefix}) desc`, users.displayName, users.handle,
   ).limit(opts.limit);
-  return rows.map(({ crew, contact, played, ...r }) => ({ ...r, yourPeople: !!r.yourPeople, relationship: relationshipOf({ crew, contact, played }) }));
+  return rows.map(({ crew, contact, played, messages, ...r }) => ({ ...r, yourPeople: !!r.yourPeople, relationship: relationshipOf({ crew, contact, played, messages }) }));
+}
+
+export interface ListedPerson { id: string; handle: string; displayName: string; avatarEmoji: string; isVerified: boolean; relationship: PersonRelationship }
+
+/**
+ * GET /me/people: your people (yourPeople(), the one source), each with the closest tie, by name. Someone there only by
+ * a party finished more than `yourPeopleDays` ago can't be (yourPeople() leaves them out), so a tie is always found.
+ */
+export async function yourPeopleList(viewer: Pick<User, "id">, conn: Conn = db): Promise<ListedPerson[]> {
+  const ids = [...(await yourPeople(viewer.id, conn))];
+  if (!ids.length) return [];
+  const rows = await conn.select({
+    id: users.id, handle: users.handle, displayName: users.displayName, avatarEmoji: users.avatarEmoji, isVerified: users.isVerified,
+    ...relationshipColumns(viewer.id),
+  }).from(users).where(and(inArray(users.id, ids), isNull(users.bannedAt))).orderBy(users.displayName, users.handle);
+  return rows.map(({ crew, contact, played, messages, ...r }) => ({ ...r, relationship: relationshipOf({ crew, contact, played, messages }) ?? "played_with_you" }));
 }

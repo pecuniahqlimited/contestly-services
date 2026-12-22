@@ -53,7 +53,7 @@ async function recentPlayers(host: User, cornerId: string, cfg: NudgeConfig, now
     .from(partyPlayers).innerJoin(parties, eq(parties.id, partyPlayers.partyId)).innerJoin(users, eq(users.id, partyPlayers.userId))
     .where(and(publiclyHostedBy(host.id), eq(parties.status, "finished"), gt(parties.endedAt, since), askable(host), notFollowing(cornerId)))
     .orderBy(users.displayName).limit(FOLLOW_ASK_RECENT_SHOWN);
-  return rows.map(({ crew, contact, played, ...r }) => ({ ...r, relationship: relationshipOf({ crew, contact, played }) }));
+  return rows.map(({ crew, contact, played, messages, ...r }) => ({ ...r, relationship: relationshipOf({ crew, contact, played, messages }) }));
 }
 
 /** Of these people, how many of the host's finished parties each played (all time). */

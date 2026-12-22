@@ -36,7 +36,7 @@ export const CHALLENGE_MESSAGE_MAX_CHARS = 140;
 
 // ---- errors ----------------------------------------------------------------------------
 
-/** 403: this person can't be challenged (the DM rule refuses, blocked, a brand, a guest, banned). details: { userId }. */
+/** 403: this person can't be challenged (the DM rule refuses, blocked, a brand, a guest, banned). details: { userId, reason? } (reason: CHALLENGE_REFUSALS, when it's one of those). */
 export const CANNOT_CHALLENGE = "cannot_challenge";
 /** 422: the expiry is outside the admin's range. details: { field, min, max }. */
 export const CHALLENGE_OUT_OF_RANGE = "challenge_out_of_range";
@@ -105,6 +105,20 @@ export function challengeState(answers: readonly ChallengeAnswer[]): ChallengeSt
 /** A run's result as the card shows it: how far it got, its points, and how long it took (start to end). */
 export const challengeResultSchema = z.object({ stagesCleared: z.number().int(), points: z.number().int(), timeMs: z.number().int() });
 export type ChallengeResult = z.infer<typeof challengeResultSchema>;
+
+/**
+ * GET /me/climb/runs/challengeable: the runs you could challenge people with now: yours, ended, played today (Lagos),
+ * not challenge runs; newest first. Empty when there are none (the app suggests a run).
+ */
+export const challengeableRunSchema = challengeResultSchema.extend({
+  id: z.string().uuid(),
+  /** The ladder's stage count, for "stage 3 of 5". */
+  stageCount: z.number().int(),
+  endedAt: z.string().datetime(),
+});
+export type ChallengeableRun = z.infer<typeof challengeableRunSchema>;
+export const challengeableRunsResponseSchema = z.object({ day: z.string(), runs: z.array(challengeableRunSchema) });
+export type ChallengeableRunsResponse = z.infer<typeof challengeableRunsResponseSchema>;
 
 /** Who did better: the challenger's run against an invitee's. More points, then less total time; equal in both is a tie. */
 export function challengeOutcome(challenger: Pick<ChallengeResult, "points" | "timeMs">, invitee: Pick<ChallengeResult, "points" | "timeMs">): "challenger" | "invitee" | "tie" {

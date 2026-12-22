@@ -3,7 +3,7 @@
  * a run played today (every round it can reach fixed up front), and the card each person sees. Playing one is
  * startChallengeRun in runs.ts; the rows, the card line and declining are in packages/db/src/runChallenges.ts.
  */
-import { and, asc, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, ne } from "drizzle-orm";
 import type { FastifyBaseLogger } from "fastify";
 import { randomInt } from "node:crypto";
 import {
@@ -14,7 +14,8 @@ import { roundSeed, seeded } from "@contestly/game";
 import { climbQueue } from "@contestly/queue";
 import {
   CANNOT_CHALLENGE, CHALLENGE_OUT_OF_RANGE, CHALLENGE_RUN_NOT_ALLOWED, TOO_MANY_CHALLENGES, challengeRangeProblem, challengeState, lagosDay,
-  type AdminChallengesPage, type ChallengeCard, type ChatMessage, type ClimbLadder, type CreateChallengeInput, type Person,
+  type AdminChallengesPage, type ChallengeCard, type ChallengeMark, type ChallengeRefusal, type ChallengeableRunsResponse, type ChatMessage, type ClimbLadder,
+  type CreateChallengeInput, type Person,
 } from "@contestly/shared";
 import { httpError } from "../httpError.js";
 import { publishLine } from "../chats.js";
@@ -36,24 +37,56 @@ async function peopleById(ids: string[]): Promise<User[]> {
   return db.select().from(users).where(and(inArray(users.id, ids), eq(users.isGuest, false), eq(users.isSystem, false), liveUser));
 }
 
-/** May `me` challenge them: the DM rule (blocks included), and never a brand or a banned account. */
-async function challengeable(me: User, them: User): Promise<ChallengeInvitee | null> {
-  if (them.isBrand || isBanned(them)) return null;
+type Challengeable = { ok: true; invitee: ChallengeInvitee } | { ok: false; reason: ChallengeRefusal | null };
+
+/**
+ * May `me` challenge them: never a brand (brand), never a banned account, and the DM rule (blocks included) must let a
+ * card through (cannot_message). The one rule POST /challenges and the for=challenge search marks both read.
+ */
+async function challengeable(me: User, them: User): Promise<Challengeable> {
+  if (them.isBrand) return { ok: false, reason: "brand" };
+  if (isBanned(them)) return { ok: false, reason: null };
   const permission = await dmPermissionBetween(db, me, them);
-  return permission === "refused" ? null : { user: them, permission };
+  return permission === "refused" ? { ok: false, reason: "cannot_message" } : { ok: true, invitee: { user: them, permission } };
 }
 
-/** Everyone asked can be challenged by `me`, or 403 cannot_challenge naming the first who can't. */
+/** Everyone asked can be challenged by `me`, or 403 cannot_challenge naming the first who can't (and why, when it's a reason the app words). */
 async function inviteesFor(me: User, ids: string[]): Promise<ChallengeInvitee[]> {
   const found = new Map((await peopleById(ids)).map((u) => [u.id, u]));
   const out: ChallengeInvitee[] = [];
   for (const id of ids) {
     const them = found.get(id);
-    const ok = them && id !== me.id ? await challengeable(me, them) : null;
-    if (!ok) throw httpError(403, CANNOT_CHALLENGE, { userId: id });
-    out.push(ok);
+    const check: Challengeable = them && id !== me.id ? await challengeable(me, them) : { ok: false, reason: null };
+    if (!check.ok) throw httpError(403, CANNOT_CHALLENGE, { userId: id, ...(check.reason ? { reason: check.reason } : {}) });
+    out.push(check.invitee);
   }
   return out;
+}
+
+/** The for=challenge marks on search results, by id. */
+export async function challengeMarks(me: User, ids: string[]): Promise<Map<string, ChallengeMark>> {
+  const marks = await Promise.all((await peopleById(ids)).map(async (p): Promise<[string, ChallengeMark]> => {
+    const check = await challengeable(me, p);
+    return [p.id, check.ok ? { state: "can_challenge" } : { state: "refused", reason: check.reason ?? "cannot_message" }];
+  }));
+  return new Map(marks);
+}
+
+/**
+ * GET /me/climb/runs/challengeable: my runs that could be a challenge now (sourceRun's rule): ended, from today (Lagos),
+ * not challenge runs; newest first, with their score and time.
+ */
+export async function challengeableRuns(me: User, now = new Date()): Promise<ChallengeableRunsResponse> {
+  const day = lagosDay(now);
+  const runs = await db.select().from(climbRuns)
+    .where(and(eq(climbRuns.userId, me.id), eq(climbRuns.day, day), ne(climbRuns.status, "active"), isNull(climbRuns.runChallengeId)))
+    .orderBy(desc(climbRuns.endedAt));
+  const stageCounts = new Map<number, number>();
+  for (const v of new Set(runs.map((r) => r.ladderVersion))) stageCounts.set(v, (await ladderAt(v)).stages.length);
+  return {
+    day,
+    runs: runs.map((r) => ({ id: r.id, ...runResult(r, now), stageCount: stageCounts.get(r.ladderVersion)!, endedAt: (r.endedAt ?? now).toISOString() })),
+  };
 }
 
 /** The challenger's run, if it can be a challenge: theirs, over, played today (Lagos), and not itself a challenge run. */

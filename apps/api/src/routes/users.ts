@@ -85,9 +85,9 @@ export async function usersRoutes(app: FastifyInstance) {
   /** People search: signed-up accounts only, rate-limited per user (RATE_LIMIT_PEOPLE_SEARCH_PER_MINUTE). */
   app.get("/users/search", async (req) => {
     const me = requireUser(req);
-    const { q, limit, for: crew } = peopleSearchQuerySchema.parse(req.query);
+    const { q, limit, for: purpose } = peopleSearchQuerySchema.parse(req.query);
     await countSearch(me.id, app.limits.peopleSearchPerMinute);
-    return peopleSearchResponseSchema.parse({ people: await findPeople(me, q, limit, crew) });
+    return peopleSearchResponseSchema.parse({ people: await findPeople(me, q, limit, purpose) });
   });
 
   app.get("/users/:handle", async (req, reply) => {

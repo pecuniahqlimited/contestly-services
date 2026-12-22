@@ -530,7 +530,15 @@ export const chatMembers = pgTable("chat_members", {
   state: chatMemberState("state").notNull().default("active"),
   lastReadAt: timestamp("last_read_at", { withTimezone: true }).notNull().defaultNow(),
   joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [primaryKey({ columns: [t.threadId, t.userId] }), index("chat_members_user_idx").on(t.userId)]);
+  /** DM only: when this side accepted a message request sent to them (answering it, or replying). */
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  /** DM only: when this side first wrote a line (a challenge card counts). With acceptedAt, what makes the pair each other's people (dmTie). */
+  wroteAt: timestamp("wrote_at", { withTimezone: true }),
+}, (t) => [
+  primaryKey({ columns: [t.threadId, t.userId] }), index("chat_members_user_idx").on(t.userId),
+  // Your people's DM tie starts from the viewer's side, which has one or the other whenever there is a tie.
+  index("chat_members_dm_tie_idx").on(t.userId, t.threadId).where(sql`${t.state} = 'active' and (${t.acceptedAt} is not null or ${t.wroteAt} is not null)`),
+]);
 
 /**
  * A voice note: the client asks for an upload URL (pending), uploads straight to object storage, then sends
