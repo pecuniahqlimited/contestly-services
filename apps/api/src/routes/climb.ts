@@ -1,8 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { db, getClimbSettings, prizesForWeek } from "@contestly/db";
-import { CLIMB_BOARD_VIEWS, challengeAnswerBodySchema, climbAnswerBodySchema, lagosDay, weekEndsAt, weekOf, type ClimbBoard } from "@contestly/shared";
-import { requireSession, uuidParam } from "../auth.js";
+import { CLIMB_BOARD_VIEWS, challengeAnswerBodySchema, challengeableRunsResponseSchema, climbAnswerBodySchema, lagosDay, weekEndsAt, weekOf, type ClimbBoard } from "@contestly/shared";
+import { requireSession, requireUser, uuidParam } from "../auth.js";
+import { challengeableRuns } from "../climb/runChallenges.js";
 import { climbHome } from "../climb/home.js";
 import { answerRound, getRun, startRun } from "../climb/runs.js";
 import { everyoneBoard, friendsBoard, prizeLine } from "../climb/boards.js";
@@ -43,6 +44,9 @@ export async function climbRoutes(app: FastifyInstance) {
 
   /** Today's challenge, as far as the player has got (404 when none is scheduled today). */
   app.get("/climb/challenge", async (req) => challengeState(requireSession(req)));
+
+  /** My runs from today that could be a challenge (ended, not challenge runs), newest first: the challenge sheet's picker. */
+  app.get("/me/climb/runs/challengeable", async (req) => challengeableRunsResponseSchema.parse(await challengeableRuns(requireUser(req))));
 
   /** Start today's challenge, or pick up the one go already started. */
   app.post("/climb/challenge/start", async (req) => startChallenge(requireSession(req)));
