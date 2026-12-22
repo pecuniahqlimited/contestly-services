@@ -13,7 +13,7 @@ import {
   type DeliveryDeps, type NudgeRow, type Party, type PushMessage, type PushSender, type User,
 } from "@contestly/db";
 import {
-  DEFAULT_NUDGE_CONFIG, INSTALL_ID_HEADER, activityPageSchema, addDays, deviceSchema, followerInviteOptionsSchema, lagosDay, notificationSettingsSchema, nudgeMessageSchema, parseThreadLink, type NudgeMessage,
+  DEFAULT_NUDGE_CONFIG, INSTALL_ID_HEADER, activityPageSchema, activitySeenSchema, addDays, deviceSchema, followerInviteOptionsSchema, lagosDay, notificationSettingsSchema, nudgeMessageSchema, parseThreadLink, type NudgeMessage,
 } from "@contestly/shared";
 import { as, makeUser, testApp } from "./harness.js";
 
@@ -739,5 +739,38 @@ describe("asking anyone to follow your corner", () => {
     // Blocked since: it leaves Activity too.
     await db.insert(blocks).values({ blockerId: target.id, blockedId: host.id });
     expect(activityPageSchema.parse((await app.inject({ url: "/me/activity", headers: as(target) })).json()).items).toEqual([]);
+  });
+
+  it("the Activity badge counts what appeared since Activity was opened, not opened, not blocked, not still to come", async () => {
+    const target = await named("Badge");
+    const badge = async () => (await app.inject({ url: "/chats/unread", headers: as(target) })).json().activity as number;
+    const ask = async (host: User) => expect((await app.inject({ method: "POST", url: "/me/corner/invite-followers", headers: as(host), payload: { userIds: [target.id] } })).statusCode).toBe(200);
+    const [a, b, c] = [await hostWithCorner("aba"), await hostWithCorner("abb"), await hostWithCorner("abc")];
+    expect(await badge()).toBe(0);
+    await ask(a.host);
+    await ask(b.host);
+    expect(await badge()).toBe(2);
+    await deliver(world());
+    expect(await badge()).toBe(2);
+    // One tapped: it no longer counts.
+    const [first] = activityPageSchema.parse((await app.inject({ url: "/me/activity", headers: as(target) })).json()).items;
+    expect((await app.inject({ method: "POST", url: `/me/nudges/${first.id}/opened`, headers: as(target) })).statusCode).toBe(200);
+    expect(await badge()).toBe(1);
+    // Activity opened: the badge starts again, while the item itself stays unread in the list.
+    const seen = await app.inject({ method: "POST", url: "/me/activity/seen", headers: as(target) });
+    expect(seen.statusCode).toBe(200);
+    expect(activitySeenSchema.parse(seen.json()).seenAt).toBeTruthy();
+    expect(await badge()).toBe(0);
+    expect(activityPageSchema.parse((await app.inject({ url: "/me/activity", headers: as(target) })).json()).items.filter((i) => i.unread)).toHaveLength(1);
+    // Something new counts; a nudge not yet due doesn't.
+    await ask(c.host);
+    expect(await badge()).toBe(1);
+    await db.update(nudges).set({ dueAt: new Date(Date.now() + 3_600_000) }).where(and(eq(nudges.userId, target.id), eq(nudges.kind, "corner_follow_ask"), eq(nudges.status, "pending")));
+    expect(await badge()).toBe(0);
+    await db.update(nudges).set({ dueAt: new Date() }).where(and(eq(nudges.userId, target.id), eq(nudges.kind, "corner_follow_ask"), eq(nudges.status, "pending")));
+    expect(await badge()).toBe(1);
+    // Blocked: it leaves the count with the list.
+    await db.insert(blocks).values({ blockerId: target.id, blockedId: c.host.id });
+    expect(await badge()).toBe(0);
   });
 });

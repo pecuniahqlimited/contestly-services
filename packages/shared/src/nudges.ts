@@ -608,6 +608,8 @@ export const activityItemSchema = z.object({
 });
 export const activityPageSchema = z.object({ items: z.array(activityItemSchema), before: z.string().uuid().nullable() });
 export type ActivityItem = z.infer<typeof activityItemSchema>;
+/** POST /me/activity/seen: they opened Activity, so its badge (GET /chats/unread's `activity`) counts from here. */
+export const activitySeenSchema = z.object({ seenAt: z.string().datetime() });
 
 export const followerInviteSchema = z.object({ userIds: z.array(z.string().uuid()).min(1).max(FOLLOW_ASK_MAX_PER_REQUEST) });
 export const followerInviteResultSchema = z.object({ asked: z.number().int(), remainingToday: z.number().int() });

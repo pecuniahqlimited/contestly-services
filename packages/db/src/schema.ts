@@ -100,6 +100,8 @@ export const users = pgTable("users", {
   timeZone: text("time_zone").notNull().default(DEFAULT_TIME_ZONE),
   /** Nudge categories this person turned off (NUDGE_CATEGORIES); everything else is on. */
   nudgesOff: text("nudges_off").array().notNull().default(sql`'{}'::text[]`),
+  /** When they last opened Chats › Activity (POST /me/activity/seen): its badge counts what appeared since. Null: never. */
+  activitySeenAt: timestamp("activity_seen_at", { withTimezone: true }),
   /** Who can invite them to crews: anyone, or only people they're connected to (PATCH /me/privacy). */
   crewInvitesFrom: text("crew_invites_from").$type<CrewInvitesFrom>().notNull().default("anyone"),
   /** The last request the API saw from them (written at most every few minutes): win-back counts days from here. */

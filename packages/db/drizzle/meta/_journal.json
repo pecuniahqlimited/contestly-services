@@ -582,6 +582,13 @@
       "when": 1797942239539,
       "tag": "0082_crew_alerts_and_open_invites",
       "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1797968246524,
+      "tag": "0083_activity_seen",
+      "breakpoints": true
     }
   ]
 }
