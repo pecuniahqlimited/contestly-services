@@ -13,6 +13,8 @@ import { chatPreviewSchema } from "./chat.js";
 export const socialConfigSchema = z.object({
   /** Members a crew may have, pending invites included. */
   crewMaxMembers: z.number().int().min(2).max(500),
+  /** Crew invites one person may send in 24 hours to people they aren't connected to (people they know don't count). */
+  crewInvitesToStrangersPerDay: z.number().int().min(0).max(1000),
   /** Party points for finishing a bragging-rights party (free, no prize) with at least partyPointsMinPlayers players. */
   partyFinishPoints: z.number().int().min(0),
   /** Extra points by place: 1st, 2nd, 3rd… */
@@ -32,6 +34,7 @@ export const socialConfigSchema = z.object({
 export type SocialConfig = z.infer<typeof socialConfigSchema>;
 export const DEFAULT_SOCIAL_CONFIG: SocialConfig = {
   crewMaxMembers: 50,
+  crewInvitesToStrangersPerDay: 20,
   partyFinishPoints: 10,
   partyPlacePoints: [40, 20, 10],
   partyPointsMinPlayers: 3,
@@ -144,6 +147,19 @@ export const createCrewSchema = z.object({
 });
 export const updateCrewSchema = createCrewSchema.pick({ name: true, emoji: true, color: true }).partial();
 export const crewInviteSchema = z.object({ userIds: z.array(z.string().uuid()).min(1).max(100) });
+/** An invitee who said no to a crew can't be asked to it again for this long (recently_declined). */
+export const CREW_INVITE_DECLINE_DAYS = 30;
+
+/** Me › Privacy: who can invite you to crews. `people`: only people you're connected to (contacts, played together, a shared crew). */
+export const CREW_INVITES_FROM = ["anyone", "people"] as const;
+export type CrewInvitesFrom = (typeof CREW_INVITES_FROM)[number];
+/** GET /me/privacy, and what PATCH takes and answers. */
+export const privacySettingsSchema = z.object({ crewInvitesFrom: z.enum(CREW_INVITES_FROM) });
+export type PrivacySettings = z.infer<typeof privacySettingsSchema>;
+
+/** PATCH /crews/:id/alerts: your own message alerts for this crew. @mentions come through whatever it says. */
+export const crewAlertsSchema = z.object({ on: z.boolean() });
+
 export const crewRoleSchema = z.object({ role: z.enum(["admin", "member"]) });
 export type CreateCrewInput = z.infer<typeof createCrewSchema>;
 
@@ -177,6 +193,8 @@ export const crewDetailSchema = crewSchema.extend({
   records: crewRecordsSchema,
   pendingInvites: z.array(personSchema),
   maxMembers: z.number().int(),
+  /** Your message alerts for this crew (off until you turn them on). */
+  alerts: z.boolean(),
 });
 export type CrewDetail = z.infer<typeof crewDetailSchema>;
 export type CrewMember = z.infer<typeof crewMemberSchema>;
@@ -199,8 +217,8 @@ export type CrewInviteAnswerResponse = z.infer<typeof crewInviteAnswerResponseSc
 export type CrewRemoveResponse = z.infer<typeof crewRemoveResponseSchema>;
 export type CrewLeaveResponse = z.infer<typeof crewLeaveResponseSchema>;
 
-/** GET /me/crew-invites: crews you've been asked to join. */
-export const crewInviteItemSchema = z.object({ crew: crewSchema, invitedBy: personSchema, createdAt: z.string().datetime() });
+/** GET /me/crew-invites: crews you've been asked to join. `connected` false: whoever asked is a stranger (no contact, party or crew in common), which the invite says. */
+export const crewInviteItemSchema = z.object({ crew: crewSchema, invitedBy: personSchema, connected: z.boolean(), createdAt: z.string().datetime() });
 export const crewInvitesSchema = z.array(crewInviteItemSchema);
 
 /**

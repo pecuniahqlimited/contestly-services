@@ -44,6 +44,18 @@ only the party room wrote to it.
   a provider is chosen) into `moderation_items`, which row 11 reviews. Unsent uploads are deleted after
   a day, sent notes after `voiceRetentionDays` (the line stays, marked expired).
 
+- **Message pushes** (added 22 Dec 2026). The room queues one `chat_line` job per DM or crew line; the worker's
+  `emitChatLine()` records a nudge per person it's for: `dm_message` for the other side (for a brand, each of its
+  team), `crew_message` for crew members who turned that crew's alerts on (`crew_members.alerts`, off by default,
+  `PATCH /crews/:id/alerts`). Category `messages`, on by default. A line that mentions someone sends them the
+  mention instead. Lines fold into the nudge still waiting ("You around? … and 3 more"), and the next one waits
+  out the gap since the last (2 minutes per DM, 5 per crew). At delivery it's dropped for anyone who has the
+  thread open (the inbox room's watch, kept in Valkey as `threadWatchKey()`), read it in the last 30 seconds, has
+  nothing unread, or blocked or muted the author; a removed line is never quoted. Outside the daily cap, inside
+  quiet hours. Consequence: a reply within 30 seconds of someone closing the thread sends no push. A brand's
+  shared read mark doesn't count as each teammate having read it, only as nothing being left unread. Party chat
+  sends none (mentions only).
+
 ## Alternatives considered
 
 - **A table per kind** (party chat, DMs, crew chat). Simpler queries per surface, but three copies of

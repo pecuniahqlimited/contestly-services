@@ -13,16 +13,32 @@ type Send = (message: object) => Promise<string>;
 export class FcmPushSender implements PushSender {
   readonly name = "fcm";
   private sendFn?: Promise<Send>;
-  constructor(private readonly projectId: string, private readonly serviceAccountJson: string | undefined) {}
+  constructor(readonly projectId: string, private readonly serviceAccountJson: string | undefined) {}
+
+  private async credential() {
+    const { applicationDefault, cert } = await import("firebase-admin/app");
+    return this.serviceAccountJson ? cert(JSON.parse(this.serviceAccountJson)) : applicationDefault();
+  }
+
+  /** The service account is this project's own, and Google gives it an access token. */
+  async checkCredentials(): Promise<{ ok: true } | { ok: false; error: string }> {
+    try {
+      const owner = this.serviceAccountJson ? (JSON.parse(this.serviceAccountJson) as { project_id?: string }).project_id : this.projectId;
+      if (owner !== this.projectId) return { ok: false, error: `the service account belongs to ${owner ?? "no project"}, not ${this.projectId}` };
+      await (await this.credential()).getAccessToken();
+      return { ok: true };
+    } catch (e) {
+      // JSON.parse quotes what it was given: a malformed key must never reach the log.
+      return { ok: false, error: e instanceof SyntaxError ? "the service account isn't valid JSON" : (e as Error).message };
+    }
+  }
 
   private async messaging(): Promise<Send> {
     this.sendFn ??= (async () => {
-      const { getApps, getApp, initializeApp, applicationDefault, cert } = await import("firebase-admin/app");
+      const { getApps, getApp, initializeApp } = await import("firebase-admin/app");
       const { getMessaging } = await import("firebase-admin/messaging");
       const name = "push";
-      const app = getApps().some((a) => a.name === name)
-        ? getApp(name)
-        : initializeApp({ projectId: this.projectId, credential: this.serviceAccountJson ? cert(JSON.parse(this.serviceAccountJson)) : applicationDefault() }, name);
+      const app = getApps().some((a) => a.name === name) ? getApp(name) : initializeApp({ projectId: this.projectId, credential: await this.credential() }, name);
       const m = getMessaging(app);
       return (message: object) => m.send(message as Parameters<typeof m.send>[0]);
     })();

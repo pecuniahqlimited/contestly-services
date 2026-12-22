@@ -4,7 +4,7 @@
  * per recipient, ever; a `batchKey` (batched kinds) merges it into the recipient's pending one, whose due time
  * keeps at most one going out per the kind's gap. Copy that mentions money is recorded as skipped, never sent.
  */
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { MoneyInNudge, NUDGE_KINDS, renderNudge, type NudgeActor, type NudgeContent, type NudgeData, type NudgeKind, type NudgeKindDef } from "@contestly/shared";
 import { db, type Tx } from "../client.js";
 import { getNudgeConfig } from "../config.js";
@@ -18,7 +18,7 @@ export type NudgeInput<K extends NudgeKind> = {
   kind: K;
   data: NudgeData[K];
   /** What it's about (a party, a corner), for per-thing caps and withdrawals. */
-  ref?: { type: "party" | "corner" | "thread" | "post" | "brand" | "prize" | "challenge"; id: string };
+  ref?: { type: "party" | "corner" | "thread" | "post" | "brand" | "prize" | "challenge" | "crew"; id: string };
   dedupeKey?: string;
   /** Batched kinds only. */
   batchKey?: string;
@@ -71,26 +71,29 @@ export async function nudge<K extends NudgeKind>(conn: Conn, input: NudgeInput<K
   return "duplicate";
 }
 
-/** Adds the actor to the recipient's pending nudge of this batch, re-rendering its copy. Null when there's none. */
+/** Folds this one into the recipient's pending nudge of the batch (its actor, and its data where the kind merges it), re-rendering the copy. Null when there's none. */
 async function mergeIntoPending<K extends NudgeKind>(conn: Conn, input: NudgeInput<K>, batchKey: string): Promise<Recorded | null> {
   const [pending] = await conn.select().from(nudges)
     .where(and(eq(nudges.userId, input.userId), eq(nudges.batchKey, batchKey), eq(nudges.status, "pending"))).for("update");
   if (!pending) return null;
-  if (!input.actor || pending.actors.some((a) => a.id === input.actor!.id)) return "merged";
-  const actors = [...pending.actors, input.actor];
-  const { content, money } = render(input.kind, pending.data as NudgeData[K], actors);
-  if (!money) await conn.update(nudges).set({ actors, ...content }).where(eq(nudges.id, pending.id));
-  else await conn.update(nudges).set({ actors }).where(eq(nudges.id, pending.id));
+  const { merge } = NUDGE_KINDS[input.kind] as NudgeKindDef<K>;
+  const newActor = input.actor && !pending.actors.some((a) => a.id === input.actor!.id) ? [input.actor] : [];
+  if (!merge && !newActor.length) return "merged";
+  const actors = [...pending.actors, ...newActor];
+  const data = merge ? merge(pending.data as NudgeData[K], input.data) : (pending.data as NudgeData[K]);
+  const { content, money } = render(input.kind, data, actors);
+  await conn.update(nudges).set({ actors, data: data as Record<string, unknown>, ...(money ? {} : content) }).where(eq(nudges.id, pending.id));
   return "merged";
 }
 
-/** A new batch goes out now, unless one of the same batch went out less than the kind's gap ago: then at the end of the gap. */
+/** A new batch goes out now, unless one of the same batch went out less than the kind's gap ago (or is going out this moment): then at the end of the gap. */
 async function batchDueAt(conn: Conn, userId: string, batchKey: string, def: NudgeKindDef<NudgeKind>, at: Date): Promise<Date> {
   const gapSeconds = (await getNudgeConfig(conn))[def.batchGap!] as number;
+  // "sending" has no decidedAt yet (nulls sort first): it counts as going out now.
   const [last] = await conn.select({ at: nudges.decidedAt }).from(nudges)
-    .where(and(eq(nudges.userId, userId), eq(nudges.batchKey, batchKey), eq(nudges.status, "sent")))
+    .where(and(eq(nudges.userId, userId), eq(nudges.batchKey, batchKey), inArray(nudges.status, ["sent", "sending"])))
     .orderBy(desc(nudges.decidedAt)).limit(1);
-  const next = last?.at ? last.at.getTime() + gapSeconds * 1000 : 0;
+  const next = last ? (last.at ?? at).getTime() + gapSeconds * 1000 : 0;
   return new Date(Math.max(at.getTime(), next));
 }
 

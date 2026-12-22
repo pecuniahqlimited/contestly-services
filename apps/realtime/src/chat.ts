@@ -1,7 +1,7 @@
 /**
  * Sending a chat line from a room, the same way from the party room and the inbox room: rate limit,
  * postMessage (packages/db: the thread's rules, masking, mentions, the client message id), ack the
- * sender, publish the line, then the follow-ups (mention nudges). Rooms check their
+ * sender, publish the line, then the follow-ups (message and mention nudges). Rooms check their
  * own rules first (the party's phase; whether a party can be written to from outside its room).
  */
 import type { Client } from "colyseus";
@@ -50,6 +50,8 @@ export async function sendLine(presence: Publisher, client: Client, thread: Chat
   if (posted.duplicate) return;
 
   await publishLine(presence, posted.message);
+  // A party's chat pushes only its mentions; a DM's or a crew's line is worth one itself (who gets it: emitChatLine).
+  if (thread.kind !== "party") await notify.add("chat_line", { kind: "chat_line", messageId: posted.message.id, mentionedUserIds: posted.mentionedUserIds });
   if (posted.mentionedUserIds.length) {
     await notify.add("chat_mention", { kind: "chat_mention", threadId: thread.id, messageId: posted.message.id, fromUserId: sender.id, toUserIds: posted.mentionedUserIds });
   }

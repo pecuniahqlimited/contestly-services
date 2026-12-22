@@ -48,7 +48,7 @@ Read-only look at the current app's Supabase database (Lovable project "Contestl
 - Parties (`mp_rooms`): 4 open, 1 in progress, 387 settled. Party escrow (`mp_escrow_ledger`) must be empty or refunded at cutover.
 
 ## Worth importing
-- **Push tokens: 9,029** (Android 5,649, iOS 3,380; 2,777 seen in 30 days), with install ids. Same Firebase project, so carrying them over means nudges reach people on day one.
+- **Push tokens: 9,029** (Android 5,649, iOS 3,380; 2,777 seen in 30 days), with install ids. They belong to the store shell's own Firebase project, **contest-app-6aeb3**, not the sign-in project (contestly-85a7e; corrected 22 Dec 2026). The new app ships in the same shell, so carrying them over means nudges reach people on day one, as long as pushes are sent through contest-app-6aeb3 (`PUSH_FIREBASE_PROJECT_ID`, `PUSH_FIREBASE_SERVICE_ACCOUNT_JSON`).
 - Climb word list: `payout_challenge_wordlist` (400).
 - Questions (~107k): **not imported** (decided 28 Nov 2026, ADR 0020). Hosts write every question.
 

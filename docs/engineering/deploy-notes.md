@@ -24,6 +24,23 @@ New env with this release (ADR 0013): `PAYSTACK_SECRET_KEY` (a `sk_test_…` key
 `PAYMENTS_RETURN_URL`, optionally `PAYMENTS_WEBHOOK_IP_ALLOWLIST`. Staging and production leave
 `PAYMENTS_DEV_TOOLS` unset (and set `NODE_ENV=production` in production).
 
+## 0082 (chat pushes and crew invites to anyone, 22 Dec 2026) — rolls, but set the push env first
+
+0082 only adds columns with defaults and an index, so it rolls: migrate, then replace the instances, **the worker
+first** (an old worker doesn't know the `chat_line` and `push_test` jobs or the new nudge kinds that the new API and
+realtime write). Services before the web app, which reads the new endpoints.
+
+**The new worker refuses to start in production unless `PUSH_PROVIDER=fcm`.** Before deploying set:
+
+- `PUSH_PROVIDER=fcm`
+- `PUSH_FIREBASE_PROJECT_ID=contest-app-6aeb3` (the store shell's project, whose device tokens we hold; sign-in's
+  `FIREBASE_PROJECT_ID` stays contestly-85a7e)
+- `PUSH_FIREBASE_SERVICE_ACCOUNT_JSON`: contest-app-6aeb3's own service account, on one line. Left empty it falls back
+  to `FIREBASE_SERVICE_ACCOUNT_JSON`, which belongs to the other project, so every push would fail.
+
+Then read the worker's start-up line (it says the project and whether an access token could be had; nothing is sent)
+and send yourself a test push from your user page in the console (`POST /admin/push/test`, super admins, logged).
+
 ## 0081 (admin roles and the platform brand) — stop, migrate, start
 
 0081 replaces `users.is_admin` with `users.admin_role` (null, admin or super_admin; with `admin_role_since` and

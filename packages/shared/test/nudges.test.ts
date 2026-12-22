@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEEP_LINKS, MoneyInNudge, NUDGE_KINDS, parseThreadLink, NUDGE_KIND_NAMES, actorsLine, inQuietHours, localClock, mentionsMoney, renderNudge, startOfLocalDay, togglesFromOff,
+  DEEP_LINKS, MoneyInNudge, chatSnippet, NUDGE_KINDS, parseThreadLink, NUDGE_KIND_NAMES, actorsLine, inQuietHours, localClock, mentionsMoney, renderNudge, startOfLocalDay, togglesFromOff,
   CANCEL_REASONS, isLivePartyNudge, DEFAULT_NUDGE_CONFIG, deviceRegisterSchema, quietHoursIn, notificationSettingsPatchSchema, type NudgeData, type NudgeKind,
 } from "../src/index.js";
 
@@ -13,6 +13,9 @@ const SAMPLE: { [K in NudgeKind]: NudgeData[K] } = {
   party_filling: { partyId: id, title: "Friday Night Quiz", lane: "Football" },
   corner_party: { partyId: id, title: "Friday Night Quiz", cornerId: id, cornerName: "Kemi's corner" },
   mention: { thread: { kind: "party", partyId: id }, where: "Friday Night Quiz chat" },
+  dm_message: { threadId: id, senderName: "Kemi", handle: "kemz", text: "You around tonight?", more: 0, messageId: id, lastMessageId: id },
+  crew_message: { threadId: id, senderName: "Kemi", crewId: id, crewName: "Lagos Quiz Crew", text: "Who's in?", more: 5, messageId: id, lastMessageId: id },
+  crew_invite: { crewId: id, crewName: "Lagos Quiz Crew", inviterName: "Kemi", connected: false },
   corner_reply: { cornerId: id, postId: id },
   corner_follow_ask: { cornerId: id, cornerName: "Kemi's corner", hostName: "Kemi" },
   corner_open: { cornerId: id },
@@ -29,6 +32,38 @@ const SAMPLE: { [K in NudgeKind]: NudgeData[K] } = {
   prize_ready: { fulfilmentId: id, partyId: id, title: "Friday Night Quiz", brandName: "Indomie", for: "winner" },
   prize_delivery_due: { fulfilmentId: id, partyId: id, title: "Friday Night Quiz", brandName: "Indomie", day: 3, for: "brand" },
 };
+
+describe("chat lines in a push", () => {
+  const dm = SAMPLE.dm_message;
+  it("says who and what, and counts what folded in", () => {
+    expect(renderNudge("dm_message", dm)).toMatchObject({ title: "Kemi", body: "You around tonight?", deepLink: "contestly://chats/dm/kemz" });
+    expect(renderNudge("dm_message", { ...dm, more: 3 }).body).toBe("You around tonight? … and 3 more");
+    expect(renderNudge("crew_message", SAMPLE.crew_message)).toMatchObject({ title: "Lagos Quiz Crew", body: "Kemi: Who's in? … and 5 more" });
+  });
+  it("folds a later line once, keeping the first one's words", () => {
+    const next = { ...dm, text: "Hello??", messageId: "b", lastMessageId: "b" };
+    const once = NUDGE_KINDS.dm_message.merge!(dm, next);
+    expect(once).toMatchObject({ text: dm.text, messageId: id, lastMessageId: "b", more: 1 });
+    expect(NUDGE_KINDS.dm_message.merge!(once, next)).toEqual(once); // the job retried
+  });
+  it("shows the first 80 characters on one line, never half an emoji", () => {
+    expect(chatSnippet("  hi\n\nthere ")).toBe("hi there");
+    expect(chatSnippet("a".repeat(80))).toBe("a".repeat(80));
+    const long = chatSnippet("🎉".repeat(100));
+    expect([...long]).toHaveLength(80);
+    expect(long.endsWith("🎉…")).toBe(true);
+  });
+  it("still goes when the words, the name or the crew mention money, without them", () => {
+    expect(renderNudge("dm_message", { ...dm, senderName: "Cash Kemi", text: "Send me ₦5,000" })).toMatchObject({ title: "A new message", body: "Sent a message" });
+    expect(renderNudge("crew_invite", { ...SAMPLE.crew_invite, crewName: "Money Gang" }).title).toBe("Kemi invited you to their crew");
+  });
+  it("opens a brand's DM as the brand, and back", () => {
+    const link = renderNudge("dm_message", { ...dm, brand: { id, name: "Indomie" } }).deepLink;
+    expect(link).toBe(`contestly://chats/dm/kemz?as=${id}`);
+    expect(parseThreadLink(link)).toEqual({ kind: "dm", handle: "kemz", brandId: id });
+    expect(parseThreadLink(renderNudge("crew_invite", SAMPLE.crew_invite).deepLink)).toBeNull();
+  });
+});
 
 describe("the no-money guard", () => {
   it.each(["Win ₦50,000 tonight", "₦200 entry", "Top prize: NGN 5000", "50k up for grabs", "1.5m naira", "10,000 to win", "cash prize", "win real money", "Your refund is in", "payout ready", "$20", "Jackpot quiz"])(
@@ -181,6 +216,6 @@ describe("time zones and quiet hours", () => {
 
 describe("toggles", () => {
   it("are stored as what's off; everything else is on", () => {
-    expect(togglesFromOff(["climb"])).toEqual({ parties: true, corners: true, people: true, mentions: true, climb: false, account: true });
+    expect(togglesFromOff(["climb"])).toEqual({ parties: true, corners: true, people: true, messages: true, mentions: true, climb: false, account: true });
   });
 });

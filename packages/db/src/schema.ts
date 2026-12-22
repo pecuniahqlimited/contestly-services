@@ -1,7 +1,7 @@
 import { pgTable, uuid, text, integer, bigint, real, boolean, timestamp, date, jsonb, primaryKey, uniqueIndex, index, pgEnum, serial, check, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { Gender, StateId } from "@contestly/shared/demographics";
-import type { AdminRole } from "@contestly/shared";
+import type { AdminRole, CrewInvitesFrom } from "@contestly/shared";
 import { ALERT_SEVERITIES, CREW_ROLES, FEED_KINDS, CHAT_MEMBER_STATES, CHAT_MESSAGE_KINDS, CHAT_THREAD_KINDS, CLIMB_AWARD_STATUSES, CLIMB_RUN_STATUSES, PRIZE_KINDS, type CancelledBy, type CancelReason, type CancelCounts, type ChallengeQuestion, type ClimbLadder, type ClimbWordGame, type AboutAnswers, type AboutConfig, type PartyLimits, FEE_BEARERS, PAYMENT_PERMISSIONS, WITHDRAWAL_BLOCK_SOURCES, WITHDRAWAL_BLOCK_STATUSES, PAYOUT_STATUSES, TOPUP_STATUSES, CORNER_STATUSES, CORNER_COLORS, type CornerColor, type CornerUnlockConfig, type NewPlayerExclusion, type NewPlayerStatus, type NewPlayerVia, DEFAULT_TIME_ZONE, type NudgeActor, type NudgeCategory, type NudgeChannel, type NudgeKind, type NudgeSkipReason, type NudgeStatus, HELD_PRIZE_STATUSES, type HeldPrizeEvidence, type HeldPrizeOutcome, type HostWrittenRules, type PartyTemplateCopy, type PartyTemplatesConfig, BRAND_ROLES, BRAND_VERIFICATION_STATUSES, BRAND_INVITE_STATUSES, BRAND_EVENT_KINDS, type BrandEventKind } from "@contestly/shared";
 
 export const partyStatus = pgEnum("party_status", ["open", "live", "finished", "cancelled"]);
@@ -100,6 +100,8 @@ export const users = pgTable("users", {
   timeZone: text("time_zone").notNull().default(DEFAULT_TIME_ZONE),
   /** Nudge categories this person turned off (NUDGE_CATEGORIES); everything else is on. */
   nudgesOff: text("nudges_off").array().notNull().default(sql`'{}'::text[]`),
+  /** Who can invite them to crews: anyone, or only people they're connected to (PATCH /me/privacy). */
+  crewInvitesFrom: text("crew_invites_from").$type<CrewInvitesFrom>().notNull().default("anyone"),
   /** The last request the API saw from them (written at most every few minutes): win-back counts days from here. */
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1382,6 +1384,8 @@ export const crewMembers = pgTable("crew_members", {
   crewId: uuid("crew_id").notNull().references(() => crews.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   role: crewRole("role").notNull().default("member"),
+  /** This member's message alerts for the crew (PATCH /crews/:id/alerts): off until they turn them on. @mentions come through either way. */
+  alerts: boolean("alerts").notNull().default(false),
   joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   primaryKey({ columns: [t.crewId, t.userId] }),
@@ -1395,9 +1399,15 @@ export const crewInvites = pgTable("crew_invites", {
   inviteeId: uuid("invitee_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   inviterId: uuid("inviter_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   status: inviteStatus("status").notNull().default("pending"),
+  /** The inviter knew them (contacts, played together, a shared crew) when they asked; if not, the invitee is told so and it counts towards the inviter's daily limit. */
+  connected: boolean("connected").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  /** When the invitee answered. A dismissal without it wasn't theirs (a block, a crew that closed). */
   respondedAt: timestamp("responded_at", { withTimezone: true }),
-}, (t) => [primaryKey({ columns: [t.crewId, t.inviteeId] }), index("crew_invites_invitee_idx").on(t.inviteeId, t.status)]);
+}, (t) => [
+  primaryKey({ columns: [t.crewId, t.inviteeId] }), index("crew_invites_invitee_idx").on(t.inviteeId, t.status),
+  index("crew_invites_strangers_idx").on(t.inviterId, t.createdAt).where(sql`not connected`),
+]);
 
 /** Crew invites to or from a deleted account (ADR 0010), moved here from `crew_invites` like archived_follows. */
 export const archivedCrewInvites = pgTable("archived_crew_invites", {

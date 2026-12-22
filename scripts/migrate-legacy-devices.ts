@@ -1,7 +1,7 @@
 /**
  * Carry the current app's push tokens over (roadmap row 11b, ADR 0018: "device_tokens with platform, install id and
- * permission state, so nudges reach people on day one"). Same Firebase project and the same store apps, so an old
- * token still reaches the phone. Run it after scripts/migrate-legacy.ts has committed the accounts: it finds each
+ * permission state, so nudges reach people on day one"). The same store apps, so an old token still
+ * reaches the phone, through the shell's Firebase project (contest-app-6aeb3, PUSH_FIREBASE_PROJECT_ID; not the sign-in one). Run it after scripts/migrate-legacy.ts has committed the accounts: it finds each
  * old account here by its ("supabase", old id) identity.
  *
  * Reads the restored old database (LEGACY_DATABASE_URL) in one read-only snapshot and writes the app's

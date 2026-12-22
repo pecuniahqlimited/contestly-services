@@ -5,17 +5,19 @@
  *     due too long ago → skipped (stale); the kind's cap for the person's day → skipped (kind_cap);
  *  3. the app is open (their inbox room is up) → a banner instead of the push (a push-only kind: skipped, in_app);
  *  4. a push: quiet hours where they are, then the daily push cap (live-party events are outside both; a kind
- *     with livePartyEventWhen is one only when that says so, e.g. a moved start within the hour),
+ *     with livePartyEventWhen is one only when that says so, e.g. a moved start within the hour; chat lines are
+ *     outside the cap but keep quiet hours),
  *     then their devices with push allowed (none → no_device). FCM's "not registered" clears that token.
  * Every outcome is written on the record: what the recommendation service will tune from.
  */
-import { and, count, eq, gte, inArray, isNotNull, lt, ne, notInArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNotNull, lt, ne, notInArray, sql } from "drizzle-orm";
+import type { PushTestResult } from "@contestly/shared/pushTest";
 import {
-  NUDGE_KINDS, inQuietHours, isLivePartyNudge, type NudgeData, startOfLocalDay, type NudgeConfig, type NudgeKind, type NudgeKindDef, type NudgeMessage, type NudgeSkipReason,
+  DEEP_LINKS, NUDGE_KINDS, inQuietHours, isLivePartyNudge, type NudgeData, startOfLocalDay, type NudgeConfig, type NudgeKind, type NudgeKindDef, type NudgeMessage, type NudgeSkipReason,
 } from "@contestly/shared";
 import { db } from "../client.js";
 import { getNudgeConfig } from "../config.js";
-import { deviceTokens, nudges, users, type NudgeRow, type User } from "../schema.js";
+import { deviceTokens, nudges, users, type DeviceToken, type NudgeRow, type User } from "../schema.js";
 import { nudgeChecks, type CheckDeps } from "./checks.js";
 
 /** One push to one device, vendor-neutral. `data` rides along for the app (all strings, as FCM wants). */
@@ -30,6 +32,10 @@ export type PushResult = { ok: true } | { ok: false; invalidToken: boolean; erro
 /** The push provider (apps/worker/src/push: log for dev and tests, fcm for real). */
 export interface PushSender {
   readonly name: string;
+  /** The provider's project the pushes go through, where it has one. */
+  readonly projectId?: string;
+  /** Whether the credentials are good for that project, without sending anything. Providers with none leave it out. */
+  checkCredentials?(): Promise<{ ok: true } | { ok: false; error: string }>;
   send(message: PushMessage): Promise<PushResult>;
 }
 
@@ -39,15 +45,14 @@ export interface DeliveryDeps extends CheckDeps {
   connected(userId: string): Promise<boolean>;
   /** Show the banner; true when an open app received it. */
   banner(userId: string, message: NudgeMessage): Promise<boolean>;
-  now?: () => Date;
 }
 
 export type Delivered = { id: string; kind: NudgeKind; userId: string; status: "sent" | "skipped" | "withdrawn"; channel?: "push" | "banner"; skipReason?: NudgeSkipReason; pushes?: number;
   /** Why each device the push provider refused was refused ("ios: messaging/…"), for the worker's log; never a token. */
   pushErrors?: string[] };
 
-/** Live-party events don't count towards the daily push cap. */
-const LIVE_PARTY_KINDS = (Object.keys(NUDGE_KINDS) as NudgeKind[]).filter((k) => NUDGE_KINDS[k].livePartyEvent);
+/** Live-party events and chat lines don't count towards the daily push cap. */
+const UNCAPPED_KINDS = (Object.keys(NUDGE_KINDS) as NudgeKind[]).filter((k) => NUDGE_KINDS[k].livePartyEvent || NUDGE_KINDS[k].outsideDailyCap);
 /** A claimed row this long past due was abandoned by a worker that died mid-tick. */
 const ABANDONED_MS = 10 * 60_000;
 export const NUDGES_PER_TICK = 200;
@@ -97,7 +102,7 @@ async function decide(deps: DeliveryDeps, cfg: NudgeConfig, def: NudgeKindDef<Nu
   }
   const live = isLivePartyNudge(def, row.data as NudgeData[NudgeKind], now);
   if (!live && inQuietHours(now, user.timeZone, cfg.quietHours)) return skip("quiet_hours");
-  if (!live && (await pushesToday(row.userId, dayStart)) >= cfg.dailyPushCap) return skip("daily_cap");
+  if (!live && !def.outsideDailyCap && (await pushesToday(row.userId, dayStart)) >= cfg.dailyPushCap) return skip("daily_cap");
   return push(deps, row);
 }
 
@@ -112,11 +117,11 @@ async function sentToday(row: NudgeRow, def: NudgeKindDef<NudgeKind>, dayStart: 
   return Number(r.n);
 }
 
-/** Pushes sent to them since their day began, live-party events left out. */
+/** Pushes sent to them since their day began, the uncapped kinds left out. */
 async function pushesToday(userId: string, dayStart: Date): Promise<number> {
   const [r] = await db.select({ n: count() }).from(nudges).where(and(
     eq(nudges.userId, userId), eq(nudges.status, "sent"), eq(nudges.channel, "push"), gte(nudges.decidedAt, dayStart),
-    LIVE_PARTY_KINDS.length ? notInArray(nudges.kind, LIVE_PARTY_KINDS) : undefined,
+    UNCAPPED_KINDS.length ? notInArray(nudges.kind, UNCAPPED_KINDS) : undefined,
   ));
   return Number(r.n);
 }
@@ -129,25 +134,47 @@ async function push(deps: DeliveryDeps, row: NudgeRow): Promise<Outcome> {
   const devices = await db.select().from(deviceTokens)
     .where(and(eq(deviceTokens.userId, row.userId), eq(deviceTokens.permission, "granted"), isNotNull(deviceTokens.token)));
   if (!devices.length) return skip("no_device");
-  let sent = 0;
-  const invalid: string[] = [];
-  const errors: string[] = [];
-  for (const d of devices) {
-    const res = await deps.push.send({
-      token: d.token!, platform: d.platform, title: row.title, body: row.body,
-      data: { nudgeId: row.id, kind: row.kind, deepLink: row.deepLink, reason: row.reason },
-    });
-    if (res.ok) sent++;
-    else {
-      errors.push(`${d.platform}: ${res.error}`);
-      if (res.invalidToken) invalid.push(d.id);
-    }
-  }
-  if (invalid.length) await db.update(deviceTokens).set({ token: null }).where(inArray(deviceTokens.id, invalid));
+  const results = await pushToDevices(deps.push, devices, {
+    title: row.title, body: row.body, data: { nudgeId: row.id, kind: row.kind, deepLink: row.deepLink, reason: row.reason },
+  });
+  const sent = results.filter((r) => r.result.ok).length;
+  const errors = results.flatMap(({ device, result }) => (result.ok ? [] : [`${device.platform}: ${result.error}`]));
   const pushErrors = errors.length ? { pushErrors: errors } : {};
   if (sent) return { status: "sent", channel: "push", pushes: sent, ...pushErrors };
-  return { ...skip(invalid.length === devices.length ? "no_device" : "push_failed"), ...pushErrors };
+  return { ...skip(results.every((r) => !r.result.ok && r.result.invalidToken) ? "no_device" : "push_failed"), ...pushErrors };
 }
+
+/** One push to each of these devices (each with a token), in turn. A token the provider says is gone is cleared. */
+async function pushToDevices(sender: PushSender, devices: DeviceToken[], message: Pick<PushMessage, "title" | "body" | "data">) {
+  const results: { device: DeviceToken; result: PushResult }[] = [];
+  for (const device of devices) results.push({ device, result: await sender.send({ token: device.token!, platform: device.platform, ...message }) });
+  const invalid = results.filter((r) => !r.result.ok && r.result.invalidToken).map((r) => r.device.id);
+  if (invalid.length) await db.update(deviceTokens).set({ token: null }).where(inArray(deviceTokens.id, invalid));
+  return results;
+}
+
+/**
+ * An admin's test push (POST /admin/push/test, sent by the worker): one to every device of this person's, outside the
+ * nudge rules (no toggle, cap or quiet hours) and never on the nudge log. What became of it per device; never a token.
+ */
+export async function sendTestPush(sender: PushSender, userId: string): Promise<PushTestResult> {
+  const devices = await db.select().from(deviceTokens).where(eq(deviceTokens.userId, userId)).orderBy(desc(deviceTokens.lastSeenAt));
+  const reachable = devices.filter((d) => d.token && d.permission === "granted");
+  const sent = new Map((await pushToDevices(sender, reachable, TEST_PUSH)).map((r) => [r.device.id, r.result]));
+  return {
+    provider: sender.name, projectId: sender.projectId ?? null,
+    devices: devices.map((d) => {
+      const result = sent.get(d.id);
+      return {
+        platform: d.platform, appVersion: d.appVersion, lastSeenAt: d.lastSeenAt.toISOString(),
+        outcome: result ? (result.ok ? "sent" : "refused") : d.permission === "granted" ? "no_token" : "not_allowed",
+        error: result && !result.ok ? result.error : null,
+      };
+    }),
+  };
+}
+/** No nudge behind it, so the app has nothing to report opened. */
+const TEST_PUSH = { title: "Test from Contestly", body: "Notifications work on this phone.", data: { nudgeId: "", kind: "test", deepLink: DEEP_LINKS.home(), reason: "A test" } };
 
 /** The app reports a nudge opened (tapped) or dismissed. The first report of each sticks. Null when it isn't theirs. */
 export async function reportNudge(userId: string, id: string, what: "opened" | "dismissed", now = new Date()) {

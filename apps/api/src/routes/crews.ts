@@ -1,11 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import { db } from "@contestly/db";
-import { boardQuerySchema, createCrewSchema, crewInviteSchema, crewRoleSchema, updateCrewSchema, type ChatMessage } from "@contestly/shared";
+import { boardQuerySchema, createCrewSchema, crewAlertsSchema, crewInviteSchema, crewRoleSchema, updateCrewSchema, type ChatMessage } from "@contestly/shared";
 import { requireUser, uuidParam } from "../auth.js";
 import { publishLine } from "../chats.js";
 import {
   answerCrewInvite, championOf, createCrew, crewDetail, crewMemberIds, inviteToCrew, leaveCrew, membership, myCrewInvites, myCrews,
-  removeFromCrew, setCrewRole, updateCrew,
+  removeFromCrew, setCrewAlerts, setCrewRole, updateCrew,
 } from "../crews.js";
 import { socialBoard } from "../socialBoards.js";
 
@@ -43,7 +43,14 @@ export async function crewsRoutes(app: FastifyInstance) {
     return socialBoard(await crewMemberIds(crewId), period, me.id, { everyone: true, champion: await championOf(crewId) });
   });
 
-  /** The creator and admins ask people they're connected to. */
+  /** Your own message alerts for this crew (off until you turn them on). */
+  app.patch("/crews/:id/alerts", async (req) => {
+    const me = requireUser(req);
+    await setCrewAlerts(me, uuidParam(req), crewAlertsSchema.parse(req.body).on);
+    return crewDetail(me, uuidParam(req));
+  });
+
+  /** The creator and admins ask anyone signed up; CREW_INVITE_REFUSALS says who they can't. */
   app.post("/crews/:id/invites", async (req, reply) => {
     const me = requireUser(req);
     const crewId = uuidParam(req);

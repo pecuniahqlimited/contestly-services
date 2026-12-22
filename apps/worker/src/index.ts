@@ -2,10 +2,10 @@ import { Worker } from "bullmq";
 import { eq } from "drizzle-orm";
 import {
   db, parties, cornerPostReplies, recordPartyProgress, lineDeliveries, deliverDueNudges, emitCornerParty, emitCornerReply, emitFillingUp,
-  emitFillPrompt, emitMentions, emitPartyLive, emitPartyStarting, expireChallengeInvites, emitPeopleJoined, emitRecentlyLive, emitStreakRisk, emitGuestFollowUps, emitWinBack, type DeliveryDeps, purgeEmailSends, adminCancelParty, clearExpiredArchives, cornersAfterStandingChange, liftExpiredSuspensions, getAccountsConfig, currentEmailConfig, recordDeliveryNudges } from "@contestly/db";
+  emitFillPrompt, emitChatLine, emitMentions, sendTestPush, emitPartyLive, emitPartyStarting, expireChallengeInvites, emitPeopleJoined, emitRecentlyLive, emitStreakRisk, emitGuestFollowUps, emitWinBack, type DeliveryDeps, purgeEmailSends, adminCancelParty, clearExpiredArchives, cornersAfterStandingChange, liftExpiredSuspensions, getAccountsConfig, currentEmailConfig, recordDeliveryNudges } from "@contestly/db";
 import { climbQueue, housekeepingQueue, makeRedis, nudgeChannel, nudgeClockQueue, notifyQueue, PARTY_EVENTS_CHANNEL, partyQueue, QUEUE_PREFIX, startHeartbeat } from "@contestly/queue";
 import { objectStoreFromEnv } from "@contestly/storage";
-import { CLIMB_TIME_ZONE, type ChatMessage, EMAIL_SEND_RETENTION_DAYS, QUEUES, partyHereKey, partyRoomKey, type ClimbJob, type HousekeepingJob, type NotifyJob, type PartyJob } from "@contestly/shared";
+import { CLIMB_TIME_ZONE, type ChatMessage, EMAIL_SEND_RETENTION_DAYS, QUEUES, partyHereKey, partyRoomKey, threadWatchKey, type ClimbJob, type HousekeepingJob, type NotifyJob, type PartyJob } from "@contestly/shared";
 import { closeCrewWeeks, closeWeeks, startDay } from "./climb.js";
 import { purgeVoiceNotes } from "./voice.js";
 import { announceCancelled, startOrCancel, sweepOverdue, sweepStalled, type StartDeps } from "./partyStart.js";
@@ -15,7 +15,7 @@ import { LIVENESS_CHECK_EVERY_MS, graceMsFromEnv, lastCompletions, livenessCheck
 import { settle as settleWith, type SettleDeps } from "./partySettle.js";
 import { sendersFromEnv } from "@contestly/email";
 import { ALERT_DELIVERY_EVERY_MS, alertChannelsFromEnv, alertDeliveryConfigFromEnv, deliverAlerts } from "./alertDelivery.js";
-import { selectPushSender } from "./push/index.js";
+import { reportPushAtStartUp, selectPushSender } from "./push/index.js";
 import { paymentsWorker } from "./payments.js";
 import { applyBanEffects, type BanEffectDeps } from "./banEffects.js";
 
@@ -42,7 +42,9 @@ const nudgeDeps: DeliveryDeps = {
   },
   banner: async (userId, message) => (await pub.publish(nudgeChannel(userId), JSON.stringify(message))) > 0,
   inPartyRoom: async (partyId, userId) => Number(await pub.hget(partyHereKey(partyId), userId)) > 0,
+  watchingThread: async (threadId, personId) => (await pub.exists(threadWatchKey(threadId, personId))) > 0,
 };
+void reportPushAtStartUp(push); // never throws, and never holds the worker up
 
 const notifyWorker = new Worker<NotifyJob>(QUEUES.notify, async (job) => {
   const d = job.data;
@@ -52,6 +54,10 @@ const notifyWorker = new Worker<NotifyJob>(QUEUES.notify, async (job) => {
     await emitPeopleJoined(d.partyId, d.userId);
   } else if (d.kind === "chat_mention") {
     await emitMentions(d.threadId, d.fromUserId, d.toUserIds);
+  } else if (d.kind === "chat_line") {
+    await emitChatLine(d.messageId, d.mentionedUserIds);
+  } else if (d.kind === "push_test") {
+    return sendTestPush(push, d.userId);
   } else if (d.kind === "corner_reply") {
     const [r] = await db.select({ text: cornerPostReplies.text }).from(cornerPostReplies).where(eq(cornerPostReplies.id, d.replyId));
     if (r) await emitCornerReply(d.postId, d.fromUserId, r.text);

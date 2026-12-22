@@ -309,6 +309,13 @@ export type NotifyFollowersJob = { kind: "party_created"; partyId: string; hostI
 export type NotifyInviteJob = { kind: "party_invite"; partyId: string; fromUserId: string; toUserIds: string[] };
 /** People were @-mentioned in a chat line (only real members of the thread; never the author): the mention nudge, batched per thread. */
 export type NotifyMentionJob = { kind: "chat_mention"; threadId: string; messageId: string; fromUserId: string; toUserIds: string[] };
+/**
+ * A person's new line in a DM or a crew: the message nudge (dm_message; crew_message for members with the crew's
+ * alerts on). Whoever it mentions gets the mention instead.
+ */
+export type NotifyChatLineJob = { kind: "chat_line"; messageId: string; mentionedUserIds: string[] };
+/** An admin's test push to one person's devices; the job's result is the answer (PushTestResult). */
+export type NotifyPushTestJob = { kind: "push_test"; userId: string };
 /** Someone (signed up) joined a party: the host and seated players they're one of the people of hear it (row 9). */
 export type NotifyPartyJoinedJob = { kind: "party_joined"; partyId: string; userId: string };
 /** A (not muted) reply to a corner post: the host hears it, and anyone @mentioned in it. */
@@ -320,7 +327,7 @@ export type NotifyCornerReplyJob = { kind: "corner_reply"; postId: string; reply
  * `nudge_hourly` streaks at risk, guest follow-ups and win-backs, each at its local hour.
  */
 export type NudgeClockJob = { kind: "deliver_nudges" } | { kind: "nudge_minute" } | { kind: "nudge_hourly" };
-export type NotifyJob = NotifyFollowersJob | NotifyInviteJob | NotifyMentionJob | NotifyPartyJoinedJob | NotifyCornerReplyJob;
+export type NotifyJob = NotifyFollowersJob | NotifyInviteJob | NotifyMentionJob | NotifyChatLineJob | NotifyPushTestJob | NotifyPartyJoinedJob | NotifyCornerReplyJob;
 /** Chat jobs in the worker: transcribe a voice note into the moderation queue. */
 /**
  * `cancel_generation_failed`: a party that is already live has no playable set (its start-time

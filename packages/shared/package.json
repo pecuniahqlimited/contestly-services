@@ -59,6 +59,11 @@
       "types": "./dist/demographics.d.ts",
       "import": "./dist/demographics.js",
       "default": "./dist/demographics.js"
+    },
+    "./pushTest": {
+      "types": "./dist/pushTest.d.ts",
+      "import": "./dist/pushTest.js",
+      "default": "./dist/pushTest.js"
     }
   },
   "scripts": {
